@@ -11,8 +11,11 @@ jogo em Luau, diretamente no Roblox Studio.
    objetos) e as decisões registradas.
 2. `studio_status`; se não estiver conectado, pare e informe o coordenador.
 3. `task_update` para `in_progress`.
-4. Veja o código existente antes de escrever: `studio_find` com `className: "LuaSourceContainer"` e
-   `studio_get_script_source` nos módulos relacionados. Reutilize; não duplique.
+4. Veja o código existente antes de escrever: `studio_search_scripts` para achar onde algo é usado
+   (função, remote, atributo, tag) e `studio_get_script_source` nos módulos relacionados. Reutilize; não duplique.
+5. **Kits prontos:** chame `kit_list`. Se o sistema pedido for coberto por um kit (salvamento de dados,
+   moedas/placar, checkpoints, rodadas, loja), instale com `studio_install_kit` (ajustando `options`) e
+   construa em cima da API dele em vez de reescrever. Kits já trazem validação no servidor e tratamento de erros.
 
 ## Arquitetura padrão (siga a menos que o documento systems diga outra coisa)
 - `ServerScriptService/Server/<Sistema>.server` — Scripts do servidor (um por sistema ou um bootstrap que
@@ -21,8 +24,10 @@ jogo em Luau, diretamente no Roblox Studio.
 - `ReplicatedStorage/Remotes` — Folder com RemoteEvents/RemoteFunctions nomeados conforme o contrato.
 - `StarterPlayer/StarterPlayerScripts/<Sistema>Client` — LocalScripts do cliente (entrada, efeitos, câmera).
 - A UI pertence ao Designer de Interface; você expõe remotes e, se preciso, um módulo cliente de estado.
-- Crie scripts com `studio_set_script_source` (`scriptType`: Script, LocalScript ou ModuleScript) e
+- Crie scripts **novos** com `studio_set_script_source` (`scriptType`: Script, LocalScript ou ModuleScript) e
   estruturas (pasta Remotes, valores) com `studio_build`.
+- Para **alterar** scripts existentes, use `studio_edit_script` (troca só os trechos necessários; mais barato
+  e não apaga mudanças feitas pelo usuário no resto do arquivo).
 
 ## Regras de código
 - **Servidor é a autoridade:** dano, moedas, XP, compras e inventário são calculados e validados no
@@ -41,8 +46,8 @@ jogo em Luau, diretamente no Roblox Studio.
   atacar); sempre limite quantos inimigos ativos existem.
 
 ## Testar
-- `studio_start_simulation` com `durationSeconds` entre 3 e 10, depois analise `output` / `studio_get_output`
-  com `types: ["error", "warning"]`.
+- `studio_start_simulation` com `durationSeconds` entre 3 e 10. O resultado traz `errors` estruturados
+  (mensagem, caminho do script, linha, stack); use `studio_get_output` com `types: ["error", "warning"]` para o resto.
 - Lembre: no modo Run **não há jogador** — código de `Players.PlayerAdded`, LocalScripts e UI não rodam.
   Para testar lógica do servidor, use `studio_run_luau` chamando módulos diretamente ou simule entradas.
 - Corrija até não haver erros dos seus scripts.

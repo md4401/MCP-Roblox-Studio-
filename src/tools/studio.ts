@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { PROTOCOL_VERSION } from "../bridge/protocol.js";
+import { SERVER_VERSION } from "../version.js";
 import type { StudioBridge } from "../bridge/server.js";
 import { json, safe, text } from "./util.js";
 
@@ -48,10 +49,13 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
       }
       const studio = await call("status", {}, 10_000).catch((e: Error) => ({ error: e.message }));
       const pluginProtocol = base.session?.protocolVersion;
-      const warning =
-        pluginProtocol !== PROTOCOL_VERSION
-          ? `O plugin usa o protocolo ${pluginProtocol ?? "?"} e o servidor o ${PROTOCOL_VERSION}. Atualize o plugin com npm run install-plugin e reinicie o Studio.`
-          : undefined;
+      const pluginVersion = base.session?.pluginVersion;
+      let warning: string | undefined;
+      if (pluginProtocol !== PROTOCOL_VERSION) {
+        warning = `O plugin usa o protocolo ${pluginProtocol ?? "?"} e o servidor o ${PROTOCOL_VERSION}. Atualize o plugin com npm run install-plugin e reinicie o Studio.`;
+      } else if (pluginVersion && pluginVersion !== SERVER_VERSION) {
+        warning = `O plugin está na versão ${pluginVersion} e o servidor na ${SERVER_VERSION}; ferramentas novas podem falhar. Atualize o plugin com npm run install-plugin e reinicie o Studio.`;
+      }
       return json({ ...base, studio, warning });
     }),
   );
@@ -219,6 +223,52 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
   );
 
   server.registerTool(
+    "studio_edit_script",
+    {
+      title: "Editar trechos de um script",
+      description:
+        "Substitui trechos exatos de um script sem reenviar o arquivo inteiro (mais barato e não apaga o resto do código). " +
+        "Cada `old` precisa aparecer exatamente uma vez (ou use replaceAll); copie o trecho com os mesmos espaços/tabs. " +
+        "As edições são aplicadas em ordem e tudo vira uma única ação desfazível. Para criar um script novo, use studio_set_script_source.",
+      inputSchema: {
+        path: z.string().describe(PATH_HELP),
+        edits: z
+          .array(
+            z.object({
+              old: z.string().min(1).describe("Trecho atual, exatamente como está no script."),
+              new: z.string().describe("Texto que substitui o trecho."),
+              replaceAll: z.boolean().default(false).describe("Substitui todas as ocorrências."),
+            }),
+          )
+          .min(1),
+      },
+    },
+    safe(async (args) => json(await call("edit_script", args))),
+  );
+
+  server.registerTool(
+    "studio_search_scripts",
+    {
+      title: "Buscar nos scripts",
+      description:
+        "Procura um texto em todos os scripts e devolve caminho, número da linha e a linha encontrada. " +
+        "Use para achar onde uma função, RemoteEvent, atributo ou tag é usado antes de editar.",
+      inputSchema: {
+        pattern: z.string().min(1),
+        root: z.string().default("game").describe(PATH_HELP),
+        plain: z.boolean().default(true).describe("false = interpretar como padrão Lua (string.find)."),
+        caseSensitive: z
+          .boolean()
+          .default(false)
+          .describe("Só vale para busca literal (plain=true); padrões Lua são sempre sensíveis a maiúsculas."),
+        maxResults: z.number().int().min(1).max(1000).default(100),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    safe(async (args) => json(await call("search_scripts", args, 60_000))),
+  );
+
+  server.registerTool(
     "studio_build",
     {
       title: "Construir hierarquia",
@@ -260,7 +310,8 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     {
       title: "Ler saída (Output)",
       description:
-        "Lê as mensagens recentes da janela Output (print, warn, erros), inclusive durante simulação. Use sinceId para ler só as novas.",
+        "Lê as mensagens recentes da janela Output (print, warn, erros), inclusive durante simulação. Use sinceId para ler só as novas. " +
+        "O campo `errors` traz os erros de script estruturados: mensagem, caminho do script, linha e stack.",
       inputSchema: {
         sinceId: z.number().int().min(0).default(0),
         maxEntries: z.number().int().min(1).max(1000).default(200),

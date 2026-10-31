@@ -1,0 +1,44 @@
+{
+  "name": "rodadas",
+  "title": "Sistema de rodadas",
+  "description": "Ciclo de intervalo e rodadas com arena, eliminação, contagem regressiva no HUD e eventos para o resto do jogo reagir (início e fim de rodada).",
+  "requires": [],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Rodadas",
+          "properties": { "@Estado": "Aguardando", "@TempoRestante": 0, "@Rodada": 0, "@Vivos": 0 }
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Rodadas",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "RodadaIniciada" },
+            { "className": "BindableEvent", "name": "RodadaTerminada" },
+            { "className": "Script", "name": "RodadasServer", "sourceFile": "RodadasServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Rodadas",
+          "children": [{ "className": "LocalScript", "name": "RodadasHud", "sourceFile": "RodadasHud.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Estado (cliente e servidor):** atributos de `ReplicatedStorage/Rodadas`: `Estado` (Aguardando/Intervalo/Rodada), `TempoRestante`, `Rodada`, `Vivos`.\n- **Eventos (servidor):** `ServerScriptService/Rodadas/RodadaIniciada` (jogadores) e `RodadaTerminada` (sobreviventes) — BindableEvents.\n- **Arena:** peças com a tag `ARENA_SPAWN_TAG` (padrão `ArenaSpawn`); o lobby é a SpawnLocation.\n- **HUD:** `StarterPlayer/StarterPlayerScripts/Rodadas/RodadasHud` cria a ScreenGui `RodadasHud`."
+}

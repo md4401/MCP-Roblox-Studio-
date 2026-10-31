@@ -1,0 +1,36 @@
+{
+  "name": "loja",
+  "title": "Loja",
+  "description": "Loja com catálogo compartilhado, compra validada no servidor (preço, saldo, item repetido, limite de frequência), itens salvos e entregues ao renascer.",
+  "requires": ["moedas"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Loja",
+          "children": [
+            { "className": "ModuleScript", "name": "Catalog", "sourceFile": "Catalog.luau" },
+            { "className": "RemoteFunction", "name": "Comprar" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Loja",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "ItemComprado" },
+            { "className": "Script", "name": "LojaServer", "sourceFile": "LojaServer.server.luau" }
+          ]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Loja/Catalog` (lista de `{id, name, price, description}`) — edite com `studio_edit_script`.\n- **Remote:** `ReplicatedStorage/Loja/Comprar` (RemoteFunction): cliente chama `InvokeServer(itemId)` e recebe `{ok, message, balance}`.\n- **Evento (servidor):** `ServerScriptService/Loja/ItemComprado` (BindableEvent) dispara `(jogador, item)`.\n- **Itens entregues:** se existir `ServerStorage/LojaItens/<id>` (ex.: Tool), ele vai para a mochila e para o StarterGear.\n- **Dados:** itens comprados na chave `DATA_KEY` (padrão `OwnedItems`). A interface da loja fica a cargo do Designer de Interface."
+}

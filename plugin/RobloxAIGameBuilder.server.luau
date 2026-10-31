@@ -19,11 +19,13 @@ local LogService = game:GetService("LogService")
 local RunService = game:GetService("RunService")
 local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
+local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
+local MAX_SCRIPT_ERRORS = 500
 
 -- Serviços "visíveis" usados quando o caminho é a raiz (game).
 local MAIN_SERVICES = {
@@ -54,7 +56,9 @@ local statusText = "Desconectado"
 local lastActivity = "-"
 local commandCount = 0
 
+-- Output e erros de script compartilham o mesmo contador de ids (sinceId vale para os dois).
 local logEntries = {}
+local scriptErrors = {}
 local nextLogId = 1
 
 local ui = {} -- preenchido mais abaixo
@@ -201,6 +205,55 @@ local function topLevelRoots(root: Instance): { Instance }
 		end
 	end
 	return roots
+end
+
+---------------------------------------------------------------------------
+-- Erros de script estruturados (script + linha), além do texto do Output
+---------------------------------------------------------------------------
+
+local function parseLine(...: string?): number?
+	for i = 1, select("#", ...) do
+		local text = select(i, ...)
+		if type(text) == "string" then
+			local n = string.match(text, ":(%d+):")
+				or string.match(text, ":(%d+)%s*$")
+				or string.match(text, ":(%d+)\n")
+				or string.match(text, "[Ll]ine (%d+)")
+			if n then
+				return tonumber(n)
+			end
+		end
+	end
+	return nil
+end
+
+ScriptContext.Error:Connect(function(message, stackTrace, script)
+	table.insert(scriptErrors, {
+		id = nextLogId,
+		time = os.time(),
+		message = message,
+		path = if script then pathOf(script) else nil,
+		line = parseLine(message, stackTrace),
+		stack = stackTrace,
+	})
+	nextLogId += 1
+	if #scriptErrors > MAX_SCRIPT_ERRORS then
+		table.remove(scriptErrors, 1)
+	end
+end)
+
+local function errorsSince(sinceId: number, maxEntries: number?)
+	local result = {}
+	for _, entry in scriptErrors do
+		if entry.id > sinceId then
+			table.insert(result, entry)
+		end
+	end
+	local limit = maxEntries or 50
+	while #result > limit do
+		table.remove(result, 1)
+	end
+	return result
 end
 
 ---------------------------------------------------------------------------
@@ -978,6 +1031,138 @@ handlers.set_script_source = function(p)
 	end)
 end
 
+local function countPlain(haystack: string, needle: string): number
+	local count, init = 0, 1
+	while true do
+		local first, last = string.find(haystack, needle, init, true)
+		if not first then
+			return count
+		end
+		count += 1
+		init = (last :: number) + 1
+	end
+end
+
+local function replacePlain(haystack: string, needle: string, replacement: string, all: boolean): string
+	local parts, init = {}, 1
+	while true do
+		local first, last = string.find(haystack, needle, init, true)
+		if not first then
+			break
+		end
+		table.insert(parts, string.sub(haystack, init, first - 1))
+		table.insert(parts, replacement)
+		init = (last :: number) + 1
+		if not all then
+			break
+		end
+	end
+	table.insert(parts, string.sub(haystack, init))
+	return table.concat(parts)
+end
+
+-- Edita trechos de um script sem reenviar o arquivo inteiro (substituição exata, como um "find/replace").
+handlers.edit_script = function(p)
+	assertEditable()
+	local inst = resolve(p.path)
+	if not inst:IsA("LuaSourceContainer") then
+		error(("'%s' não é um script (%s)"):format(p.path, inst.ClassName), 0)
+	end
+	if type(p.edits) ~= "table" or #p.edits == 0 then
+		error("informe ao menos uma edição", 0)
+	end
+	local source = readSource(inst :: LuaSourceContainer)
+	local replacements = 0
+	for i, edit in p.edits do
+		local old, new = edit.old, edit.new
+		if type(old) ~= "string" or old == "" or type(new) ~= "string" then
+			error(("edição %d: 'old' (não vazio) e 'new' precisam ser textos"):format(i), 0)
+		end
+		local count = countPlain(source, old)
+		if count == 0 then
+			error(
+				("edição %d: trecho não encontrado em %s (confira espaços, tabs e quebras de linha; use studio_get_script_source)"):format(
+					i,
+					p.path
+				),
+				0
+			)
+		elseif count > 1 and not edit.replaceAll then
+			error(
+				("edição %d: o trecho aparece %d vezes; inclua mais contexto ou use replaceAll"):format(i, count),
+				0
+			)
+		end
+		source = replacePlain(source, old, new, edit.replaceAll == true)
+		replacements += if edit.replaceAll then count else 1
+	end
+	return withHistory("editar script", function()
+		writeSource(inst :: LuaSourceContainer, source)
+		return {
+			path = pathOf(inst),
+			edits = #p.edits,
+			replacements = replacements,
+			lines = lineCount(source),
+		}
+	end)
+end
+
+-- Procura texto (ou padrão Lua) em todos os scripts.
+handlers.search_scripts = function(p)
+	if type(p.pattern) ~= "string" or p.pattern == "" then
+		error("pattern não pode ser vazio", 0)
+	end
+	local root = resolve(p.root)
+	local plain = p.plain ~= false
+	-- Ignorar maiúsculas só vale para busca literal: baixar a caixa de um padrão Lua muda seu sentido (%S vira %s).
+	local lower = plain and p.caseSensitive ~= true
+	local pattern = if lower then string.lower(p.pattern) else p.pattern
+	if not plain then
+		local ok, err = pcall(string.find, "", pattern)
+		if not ok then
+			error("padrão Lua inválido: " .. tostring(err), 0)
+		end
+	end
+	local maxResults = p.maxResults or 100
+	local matches, truncated, scanned = {}, false, 0
+	for _, top in topLevelRoots(root) do
+		local scripts = if top:IsA("LuaSourceContainer") then { top } else {}
+		for _, d in top:GetDescendants() do
+			if d:IsA("LuaSourceContainer") then
+				table.insert(scripts, d)
+			end
+		end
+		for _, script in scripts do
+			scanned += 1
+			local okSource, source = pcall(readSource, script)
+			if okSource then
+				local lineNumber = 0
+				for line in string.gmatch(source .. "\n", "([^\n]*)\n") do
+					lineNumber += 1
+					local haystack = if lower then string.lower(line) else line
+					if string.find(haystack, pattern, 1, plain) then
+						if #matches >= maxResults then
+							truncated = true
+							break
+						end
+						table.insert(
+							matches,
+							{ path = pathOf(script), line = lineNumber, text = string.sub(line, 1, 200) }
+						)
+					end
+				end
+			end
+			if truncated then
+				break
+			end
+		end
+		if truncated then
+			break
+		end
+	end
+	return { count = #matches, scriptsScanned = scanned, truncated = truncated, matches = matches }
+end
+
 local function buildNode(spec: any, created: { Instance }, errors: { any }, deferred: { any }): Instance
 	if type(spec) ~= "table" or type(spec.className) ~= "string" then
 		error("cada nó precisa de className", 0)
@@ -1116,12 +1301,23 @@ handlers.run_luau = function(p)
 end
 
 handlers.get_output = function(p)
-	local entries, truncated = logsSince(p.sinceId or 0, p.maxEntries, p.types)
-	return { entries = entries, truncated = truncated, lastId = nextLogId - 1 }
+	local sinceId = p.sinceId or 0
+	local entries, truncated = logsSince(sinceId, p.maxEntries, p.types)
+	local wantsErrors = true
+	if p.types and #p.types > 0 then
+		wantsErrors = table.find(p.types, "error") ~= nil
+	end
+	return {
+		entries = entries,
+		errors = if wantsErrors then errorsSince(sinceId) else nil,
+		truncated = truncated,
+		lastId = nextLogId - 1,
+	}
 end
 
 handlers.clear_output = function()
 	table.clear(logEntries)
+	table.clear(scriptErrors)
 	return { cleared = true, lastId = nextLogId - 1 }
 end
 
@@ -1145,7 +1341,14 @@ handlers.start_simulation = function(p)
 				errorCount += 1
 			end
 		end
-		return { ran = duration, stopped = true, errorCount = errorCount, output = entries }
+		local errors = errorsSince(startId)
+		return {
+			ran = duration,
+			stopped = true,
+			errorCount = math.max(errorCount, #errors),
+			errors = errors,
+			output = entries,
+		}
 	end
 	return { running = true, sinceId = startId }
 end

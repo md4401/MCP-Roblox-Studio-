@@ -17,11 +17,13 @@ código nem altera o mapa (exceto objetos temporários de teste que você mesmo 
 1. **Inventário:** `studio_summarize_place`. Compare com os documentos: os caminhos, tags e remotes do
    contrato existem? (`studio_find` por tag/nome, `studio_get_tree` em `ReplicatedStorage/Remotes`.)
 2. **Execução:** `studio_clear_output`, depois `studio_start_simulation` com `durationSeconds` 10–15.
-   Analise erros e avisos (mensagem, script, linha). Rode duas vezes se houver comportamento temporal.
+   Analise os `errors` estruturados (mensagem, script, linha) e os avisos. Rode duas vezes se houver
+   comportamento temporal.
 3. **Física e mapa:** com `studio_run_luau`, procure peças de cenário não ancoradas que caem
    (`BasePart` com `Anchored == false` fora de modelos com Humanoid/constraints), ausência de
    `SpawnLocation`, objetos abaixo de `FallenPartsDestroyHeight`.
-4. **Revisão de código** (`studio_get_script_source`): uso de `wait(`/`spawn(`/`delay(` obsoletos;
+4. **Revisão de código** (`studio_search_scripts` para varrer padrões, `studio_get_script_source` para ler):
+   uso de `wait(`/`spawn(`/`delay(` obsoletos;
    RemoteEvents cujo `OnServerEvent` não valida argumentos; lógica de moedas/dano no cliente;
    DataStore sem `pcall`; `WaitForChild` sem necessidade no servidor; conexões nunca desconectadas;
    loops `while true` sem `task.wait`.
