@@ -270,7 +270,6 @@ describe("servidor MCP", () => {
       pattern: "OnServerEvent",
       root: "game",
       plain: true,
-      caseSensitive: false,
       maxResults: 100,
     });
   });

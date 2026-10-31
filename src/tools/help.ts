@@ -66,6 +66,24 @@ Retorno: resumo, verificações (✓/✗), erros agrupados do servidor e do clie
   (~ água, , grama, . areia, ^ rocha, # e letras = peças) e alturas 0–9. Não precisa de permissão.
 - focus: só aponta a câmera, para mostrar algo ao usuário.`,
 
+  terreno: `studio_terrain — terreno (um Ctrl+Z por chamada)
+- block|ball|cylinder|wedge: preenche a forma com material (Grass, Sand, Rock, Water, Snow, Mud, Ground,
+  Slate...), position [x,y,z], size [x,y,z] (ball: [diâmetro]; cylinder: [diâmetro, altura]).
+- clear: apaga o terreno na região position/size. paint: troca from -> material na região.
+- generate: kind island|mountains|plains|lake, position [x, altura base, z] (centro), size [lado] (até 2048),
+  height (altura máx.), seed. Ilha e lago já vêm com água. Materiais por altura (areia na água, rocha/neve no
+  alto). Mais água depois: action block com material Water.
+Depois de gerar, confira com studio_view (map ou screenshot).`,
+
+  prefabs: `studio_prefab e studio_lighting
+- studio_prefab sem name lista: arvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre.
+  position [x,y,z] (pé do objeto), count + radius espalham numa área (árvores/pedras variam de tamanho),
+  scale, seed (mesma semente = mesmo resultado), rotation (graus), length (cerca/ponte). Sempre assenta no chão.
+  Cada modelo tem uma peça invisível "Base" como PrimaryPart.
+- studio_lighting sem preset lista: dia, entardecer, noite, nublado, neblina, neon.
+- studio_asset: search por palavra na Creator Store e insert por ID; scripts de modelos de terceiros são
+  removidos por padrão (podem ser backdoors) e os suspeitos são apontados.`,
+
   kits: `Kits prontos
 - kit_list sem nome: resumo de todos; kit_list(name): opções, padrões e contrato completo de um kit.
 - studio_install_kit(name, options): instala dependências que faltam, aplica opções (Config "--@option"),

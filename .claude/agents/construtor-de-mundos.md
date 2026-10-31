@@ -25,5 +25,5 @@ Você cria ambientes e objetos no Roblox Studio.
 
 ## Verificar e terminar
 - `studio_find` por tag/classe confirma quantidades; peças caindo = algo sem `Anchored`.
-- `studio_set_selection` nas raízes. `project_update_doc` (world, `append`) com caminhos/tags reais.
+- `studio_selection` com as raízes. `project_update_doc` (world, `append`) com caminhos/tags reais.
 - `task_update` → `done` (ou `blocked`/`failed` com motivo). Resposta curta: o que foi criado, raízes, tags, pendências.

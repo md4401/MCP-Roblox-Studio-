@@ -22,5 +22,5 @@ Você cria interfaces bonitas, legíveis e funcionais em PC, celular e console.
 ## Verificar e terminar
 - `studio_run_playtest` com `clientChecks` (ex.: `ctx.check("HUD", ctx.findGui("HUD") ~= nil)`); erros de
   LocalScript vêm com `[client]`.
-- `studio_set_selection` na ScreenGui; `project_update_doc` (ui): telas, paleta, remotes, como abrir.
+- `studio_selection` com a ScreenGui; `project_update_doc` (ui): telas, paleta, remotes, como abrir.
 - `task_update` → `done`. Resposta curta: telas, remotes usados, pendências.

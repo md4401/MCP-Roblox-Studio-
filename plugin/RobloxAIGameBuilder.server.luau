@@ -1788,6 +1788,252 @@ handlers.map_sample = function(p)
 	}
 end
 
+-- Terreno: formas, limpar, pintar e paisagens geradas por ruído (um Ctrl+Z por chamada).
+local function materialNamed(name: any): Enum.Material
+	local ok, material = pcall(function()
+		return (Enum.Material :: any)[name]
+	end)
+	if not ok or not material then
+		error(
+			("material inválido '%s' (ex.: Grass, Sand, Rock, Water, Snow, Mud, Ground, Slate)"):format(tostring(name)),
+			0
+		)
+	end
+	return material
+end
+
+local function noise01(x: number, z: number, seed: number, frequency: number): number
+	-- Três oitavas de math.noise, normalizado para ~0..1.
+	local total, amplitude, freq, maxSum = 0, 1, frequency, 0
+	for _ = 1, 3 do
+		total += math.noise(x * freq + seed, z * freq - seed, seed * 0.37) * amplitude
+		maxSum += amplitude
+		amplitude *= 0.5
+		freq *= 2
+	end
+	return math.clamp(total / maxSum * 0.5 + 0.5, 0, 1)
+end
+
+local function generateTerrain(p): any
+	local terrain = workspace.Terrain
+	local position = p.position or { 0, 0, 0 }
+	local center = { position[1], position[3] }
+	local size = math.clamp(if type(p.size) == "table" then p.size[1] else (p.size or 512), 32, 2048)
+	local height = math.clamp(p.height or 60, 4, 500)
+	local baseY = position[2] or 0
+	local seed = p.seed or 7
+	local kind = p.kind or "island"
+	local step = math.max(4, math.floor(size / 128 / 4 + 0.5) * 4)
+	local waterLevel = p.waterLevel
+	if waterLevel == nil and (kind == "island" or kind == "lake") then
+		waterLevel = baseY + height * 0.2
+	end
+	local frequency = 3 / size
+	local half = size / 2
+	local minH, maxH, columns = math.huge, -math.huge, 0
+	for x = center[1] - half, center[1] + half - step, step do
+		for z = center[2] - half, center[2] + half - step, step do
+			local cx, cz = x + step / 2, z + step / 2
+			local dist = math.sqrt((cx - center[1]) ^ 2 + (cz - center[2]) ^ 2) / half
+			local n = noise01(cx, cz, seed, frequency)
+			local h
+			if kind == "island" then
+				h = height * n * math.clamp(1 - dist * dist, 0, 1) * 1.4 - height * 0.15
+			elseif kind == "mountains" then
+				h = height * n ^ 1.6 * 1.3
+			elseif kind == "plains" then
+				h = height * 0.12 * n
+			elseif kind == "lake" then
+				h = height * 0.3 * n - height * 0.6 * math.clamp(1 - dist / 0.6, 0, 1)
+			else
+				error("kind inválido (island, mountains, plains, lake)", 0)
+			end
+			local top = baseY + h
+			local bottom = baseY - 8
+			if top > bottom + 1 then
+				local surface = Enum.Material.Grass
+				if waterLevel and top < waterLevel + 2 then
+					surface = Enum.Material.Sand
+				elseif h > height * 0.8 then
+					surface = if kind == "mountains" then Enum.Material.Snow else Enum.Material.Rock
+				elseif h > height * 0.55 and kind == "mountains" then
+					surface = Enum.Material.Rock
+				end
+				local bodyTop = math.max(bottom + 1, top - 4)
+				terrain:FillBlock(
+					CFrame.new(cx, (bodyTop + bottom) / 2, cz),
+					Vector3.new(step, bodyTop - bottom, step),
+					Enum.Material.Ground
+				)
+				terrain:FillBlock(
+					CFrame.new(cx, (top + bodyTop) / 2, cz),
+					Vector3.new(step, top - bodyTop, step),
+					surface
+				)
+			end
+			if waterLevel and top < waterLevel then
+				local waterBottom = math.max(top, bottom)
+				terrain:FillBlock(
+					CFrame.new(cx, (waterLevel + waterBottom) / 2, cz),
+					Vector3.new(step, waterLevel - waterBottom, step),
+					Enum.Material.Water
+				)
+			end
+			minH = math.min(minH, top)
+			maxH = math.max(maxH, top)
+			columns += 1
+			if columns % 400 == 0 then
+				task.wait() -- não congela o Studio em áreas grandes
+			end
+		end
+	end
+	return {
+		kind = kind,
+		columns = columns,
+		step = step,
+		minHeight = round(minH, 1),
+		maxHeight = round(maxH, 1),
+		waterLevel = if waterLevel then round(waterLevel, 1) else nil,
+	}
+end
+
+handlers.terrain = function(p)
+	assertEditable()
+	local terrain = workspace.Terrain
+	return withHistory("terreno", function()
+		if p.action == "generate" then
+			return generateTerrain(p)
+		end
+		local position = toVector3(p.position or { 0, 0, 0 })
+		local size = toVector3(p.size or { 16, 16, 16 })
+		local cframe = CFrame.new(position)
+		if p.orientation then
+			cframe =
+				toCFrame({ position.X, position.Y, position.Z, p.orientation[1], p.orientation[2], p.orientation[3] })
+		end
+		local isShape = p.action == "block" or p.action == "ball" or p.action == "cylinder" or p.action == "wedge"
+		if isShape or p.action == "fill" then
+			local material = materialNamed(p.material or "Grass")
+			local shape = if isShape then p.action else (p.shape or "block")
+			if shape == "block" then
+				terrain:FillBlock(cframe, size, material)
+			elseif shape == "ball" then
+				terrain:FillBall(position, size.X / 2, material)
+			elseif shape == "cylinder" then
+				terrain:FillCylinder(cframe, if size.Y > 0 then size.Y else size.X, size.X / 2, material)
+			elseif shape == "wedge" then
+				terrain:FillWedge(cframe, size, material)
+			else
+				error("shape inválido (block, ball, cylinder, wedge)", 0)
+			end
+			return { action = "fill", shape = shape, material = material.Name }
+		elseif p.action == "clear" then
+			terrain:FillBlock(cframe, size, Enum.Material.Air)
+			return { action = "clear" }
+		elseif p.action == "paint" then
+			local from, to = materialNamed(p.from), materialNamed(p.material)
+			local region = Region3.new(position - size / 2, position + size / 2):ExpandToGrid(4)
+			terrain:ReplaceMaterial(region, 4, from, to)
+			return { action = "paint", from = from.Name, to = to.Name }
+		end
+		error("action inválida (block, ball, cylinder, wedge, clear, paint, generate)", 0)
+	end)
+end
+
+-- Assenta modelos/peças no chão logo abaixo deles (usado ao espalhar prefabs).
+handlers.snap_to_ground = function(p)
+	assertEditable()
+	return withHistory("assentar no chão", function()
+		local moved = 0
+		for _, path in p.paths do
+			local inst = tryResolve(path)
+			if inst and inst:IsA("PVInstance") then
+				local pivot = (inst :: PVInstance):GetPivot()
+				local params = RaycastParams.new()
+				params.FilterType = Enum.RaycastFilterType.Exclude
+				params.FilterDescendantsInstances = { inst }
+				local hit = workspace:Raycast(pivot.Position + Vector3.new(0, 200, 0), Vector3.new(0, -1000, 0), params)
+				if hit then
+					(inst :: PVInstance):PivotTo(pivot - pivot.Position + hit.Position)
+					moved += 1
+				end
+			end
+		end
+		return { moved = moved }
+	end)
+end
+
+-- Insere um asset da Creator Store. Modelos grátis podem conter scripts maliciosos (backdoors): por padrão
+-- todos os scripts são removidos e listados; suspeitos são marcados mesmo quando mantidos.
+local SUSPICIOUS = {
+	{ "require%s*%(%s*%d", "require(id)" },
+	{ "getfenv", "getfenv" },
+	{ "setfenv", "setfenv" },
+	{ "loadstring", "loadstring" },
+	{ "HttpService", "HttpService" },
+	{ "MarketplaceService", "MarketplaceService" },
+}
+
+handlers.insert_asset = function(p)
+	assertEditable()
+	local id = tonumber(p.assetId)
+	if not id then
+		error("assetId inválido", 0)
+	end
+	local ok, objects = pcall(function()
+		return game:GetObjects("rbxassetid://" .. id)
+	end)
+	if not ok or type(objects) ~= "table" or #objects == 0 then
+		local okLoad, model = pcall(function()
+			return game:GetService("InsertService"):LoadAsset(id)
+		end)
+		if not okLoad or not model then
+			error(("não foi possível carregar o asset %d (privado, removido ou sem permissão)"):format(id), 0)
+		end
+		objects = model:GetChildren()
+	end
+	return withHistory("inserir asset", function()
+		local parent = resolve(p.parent or "Workspace")
+		local inserted, scripts = {}, {}
+		local kept = {}
+		for _, object in objects do
+			-- O próprio objeto inserido também pode ser um script.
+			local candidates = object:GetDescendants()
+			table.insert(candidates, object)
+			for _, d in candidates do
+				if d:IsA("LuaSourceContainer") then
+					local source = (d :: any).Source or ""
+					local flags = {}
+					for _, entry in SUSPICIOUS do
+						if string.find(source, entry[1]) then
+							table.insert(flags, entry[2])
+						end
+					end
+					table.insert(scripts, {
+						name = d:GetFullName(),
+						class = d.ClassName,
+						suspicious = if #flags > 0 then table.concat(flags, ", ") else nil,
+					})
+					if not p.keepScripts and d ~= object then
+						d:Destroy()
+					end
+				end
+			end
+			if p.keepScripts or not object:IsA("LuaSourceContainer") then
+				table.insert(kept, object)
+			end
+		end
+		for _, object in kept do
+			if p.position and object:IsA("PVInstance") then
+				(object :: PVInstance):PivotTo(CFrame.new(toVector3(p.position)))
+			end
+			object.Parent = parent
+			table.insert(inserted, pathOf(object))
+		end
+		return { inserted = inserted, scripts = scripts, removedScripts = not p.keepScripts }
+	end)
+end
+
 handlers.run_luau = function(p)
 	if type(loadstring) ~= "function" then
 		error("loadstring não está disponível neste contexto do Studio; use as outras ferramentas studio_*", 0)

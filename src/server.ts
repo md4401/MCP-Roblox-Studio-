@@ -11,6 +11,8 @@ import { registerProjectTools } from "./tools/project.js";
 import { registerStudioTools } from "./tools/studio.js";
 import { registerSyncTools } from "./tools/sync.js";
 import { registerViewTool } from "./tools/view.js";
+import { registerWorldTools } from "./tools/world.js";
+import { registerAssetTool } from "./tools/assets.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
 export { SERVER_NAME, SERVER_VERSION };
@@ -18,7 +20,12 @@ export { SERVER_NAME, SERVER_VERSION };
 export function createMcpServer(
   bridge: StudioBridge,
   store: ProjectStore,
-  opts: { kitsDir?: string; scriptsDir?: string; captureScreen?: () => Promise<string> } = {},
+  opts: {
+    kitsDir?: string;
+    scriptsDir?: string;
+    captureScreen?: () => Promise<string>;
+    fetchJson?: (url: string) => Promise<unknown>;
+  } = {},
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -30,6 +37,8 @@ export function createMcpServer(
   registerSyncTools(server, bridge, opts.scriptsDir ?? join(dirname(store.dir), "studio-src"));
   registerHistoryTool(server, bridge);
   registerViewTool(server, bridge, opts.captureScreen);
+  registerWorldTools(server, bridge);
+  registerAssetTool(server, bridge, opts.fetchJson);
   registerHelpTool(server);
   registerPrompts(server);
   slimToolList(server);

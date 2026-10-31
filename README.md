@@ -119,8 +119,8 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_run_playtest` | **Playtest com jogador** (modo Play): erros e Output do servidor e do cliente + verificações Luau |
 | `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo no modo Run (sem jogador) para testes rápidos do servidor |
-| `studio_get_output` / `studio_clear_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack) |
-| `studio_get_selection` / `studio_set_selection` | Seleção do usuário no Studio |
+| `studio_get_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack); `clear` esvazia o buffer |
+| `studio_selection` | Lê a seleção do usuário ou seleciona instâncias para ele ver |
 
 Todas as alterações entram no histórico do Studio: **Ctrl+Z desfaz** o que a IA fez. Enquanto uma simulação
 iniciada por `studio_start_simulation` estiver rodando, as ferramentas de edição são recusadas, porque o
