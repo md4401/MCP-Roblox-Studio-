@@ -396,19 +396,21 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
         "Modo Play com jogador: erros de servidor e cliente + verificações Luau com ctx (studio_help playtest).",
       inputSchema: {
         durationSeconds: z.number().min(2).max(120).default(10),
+        players: z.number().int().min(1).max(8).default(1),
         serverChecks: z.string().optional(),
         clientChecks: z.string().optional(),
         includeOutput: z.boolean().default(false).describe("Inclui prints, não só avisos/erros"),
       },
     },
-    safe(async ({ durationSeconds, serverChecks, clientChecks, includeOutput }) => {
-      const timeoutSeconds = durationSeconds + 75;
+    safe(async ({ durationSeconds, players, serverChecks, clientChecks, includeOutput }) => {
+      const timeoutSeconds = durationSeconds + 75 + (players > 1 ? 45 : 0);
       const result = await call<RunReport>(
         "run_playtest",
         {
           harness: loadHarness(),
           durationSeconds,
           timeoutSeconds,
+          players,
           ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
           ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
         },

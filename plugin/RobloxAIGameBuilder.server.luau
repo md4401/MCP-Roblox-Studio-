@@ -2209,6 +2209,7 @@ handlers.run_playtest = function(p)
 		argsValue.Value = HttpService:JSONEncode({
 			durationSeconds = p.durationSeconds or 10,
 			hasClientChecks = type(p.clientChecks) == "string",
+			players = math.clamp(p.players or 1, 1, 8),
 		})
 		argsValue.Parent = sharedFolder
 		local reportEvent = Instance.new("RemoteEvent")
@@ -2236,6 +2237,11 @@ handlers.run_playtest = function(p)
 	local finished, okRun, value = false, false, nil
 	task.spawn(function()
 		okRun, value = pcall(function()
+			local players = math.clamp(p.players or 1, 1, 8)
+			if players > 1 then
+				-- Servidor local com N clientes; EndTest continua sendo chamado pelo servidor.
+				return (StudioTestService :: any):ExecuteMultiplayerTestAsync(players, "ragb-playtest")
+			end
 			return StudioTestService:ExecutePlayModeAsync("ragb-playtest")
 		end)
 		finished = true

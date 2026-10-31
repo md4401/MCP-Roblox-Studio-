@@ -57,7 +57,7 @@ export function registerKitTools(server: McpServer, bridge: StudioBridge, store:
         throw new KitError(`kit "${name}" não existe. Disponíveis: ${[...all.keys()].join(", ")}`);
       }
 
-      const installed: { kit: string; roots: string[]; created: number; errors?: unknown[] }[] = [];
+      const installed: InstalledKit[] = [];
       const alreadyPresent: string[] = [];
       const toInstall: Kit[] = [];
 
@@ -78,24 +78,7 @@ export function registerKitTools(server: McpServer, bridge: StudioBridge, store:
         }
       }
 
-      for (const kit of toInstall) {
-        // Valida e monta tudo antes de mexer no Studio.
-        renderKit(kit, kit.name === name ? options : {});
-      }
-
-      for (const kit of toInstall) {
-        const targets = renderKit(kit, kit.name === name ? options : {});
-        const roots: string[] = [];
-        let created = 0;
-        const errors: unknown[] = [];
-        for (const { parent, nodes } of targets) {
-          const result = (await bridge.call("build", { parent, nodes, replaceExisting: true }, 120_000)) as BuildResult;
-          roots.push(...(result?.roots ?? []));
-          created += result?.createdCount ?? 0;
-          if (result?.errors) errors.push(...result.errors);
-        }
-        installed.push({ kit: kit.name, roots, created, ...(errors.length ? { errors } : {}) });
-      }
+      installed.push(...(await performInstall(bridge, toInstall, { [name]: options })));
 
       const documented = await documentContracts(store, toInstall);
       // Só o contrato do kit pedido: o das dependências já está no documento systems (ou em kit_list(name)).
@@ -110,7 +93,37 @@ export function registerKitTools(server: McpServer, bridge: StudioBridge, store:
   );
 }
 
-async function isInstalled(bridge: StudioBridge, kit: Kit): Promise<boolean> {
+export interface InstalledKit {
+  kit: string;
+  roots: string[];
+  created: number;
+  errors?: unknown[];
+}
+
+/** Instala kits na ordem dada (dependências antes), validando todas as opções antes de mexer no Studio. */
+export async function performInstall(
+  bridge: StudioBridge,
+  toInstall: Kit[],
+  optionsByKit: Record<string, Record<string, unknown>> = {},
+): Promise<InstalledKit[]> {
+  const rendered = toInstall.map((kit) => ({ kit, targets: renderKit(kit, optionsByKit[kit.name] ?? {}) }));
+  const installed: InstalledKit[] = [];
+  for (const { kit, targets } of rendered) {
+    const roots: string[] = [];
+    let created = 0;
+    const errors: unknown[] = [];
+    for (const { parent, nodes } of targets) {
+      const result = (await bridge.call("build", { parent, nodes, replaceExisting: true }, 120_000)) as BuildResult;
+      roots.push(...(result?.roots ?? []));
+      created += result?.createdCount ?? 0;
+      if (result?.errors) errors.push(...result.errors);
+    }
+    installed.push({ kit: kit.name, roots, created, ...(errors.length ? { errors } : {}) });
+  }
+  return installed;
+}
+
+export async function isInstalled(bridge: StudioBridge, kit: Kit): Promise<boolean> {
   try {
     await bridge.call("get_tree", { path: kitMarkerPath(kit), depth: 0, maxNodes: 1 });
     return true;
@@ -121,7 +134,7 @@ async function isInstalled(bridge: StudioBridge, kit: Kit): Promise<boolean> {
 }
 
 /** Acrescenta o contrato de cada kit à seção systems, uma vez por kit. */
-async function documentContracts(store: ProjectStore, kits: Kit[]): Promise<boolean> {
+export async function documentContracts(store: ProjectStore, kits: Kit[]): Promise<boolean> {
   if (!kits.length || !(await store.exists())) return false;
   const current = await store.readDoc("systems");
   for (const kit of kits) {

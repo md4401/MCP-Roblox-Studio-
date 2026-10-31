@@ -320,6 +320,11 @@ describe("servidor MCP", () => {
     expect(received).not.toHaveProperty("clientChecks");
     expect(received.durationSeconds).toBe(5);
     expect(received.timeoutSeconds).toBe(80);
+    expect(received.players).toBe(1);
+
+    await client.callTool({ name: "studio_run_playtest", arguments: { durationSeconds: 5, players: 3 } });
+    expect(received.players).toBe(3);
+    expect(received.timeoutSeconds).toBe(125);
 
     const tooLong = await client.callTool({ name: "studio_run_playtest", arguments: { durationSeconds: 999 } });
     expect(tooLong.isError).toBe(true);

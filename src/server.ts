@@ -12,6 +12,7 @@ import { registerStudioTools } from "./tools/studio.js";
 import { registerSyncTools } from "./tools/sync.js";
 import { registerViewTool } from "./tools/view.js";
 import { registerWorldTools } from "./tools/world.js";
+import { registerTemplateTool } from "./tools/templates.js";
 import { registerAssetTool } from "./tools/assets.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
@@ -39,6 +40,7 @@ export function createMcpServer(
   registerViewTool(server, bridge, opts.captureScreen);
   registerWorldTools(server, bridge);
   registerAssetTool(server, bridge, opts.fetchJson);
+  registerTemplateTool(server, bridge, store, opts.kitsDir);
   registerHelpTool(server);
   registerPrompts(server);
   slimToolList(server);

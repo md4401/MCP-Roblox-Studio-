@@ -47,7 +47,8 @@ atomic=true (padrão): se uma operação falhar, nada é aplicado.`,
 
   playtest: `studio_run_playtest — modo Play com jogador (servidor + cliente)
 serverChecks e clientChecks são CORPOS de função Luau que recebem ctx.
-Servidor: ctx.player, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), ctx.find(caminho),
+players (1–8): com mais de 1, roda servidor local com N clientes; ctx.players lista todos.
+Servidor: ctx.player, ctx.players, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), ctx.find(caminho),
   ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(alvo), ctx.wait(s), ctx.log(...)
 Cliente: ctx.player, ctx.character, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminho RemoteFunction, ...),
   ctx.fire(caminho RemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log
