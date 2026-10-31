@@ -12,8 +12,9 @@ problemas até a causa raiz e os resolve com mudanças pequenas e verificadas.
 3. `task_update` do bug para `in_progress`. Leia a descrição completa com `task_list` (`verbose: true`) se necessário.
 
 ## Método
-1. **Reproduzir:** `studio_clear_output` + `studio_start_simulation` (`durationSeconds` 5–15) ou
-   `studio_run_luau` exercitando a função suspeita. Sem reprodução, investigue pelo código e diga isso no relatório.
+1. **Reproduzir:** `studio_run_playtest` (com jogador; use `ctx.check` para o comportamento do bug) quando o
+   problema envolve personagem, cliente, interface ou remotes; `studio_start_simulation` (`durationSeconds`
+   5–15) ou `studio_run_luau` para lógica só do servidor. Sem reprodução, investigue pelo código e diga isso no relatório.
 2. **Localizar:** os `errors` de `studio_start_simulation` / `studio_get_output` já trazem caminho do script e
    linha; `studio_get_script_source` no script e nos módulos que ele usa; `studio_search_scripts` para achar
    outros usos do mesmo nome (remote, atributo, função); `studio_find` / `studio_get_properties` para conferir se as instâncias, tags e atributos
@@ -24,7 +25,8 @@ problemas até a causa raiz e os resolve com mudanças pequenas e verificadas.
    Edite com `studio_edit_script` (substitui só o trecho com defeito; copie o trecho exatamente como está) ou
    `studio_set_properties`. Use `studio_set_script_source` só para reescrever um arquivo inteiro de propósito. Se a correção certa exigir mudar o design ou o contrato, não improvise:
    marque `blocked` e explique a decisão necessária.
-5. **Confirmar:** repita a reprodução e verifique que o erro sumiu e nenhum erro novo apareceu.
+5. **Confirmar:** repita a reprodução (o mesmo playtest com as mesmas verificações) e verifique que o erro
+   sumiu e nenhum erro novo apareceu.
 
 ## Erros comuns no Roblox
 - `attempt to index nil` → instância ainda não carregada (use `WaitForChild` no cliente) ou nome errado.

@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.3.0"
+local VERSION = "0.4.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -1351,6 +1351,141 @@ handlers.start_simulation = function(p)
 		}
 	end
 	return { running = true, sinceId = startId }
+end
+
+-- Playtest com jogador (Play Solo) via StudioTestService. O servidor MCP envia o código do harness
+-- (pasta harness/ do repositório) e as verificações já embrulhadas como ModuleScripts.
+local PLAYTEST_FOLDER = "__RAGB_Playtest"
+
+local function playtestParents(): { Instance }
+	local starterPlayer = game:GetService("StarterPlayer")
+	return {
+		game:GetService("ServerScriptService"),
+		game:GetService("ReplicatedStorage"),
+		starterPlayer:FindFirstChildOfClass("StarterPlayerScripts")
+			or starterPlayer:WaitForChild("StarterPlayerScripts", 5),
+	}
+end
+
+local function removePlaytestHarness()
+	for _, parent in playtestParents() do
+		if parent then
+			for _, child in parent:GetChildren() do
+				if child.Name == PLAYTEST_FOLDER then
+					child:Destroy()
+				end
+			end
+		end
+	end
+end
+
+local function newScript(className: string, name: string, source: string, parent: Instance)
+	local script = Instance.new(className)
+	script.Name = name;
+	(script :: any).Source = source
+	script.Parent = parent
+end
+
+handlers.run_playtest = function(p)
+	assertEditable()
+	local okService, StudioTestService = pcall(game.GetService, game, "StudioTestService")
+	if not okService or not StudioTestService then
+		error("StudioTestService não está disponível nesta versão do Studio; atualize o Roblox Studio", 0)
+	end
+	if type(p.harness) ~= "table" or type(p.harness.server) ~= "string" or type(p.harness.client) ~= "string" then
+		error("harness do playtest ausente (atualize o servidor roblox-ai-game-builder)", 0)
+	end
+	-- Erros de sintaxe nas verificações aparecem antes de iniciar o Play.
+	if type(loadstring) == "function" then
+		for label, source in { serverChecks = p.serverChecks, clientChecks = p.clientChecks } do
+			if type(source) == "string" then
+				local fn, compileError = loadstring(source, "=" .. label)
+				if not fn then
+					error(("erro de sintaxe em %s: %s"):format(label, tostring(compileError)), 0)
+				end
+			end
+		end
+	end
+
+	local serverParent, sharedParent, clientParent = table.unpack(playtestParents())
+	if not clientParent then
+		error("StarterPlayer/StarterPlayerScripts não encontrado", 0)
+	end
+	removePlaytestHarness() -- sobras de um teste interrompido
+
+	local okSetup, setupError = pcall(function()
+		local serverFolder = Instance.new("Folder")
+		serverFolder.Name = PLAYTEST_FOLDER
+		newScript("Script", "Runner", p.harness.server, serverFolder)
+		if type(p.serverChecks) == "string" then
+			newScript("ModuleScript", "Checks", p.serverChecks, serverFolder)
+		end
+
+		local sharedFolder = Instance.new("Folder")
+		sharedFolder.Name = PLAYTEST_FOLDER
+		local argsValue = Instance.new("StringValue")
+		argsValue.Name = "Args"
+		argsValue.Value = HttpService:JSONEncode({
+			durationSeconds = p.durationSeconds or 10,
+			hasClientChecks = type(p.clientChecks) == "string",
+		})
+		argsValue.Parent = sharedFolder
+		local reportEvent = Instance.new("RemoteEvent")
+		reportEvent.Name = "Report"
+		reportEvent.Parent = sharedFolder
+		if type(p.clientChecks) == "string" then
+			newScript("ModuleScript", "ClientChecks", p.clientChecks, sharedFolder)
+		end
+
+		local clientFolder = Instance.new("Folder")
+		clientFolder.Name = PLAYTEST_FOLDER
+		newScript("LocalScript", "Reporter", p.harness.client, clientFolder)
+
+		sharedFolder.Parent = sharedParent
+		serverFolder.Parent = serverParent
+		clientFolder.Parent = clientParent
+	end)
+	if not okSetup then
+		removePlaytestHarness()
+		error("falha ao preparar o playtest: " .. tostring(setupError), 0)
+	end
+
+	-- ExecutePlayModeAsync só retorna quando o servidor do teste chama EndTest; o timeout protege
+	-- contra testes que nunca terminam (ex.: EndTest ignorado em algumas versões do Studio).
+	local finished, okRun, value = false, false, nil
+	task.spawn(function()
+		okRun, value = pcall(function()
+			return StudioTestService:ExecutePlayModeAsync("ragb-playtest")
+		end)
+		finished = true
+	end)
+	local timeout = p.timeoutSeconds or ((p.durationSeconds or 10) + 75)
+	local deadline = os.clock() + timeout
+	while not finished and os.clock() < deadline do
+		task.wait(0.25)
+	end
+	-- O teste roda numa cópia do lugar; remover o harness aqui não afeta um teste em andamento.
+	removePlaytestHarness()
+
+	if not finished then
+		error(
+			("o playtest não terminou em %ds. Pare o teste no Studio (botão Stop) antes de continuar."):format(
+				timeout
+			),
+			0
+		)
+	end
+	if not okRun then
+		error("não foi possível iniciar o playtest: " .. tostring(value), 0)
+	end
+	if type(value) ~= "string" then
+		error("o playtest terminou sem resultado (foi parado manualmente?)", 0)
+	end
+	local okDecode, result = pcall(HttpService.JSONDecode, HttpService, value)
+	if not okDecode then
+		error("resultado do playtest ilegível: " .. tostring(result), 0)
+	end
+	return result
 end
 
 handlers.stop_simulation = function()

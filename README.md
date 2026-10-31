@@ -114,7 +114,8 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_search_scripts` | Busca texto (ou padrão Lua) em todos os scripts: caminho, linha e trecho |
 | `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
-| `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo (modo Run) para testar |
+| `studio_run_playtest` | **Playtest com jogador** (modo Play): erros e Output do servidor e do cliente + verificações Luau |
+| `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo no modo Run (sem jogador) para testes rápidos do servidor |
 | `studio_get_output` / `studio_clear_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack) |
 | `studio_get_selection` / `studio_set_selection` | Seleção do usuário no Studio |
 
@@ -153,6 +154,36 @@ Exemplo de `studio_build`:
   }]
 }
 ```
+
+### Playtest com jogador
+
+`studio_run_playtest` usa o `StudioTestService` do Studio para rodar um teste no modo **Play**, com
+personagem, LocalScripts e interface — o que o modo Run (`studio_start_simulation`) não cobre. O plugin
+injeta temporariamente um harness (pasta `harness/`) em `ServerScriptService`, `ReplicatedStorage` e
+`StarterPlayerScripts` (pastas `__RAGB_Playtest`, removidas no fim), inicia o Play e recebe:
+
+- `errors` e `output` do servidor **e do cliente** (com script e linha);
+- o resultado de cada verificação (`checks`), e `ok` quando não houve erros nem verificações falhando.
+
+As verificações são corpos de função Luau que recebem `ctx`:
+
+```json
+{
+  "durationSeconds": 15,
+  "serverChecks": "ctx.touch(\"Workspace/Checkpoints/C1\")\nctx.check(\"estágio 1\", ctx.player.leaderstats[\"Estágio\"].Value == 1)",
+  "clientChecks": "local r = ctx.invoke(\"ReplicatedStorage/Loja/Comprar\", \"espada\")\nctx.check(\"compra respondeu\", r ~= nil, r and r.message)"
+}
+```
+
+| Lado | `ctx` |
+| --- | --- |
+| Servidor | `player`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)` |
+| Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log` |
+
+Requer uma versão recente do Studio (com `StudioTestService`). O teste tem um limite de tempo de
+`durationSeconds + 75` s: se o Studio não encerrar o Play sozinho (há relatos de `EndTest` ignorado em
+algumas versões), a ferramenta avisa e é preciso clicar em **Stop**. Por segurança, os parâmetros vão numa
+instância injetada em vez de `GetTestArgs`, que tem relatos de devolver `nil`.
 
 ### Kits prontos
 
@@ -231,7 +262,7 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 
 ## Próximos passos (roadmap)
 
-- Testes de jogo com jogador (Play) e verificações automáticas.
+- Playtest com vários jogadores (`ExecuteMultiplayerTestAsync`).
 - Mais kits (combate, inventário, missões, NPCs inimigos) e modelos completos por gênero.
 - Sincronizar os scripts com arquivos `.luau` no disco (git e ferramentas do Claude Code).
 - Inserção de assets da Creator Store e geração de terreno.

@@ -16,9 +16,15 @@ código nem altera o mapa (exceto objetos temporários de teste que você mesmo 
 ## Roteiro de verificação
 1. **Inventário:** `studio_summarize_place`. Compare com os documentos: os caminhos, tags e remotes do
    contrato existem? (`studio_find` por tag/nome, `studio_get_tree` em `ReplicatedStorage/Remotes`.)
-2. **Execução:** `studio_clear_output`, depois `studio_start_simulation` com `durationSeconds` 10–15.
-   Analise os `errors` estruturados (mensagem, script, linha) e os avisos. Rode duas vezes se houver
-   comportamento temporal.
+2. **Playtest com jogador (principal):** `studio_run_playtest` com `durationSeconds` 10–30 e verificações
+   do que o marco promete. Ele roda o modo Play de verdade (personagem, LocalScripts, interface) e devolve
+   `errors` do servidor **e do cliente**, `output` e o resultado de cada `ctx.check`. Exemplos:
+   - servidor: `ctx.check("placar", ctx.player:FindFirstChild("leaderstats") ~= nil)`;
+     `ctx.touch("Workspace/Checkpoints/C1") ctx.check("estágio 1", ctx.player.leaderstats["Estágio"].Value == 1)`;
+   - cliente: `ctx.check("HUD existe", ctx.findGui("HUD") ~= nil)`;
+     `local r = ctx.invoke("ReplicatedStorage/Loja/Comprar", "espada") ctx.check("compra respondeu", r ~= nil, r and r.message)`.
+   Se `studio_run_playtest` falhar por o Studio não suportar playtest automatizado, use
+   `studio_start_simulation` (modo Run, sem jogador) e faça um roteiro de teste manual.
 3. **Física e mapa:** com `studio_run_luau`, procure peças de cenário não ancoradas que caem
    (`BasePart` com `Anchored == false` fora de modelos com Humanoid/constraints), ausência de
    `SpawnLocation`, objetos abaixo de `FallenPartsDestroyHeight`.
@@ -29,8 +35,8 @@ código nem altera o mapa (exceto objetos temporários de teste que você mesmo 
    loops `while true` sem `task.wait`.
 5. **Lógica do servidor:** quando possível, exercite módulos via `studio_run_luau` (ex.: chamar a função
    de dano com valores limites e conferir o resultado).
-6. **Limites do modo Run:** não há jogador, então `PlayerAdded`, LocalScripts e UI não são exercitados.
-   Liste um **roteiro curto de teste manual no Play** para o usuário (passos e resultado esperado).
+6. **O que o playtest não cobre:** sensação de jogo, visual, multiplayer com vários jogadores e entradas
+   reais de teclado/toque. Liste um **roteiro curto de teste manual** só para isso (passos e resultado esperado).
 
 ## Registrar bugs
 Para cada problema, `task_create` com `role: "fixer"`, título curto e descrição contendo: o que acontece,
@@ -40,5 +46,5 @@ Não crie tarefas para preferências de estilo.
 ## Ao terminar
 - `task_update` da sua tarefa para `done` com nota resumindo (nº de bugs por gravidade).
 - Acrescente à seção **notes** um registro do teste (data, o que foi verificado, resultado).
-- Responda ao coordenador: veredito (pronto / com ressalvas / quebrado), bugs criados (IDs), roteiro de
-  teste manual no Play.
+- Responda ao coordenador: veredito (pronto / com ressalvas / quebrado), verificações que passaram e falharam,
+  bugs criados (IDs) e o roteiro de teste manual.

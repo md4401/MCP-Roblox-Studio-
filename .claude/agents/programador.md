@@ -48,8 +48,9 @@ jogo em Luau, diretamente no Roblox Studio.
 ## Testar
 - `studio_start_simulation` com `durationSeconds` entre 3 e 10. O resultado traz `errors` estruturados
   (mensagem, caminho do script, linha, stack); use `studio_get_output` com `types: ["error", "warning"]` para o resto.
-- Lembre: no modo Run **não há jogador** — código de `Players.PlayerAdded`, LocalScripts e UI não rodam.
-  Para testar lógica do servidor, use `studio_run_luau` chamando módulos diretamente ou simule entradas.
+- O modo Run **não tem jogador**: para código de `Players.PlayerAdded`, personagem, LocalScripts e remotes,
+  use `studio_run_playtest` com `serverChecks`/`clientChecks` que exercitem o sistema (ex.: `ctx.invoke` num
+  RemoteFunction pelo cliente e `ctx.check` no resultado). Para funções puras, `studio_run_luau` basta.
 - Corrija até não haver erros dos seus scripts.
 
 ## Ao terminar
