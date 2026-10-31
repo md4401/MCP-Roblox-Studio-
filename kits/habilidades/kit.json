@@ -1,0 +1,50 @@
+{
+  "name": "habilidades",
+  "title": "Habilidades com recarga",
+  "description": "Habilidades em teclas (Q/E/R) e botões de toque com recarga validada no servidor: investida, golpe em área e cura de exemplo, catálogo editável, nível mínimo (kit Níveis) e dano integrado ao kit Combate.",
+  "requires": [],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Habilidades",
+          "children": [
+            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau" },
+            { "className": "RemoteEvent", "name": "Usar" },
+            { "className": "RemoteEvent", "name": "Recarga" },
+            { "className": "RemoteEvent", "name": "Investida" },
+            { "className": "RemoteEvent", "name": "Efeito" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Habilidades",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "Script", "name": "HabilidadesServer", "sourceFile": "HabilidadesServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Habilidades",
+          "children": [
+            { "className": "LocalScript", "name": "HabilidadesClient", "sourceFile": "HabilidadesClient.client.luau" }
+          ]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Habilidades/Catalogo` — `{id, name, key, cooldown, kind = \"dash\"|\"area\"|\"heal\", params, requiresLevel?}`; edite com `studio_edit_script`.\n- **Remotes:** `Usar` (cliente -> servidor: id), `Recarga` (servidor -> cliente: id, segundos), `Investida` (servidor -> cliente: velocidade), `Efeito` (servidor -> clientes: tipo, posição, raio).\n- **Integrações:** dano de área via `ServerScriptService/Combate/Combat.Damage` (conta abates, XP e missões); `requiresLevel` via kit Níveis.\n- **Interface padrão:** ScreenGui `HabilidadesUI` (slots com recarga); botões de toque são criados pelo ContextActionService."
+}

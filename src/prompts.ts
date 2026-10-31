@@ -15,7 +15,7 @@ Fluxo de trabalho:
 4. Construção: para cada tarefa pronta (task_list ready=true), marque in_progress e construa:
    - mundos e objetos com studio_build (hierarquias inteiras de uma vez) e studio_create_instance;
    - sistemas comuns com kits prontos (kit_list + studio_install_kit: dados, moedas, checkpoints,
-     rodadas, loja, combate, inventario, missoes);
+     rodadas, loja, combate, inventario, missoes, niveis, habilidades, dialogos, conquistas);
    - sistemas novos com studio_set_script_source (código no servidor em ServerScriptService, código compartilhado
      em ModuleScripts no ReplicatedStorage, código do cliente em StarterPlayerScripts/StarterGui);
    - mudanças em scripts existentes com studio_edit_script (só os trechos) e studio_search_scripts para achar usos;

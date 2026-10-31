@@ -24,11 +24,15 @@ describe("kits incluídos", () => {
     expect([...kits.keys()].sort()).toEqual([
       "checkpoints",
       "combate",
+      "conquistas",
       "dados",
+      "dialogos",
+      "habilidades",
       "inventario",
       "loja",
       "missoes",
       "moedas",
+      "niveis",
       "rodadas",
     ]);
     for (const kit of kits.values()) {
@@ -43,6 +47,8 @@ describe("kits incluídos", () => {
     expect(installOrder(kits, ["rodadas"])).toEqual(["rodadas"]);
     expect(installOrder(kits, ["missoes"])).toEqual(["dados", "missoes"]);
     expect(installOrder(kits, ["inventario", "combate"])).toEqual(["dados", "inventario", "combate"]);
+    expect(installOrder(kits, ["habilidades"])).toEqual(["habilidades"]);
+    expect(installOrder(kits, ["niveis", "dialogos", "conquistas"])).toEqual(["dados", "niveis", "dialogos", "conquistas"]);
   });
 
   it("scripts só acessam diretamente kits declarados em requires; integrações opcionais usam FindFirstChild", () => {
@@ -83,6 +89,25 @@ describe("kits incluídos", () => {
     expect(missoes).toContain('optionalModule("Moedas", "Currency")');
     expect(names("moedas")).toEqual(expect.arrayContaining(["Moedas", "Currency"]));
     expect(sources("combate")).toContain('FindFirstChild("Moedas")');
+
+    // Kits novos: cada integração opcional procura uma pasta/objeto que existe no kit dono.
+    const optional = [
+      ["niveis", 'FindFirstChild("Combate")', "combate", "Abate"],
+      ["missoes", 'optionalModule("Niveis", "Levels")', "niveis", "Levels"],
+      ["habilidades", 'optionalModule("Combate", "Combat")', "combate", "Combat"],
+      ["habilidades", 'optionalModule("Niveis", "Levels")', "niveis", "Levels"],
+      ["dialogos", 'optionalModule("Missoes", "Quests")', "missoes", "Quests"],
+      ["dialogos", 'optionalModule("Inventario", "Inventory")', "inventario", "Inventory"],
+      ["dialogos", 'optionalModule("Moedas", "Currency")', "moedas", "Currency"],
+      ["conquistas", 'event("Combate", "Abate")', "combate", "Abate"],
+      ["conquistas", 'event("Missoes", "MissaoConcluida")', "missoes", "MissaoConcluida"],
+      ["conquistas", 'event("Niveis", "SubiuDeNivel")', "niveis", "SubiuDeNivel"],
+      ["conquistas", 'FindFirstChild("Moedas")', "moedas", "Currency"],
+    ] as const;
+    for (const [kit, snippet, owner, child] of optional) {
+      expect(sources(kit), `${kit} deveria conter ${snippet}`).toContain(snippet);
+      expect(names(owner), `${owner} deveria ter ${child}`).toContain(child);
+    }
   });
 
   it("descobre as opções dos arquivos Config com tipos e padrões", () => {

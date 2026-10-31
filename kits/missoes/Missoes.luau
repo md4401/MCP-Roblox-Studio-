@@ -5,7 +5,7 @@
 	    "coletar"   ganhar itens do kit Inventário com id = target
 	    "derrotar"  derrotar inimigos do kit Combate com atributo Tipo (ou nome) = target; "*" = qualquer
 	    "evento"    progresso enviado pelo jogo: Quests.Progress(jogador, "evento", target, n)
-	  reward: { moedas = n, itens = { { id = "...", n = 1 } } }  (usa os kits Moedas/Inventário se instalados)
+	  reward: { moedas = n, xp = n, itens = { { id = "...", n = 1 } } }  (kits Moedas/Níveis/Inventário, se instalados)
 	  requires: missões que precisam estar concluídas antes
 	  autoStart: começa sozinha quando os requisitos são cumpridos (senão, por um DadorDeMissao)
 ]]
@@ -32,7 +32,7 @@ return {
 		name = "Caçador de goblins",
 		description = "Derrote 3 goblins.",
 		objective = { type = "derrotar", target = "Goblin", amount = 3 },
-		reward = { moedas = 50 },
+		reward = { moedas = 50, xp = 100 },
 		requires = { "primeiros_passos" },
 	},
 }

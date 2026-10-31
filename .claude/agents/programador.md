@@ -14,7 +14,8 @@ jogo em Luau, diretamente no Roblox Studio.
 4. Veja o código existente antes de escrever: `studio_search_scripts` para achar onde algo é usado
    (função, remote, atributo, tag) e `studio_get_script_source` nos módulos relacionados. Reutilize; não duplique.
 5. **Kits prontos:** chame `kit_list`. Se o sistema pedido for coberto por um kit (salvamento de dados,
-   moedas/placar, checkpoints, rodadas, loja, combate com inimigos, inventário com coletáveis, missões), instale com `studio_install_kit` (ajustando `options`) e
+   moedas/placar, checkpoints, rodadas, loja, combate com inimigos, inventário com coletáveis, missões, níveis/XP, habilidades, diálogos de NPC,
+   conquistas e recompensa diária), instale com `studio_install_kit` (ajustando `options`) e
    construa em cima da API dele em vez de reescrever. Kits já trazem validação no servidor e tratamento de erros.
 
 ## Arquitetura padrão (siga a menos que o documento systems diga outra coisa)

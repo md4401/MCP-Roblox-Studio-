@@ -224,7 +224,11 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `loja` | Catálogo compartilhado e compra validada no servidor (RemoteFunction), itens salvos e entregues | moedas |
 | `combate` | Ataque corpo a corpo validado no servidor (alcance, direção, intervalo, dano por arma), inimigos que perseguem e golpeiam, reaparecimento, números de dano, evento `Abate` e moedas por abate | — (usa `moedas` se houver) |
 | `inventario` | Itens empilháveis salvos (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor e janela padrão (tecla I) | dados |
-| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas, rastreador e avisos | dados (integra `combate`, `inventario`, `moedas` se houver) |
+| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas (moedas, XP, itens), rastreador e avisos | dados (integra `combate`, `inventario`, `moedas`, `niveis` se houver) |
+| `niveis` | XP salvo com curva configurável, vida extra por nível, placar, barra de XP e aviso de subida; XP por abate e por missão | dados (integra `combate`) |
+| `habilidades` | Habilidades em Q/E/R e botões de toque com recarga validada no servidor (investida, golpe em área, cura), nível mínimo | — (integra `combate`, `niveis` se houver) |
+| `dialogos` | Árvores de diálogo em NPCs (ProximityPrompt) com escolhas validadas no servidor; podem iniciar missões ou dar itens/moedas uma vez por jogador | dados (integra `missoes`, `inventario`, `moedas`) |
+| `conquistas` | Conquistas por estatísticas (abates, missões, nível, dias seguidos ou do jogo) com recompensa, e recompensa diária com sequência | dados (integra `combate`, `missoes`, `niveis`, `moedas`) |
 
 | Ferramenta | O que faz |
 | --- | --- |
@@ -291,5 +295,5 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 ## Próximos passos (roadmap)
 
 - Playtest com vários jogadores (`ExecuteMultiplayerTestAsync`).
-- Mais kits (habilidades, diálogos de NPC, times/PvP, veículos) e modelos completos por gênero.
+- Mais kits (times/PvP, veículos, construção, pets) e modelos completos por gênero.
 - Inserção de assets da Creator Store e geração de terreno.

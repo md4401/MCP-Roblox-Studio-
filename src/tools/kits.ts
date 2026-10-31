@@ -20,7 +20,7 @@ export function registerKitTools(server: McpServer, bridge: StudioBridge, store:
     {
       title: "Listar kits prontos",
       description:
-        "Lista os kits de sistemas prontos e testados (salvamento de dados, moedas, checkpoints, rodadas, loja, combate com inimigos, inventário com coletáveis, missões), " +
+        "Lista os kits de sistemas prontos e testados (salvamento de dados, moedas, checkpoints, rodadas, loja, combate com inimigos, inventário com coletáveis, missões, níveis/XP, habilidades, diálogos de NPC, conquistas e recompensa diária), " +
         "com dependências, opções e o contrato (caminhos, remotes, atributos) que o resto do jogo pode usar. " +
         "Prefira um kit a escrever o mesmo sistema do zero.",
       annotations: { readOnlyHint: true },

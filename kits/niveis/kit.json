@@ -1,0 +1,44 @@
+{
+  "name": "niveis",
+  "title": "Níveis e XP",
+  "description": "XP salvo com curva de níveis configurável, vida extra por nível, placar, barra de XP e aviso de subida de nível. Dá XP por abate (kit Combate) e por missão (recompensa xp do kit Missões).",
+  "requires": ["dados"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Niveis",
+          "children": [{ "className": "RemoteEvent", "name": "SubiuDeNivel" }]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Niveis",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "SubiuDeNivel" },
+            { "className": "ModuleScript", "name": "Levels", "sourceFile": "Levels.luau" },
+            { "className": "Script", "name": "NiveisServer", "sourceFile": "NiveisServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Niveis",
+          "children": [{ "className": "LocalScript", "name": "NiveisUI", "sourceFile": "NiveisUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Servidor:** `ServerScriptService/Niveis/Levels`: `GetXP(jogador)`, `GetLevel(jogador)`, `AddXP(jogador, n) -> níveis ganhos`, `XPForLevel(nível)`; evento `ServerScriptService/Niveis/SubiuDeNivel` `(jogador, nível)`.\n- **Cliente:** atributos no Player `Nivel`, `XP`, `XPNivel`, `XPProximo`; RemoteEvent `ReplicatedStorage/Niveis/SubiuDeNivel` (nível).\n- **XP por abate:** atributo `@XP` no inimigo (kit Combate) ou `XP_PER_KILL`.\n- **Missões:** `reward = { xp = 50 }` no catálogo do kit Missões.\n- **Placar:** `leaderstats/<STAT_NAME>`; vida máxima +`HEALTH_PER_LEVEL` por nível."
+}

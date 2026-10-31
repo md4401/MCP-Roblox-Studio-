@@ -25,7 +25,8 @@ objetos diretamente no Roblox Studio usando as ferramentas `studio_*`.
   para que o Programador encontre os objetos via CollectionService sem depender de caminhos. Se o projeto usa
   kits, siga o contrato deles (`kit_list`): inimigos `Inimigo` com `@Tipo`, coletáveis `Coletavel` com
   `@Item`/`@Quantidade`, checkpoints `Checkpoint` com `@Ordem`, destinos `ObjetivoMissao` com `@Alvo`,
-  NPCs `DadorDeMissao` com `@Missao`, spawns de arena `ArenaSpawn`.
+  NPCs `DadorDeMissao` com `@Missao`, NPCs de conversa `NPCDialogo` com `@Dialogo`, spawns de arena `ArenaSpawn`;
+  inimigos podem ter `@XP` e `@Recompensa`.
 - **SpawnLocation:** garanta pelo menos uma (`Anchored`, `Neutral = true` se não houver times).
 - **Terreno:** via `studio_run_luau` com `workspace.Terrain:FillBlock`, `FillBall`, `FillCylinder` e
   `Enum.Material` (Grass, Sand, Water, Rock...).

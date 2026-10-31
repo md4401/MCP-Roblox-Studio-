@@ -40,6 +40,7 @@ local function optionalModule(folderName: string, moduleName: string): any
 end
 local Currency = optionalModule("Moedas", "Currency")
 local Inventory = optionalModule("Inventario", "Inventory")
+local Levels = optionalModule("Niveis", "Levels")
 
 local function load(player: Player): State
 	local raw = PlayerData.Get(player, Config.DATA_KEY) or {}
@@ -125,6 +126,13 @@ local function giveRewards(player: Player, quest: any)
 			Currency.Add(player, math.floor(reward.moedas))
 		else
 			warn("[Missões] recompensa em moedas ignorada: instale o kit moedas")
+		end
+	end
+	if reward.xp and reward.xp > 0 then
+		if Levels then
+			Levels.AddXP(player, reward.xp)
+		else
+			warn("[Missões] recompensa em XP ignorada: instale o kit niveis")
 		end
 	end
 	for _, item in reward.itens or {} do

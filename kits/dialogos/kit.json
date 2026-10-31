@@ -1,0 +1,47 @@
+{
+  "name": "dialogos",
+  "title": "Diálogos de NPC",
+  "description": "Conversas com escolhas (árvore de diálogo) em NPCs com ProximityPrompt; escolhas validadas no servidor podem iniciar missões ou dar itens e moedas uma única vez por jogador.",
+  "requires": ["dados"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Dialogos",
+          "children": [
+            { "className": "ModuleScript", "name": "Dialogos", "sourceFile": "Dialogos.luau" },
+            { "className": "RemoteEvent", "name": "Abrir" },
+            { "className": "RemoteEvent", "name": "Escolher" },
+            { "className": "RemoteEvent", "name": "Fechar" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Dialogos",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "Script", "name": "DialogosServer", "sourceFile": "DialogosServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Dialogos",
+          "children": [{ "className": "LocalScript", "name": "DialogosUI", "sourceFile": "DialogosUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Dialogos/Dialogos` — `[id] = {npc, start, nodes = {[nó] = {text, options = {{text, next?, action?}}}}}`; ações `missao` (kit Missões), `item` (kit Inventário), `moedas` (kit Moedas), `fim`. Edite com `studio_edit_script`.\n- **NPCs:** Model ou peça com a tag `TAG` (padrão `NPCDialogo`) e atributo `@Dialogo` = id do catálogo; ganham ProximityPrompt \"Conversar\".\n- **Remotes:** `Abrir` (servidor -> cliente: dialogId, nó), `Escolher` (cliente -> servidor: dialogId, nó, índice), `Fechar` (servidor -> cliente: mensagem?; cliente -> servidor ao sair).\n- **Segurança:** o servidor só aceita escolhas do nó atual e perto do NPC (`MAX_DISTANCE`); recompensas de item e moedas valem uma vez por jogador (chave `DATA_KEY` do kit Dados)."
+}

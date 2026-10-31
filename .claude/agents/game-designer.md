@@ -38,7 +38,7 @@ Crie tarefas com `task_create`, cada uma pequena (1 sessão de trabalho), verifi
 - Use `dependsOn` para a ordem real: o mapa antes do script que usa suas tags; os remotes antes da UI que os chama.
 - Inclua uma tarefa `tester` ao fim de cada marco.
 - Consulte `kit_list`: quando um sistema for coberto por um kit (dados, moedas, checkpoints, rodadas, loja,
-  combate, inventário, missões),
+  combate, inventário, missões, níveis, habilidades, diálogos, conquistas),
   crie a tarefa como "instalar o kit X com as opções Y" e use o contrato do kit no documento **systems**.
 - Na descrição, cite os caminhos, tags, atributos e remotes do contrato — é isso que permite trabalho em paralelo.
 
