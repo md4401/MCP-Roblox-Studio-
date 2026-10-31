@@ -1,0 +1,50 @@
+{
+  "name": "inventario",
+  "title": "Inventário e coletáveis",
+  "description": "Inventário salvo com itens empilháveis (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor e janela padrão (tecla I ou botão).",
+  "requires": ["dados"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Inventario",
+          "children": [
+            { "className": "ModuleScript", "name": "Itens", "sourceFile": "Itens.luau" },
+            { "className": "RemoteFunction", "name": "Obter" },
+            { "className": "RemoteEvent", "name": "Usar" },
+            { "className": "RemoteEvent", "name": "Atualizado" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Inventario",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "ItemAdicionado" },
+            { "className": "BindableEvent", "name": "ItemUsado" },
+            { "className": "ModuleScript", "name": "Inventory", "sourceFile": "Inventory.luau" },
+            { "className": "Script", "name": "InventarioServer", "sourceFile": "InventarioServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Inventario",
+          "children": [{ "className": "LocalScript", "name": "InventarioUI", "sourceFile": "InventarioUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Inventario/Itens` (lista de `{id, name, description, maxStack, consumable}`) — edite com `studio_edit_script`.\n- **Servidor:** `ServerScriptService/Inventario/Inventory`: `Get(jogador)`, `Count(jogador, id)`, `Add(jogador, id, n?) -> bool`, `Remove(jogador, id, n?) -> bool`, `Item(id)`.\n- **Eventos (servidor):** `ServerScriptService/Inventario/ItemAdicionado` `(jogador, id, n)` e `ItemUsado` `(jogador, id)` — o jogo decide o efeito de cada item (a poção de exemplo cura 30).\n- **Remotes:** `ReplicatedStorage/Inventario/Obter` (RemoteFunction -> `{[id]: n}`), `Usar` (cliente -> servidor: id), `Atualizado` (servidor -> cliente: inventário).\n- **Coletáveis:** `BasePart` com tag `PICKUP_TAG` (padrão `Coletavel`) e atributos `@Item` e `@Quantidade`.\n- **Interface padrão:** ScreenGui `InventarioUI` (tecla I / botão Y / botão \"Mochila\"); desligue com `SHOW_DEFAULT_UI=false`."
+}

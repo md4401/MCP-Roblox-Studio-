@@ -110,10 +110,12 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_get_properties` | Propriedades, atributos e tags |
 | `studio_create_instance` / `studio_set_properties` | Criar e alterar instâncias |
 | `studio_delete_instance` / `studio_move_instance` / `studio_clone_instance` | Apagar, mover/renomear, clonar (com repetição e deslocamento) |
-| `studio_get_script_source` / `studio_set_script_source` | Ler e escrever scripts inteiros (cria se não existir) |
+| `studio_get_script_source` / `studio_set_script_source` | Ler (inteiro ou por intervalo de linhas, numerado) e escrever scripts (cria se não existir) |
 | `studio_edit_script` | Troca só trechos exatos de um script (mais barato e seguro que reenviar o arquivo) |
 | `studio_search_scripts` | Busca texto (ou padrão Lua) em todos os scripts: caminho, linha e trecho |
 | `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível |
+| `studio_batch` | Várias operações (criar, alterar, apagar, mover, clonar, script, editar, construir) numa chamada e num só Ctrl+Z; atômico por padrão |
+| `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, kits, sync |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_run_playtest` | **Playtest com jogador** (modo Play): erros e Output do servidor e do cliente + verificações Luau |
 | `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo no modo Run (sem jogador) para testes rápidos do servidor |
@@ -222,10 +224,17 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `checkpoints` | Checkpoints por tag + atributo `Ordem`, renascimento no último alcançado | dados |
 | `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim | — |
 | `loja` | Catálogo compartilhado e compra validada no servidor (RemoteFunction), itens salvos e entregues | moedas |
+| `combate` | Ataque corpo a corpo validado no servidor (alcance, direção, intervalo, dano por arma), inimigos que perseguem e golpeiam, reaparecimento, números de dano, evento `Abate` e moedas por abate | — (usa `moedas` se houver) |
+| `inventario` | Itens empilháveis salvos (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor e janela padrão (tecla I) | dados |
+| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas (moedas, XP, itens), rastreador e avisos | dados (integra `combate`, `inventario`, `moedas`, `niveis` se houver) |
+| `niveis` | XP salvo com curva configurável, vida extra por nível, placar, barra de XP e aviso de subida; XP por abate e por missão | dados (integra `combate`) |
+| `habilidades` | Habilidades em Q/E/R e botões de toque com recarga validada no servidor (investida, golpe em área, cura), nível mínimo | — (integra `combate`, `niveis` se houver) |
+| `dialogos` | Árvores de diálogo em NPCs (ProximityPrompt) com escolhas validadas no servidor; podem iniciar missões ou dar itens/moedas uma vez por jogador | dados (integra `missoes`, `inventario`, `moedas`) |
+| `conquistas` | Conquistas por estatísticas (abates, missões, nível, dias seguidos ou do jogo) com recompensa, e recompensa diária com sequência | dados (integra `combate`, `missoes`, `niveis`, `moedas`) |
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `kit_list` | Lista kits, dependências, opções e contrato |
+| `kit_list` | Sem nome: resumo de todos; com `name`: opções e contrato de um kit |
 | `studio_install_kit` | Instala um kit (e as dependências que faltam) com opções; registra o contrato no documento `systems` |
 
 Os kits ficam em `kits/<nome>/` (`kit.json` + arquivos `.luau`). As opções são linhas do `Config` marcadas
@@ -246,6 +255,26 @@ A memória fica em `.roblox-ai/` (`project.json` + `docs/*.md`), legível por hu
 recomeçar com `project_init` e `overwrite=true`, o projeto anterior é movido para `.roblox-ai/archive/<data>/`.
 IDs de tarefa aceitam `T-001`, `t-1` ou só `1`.
 
+## Economia de tokens
+
+O custo de usar a IA vem de três lugares; o servidor foi desenhado para cortar desperdício nos três sem
+reduzir a qualidade (os subagentes continuam no modelo principal):
+
+1. **Custo fixo por requisição** — definições das ferramentas e instruções vão em *toda* chamada da conversa
+   e de cada subagente. Descrições curtas, referência detalhada só sob demanda (`studio_help`) e campos que o
+   modelo não usa (`$schema`, `title`, `execution`) removidos da lista: de ≈ 8.200 para ≈ 4.600 tokens
+   (−44%), mesmo com mais ferramentas. Um teste de orçamento impede que volte a crescer
+   (`npm run token-report` mostra os números).
+2. **Saídas das ferramentas** — texto denso em vez de JSON com chaves repetidas (árvore indentada, uma linha
+   por resultado), mensagens e erros iguais agrupados (`×37`), só avisos e erros do Output por padrão
+   (`includeOutput` para tudo), resultados de construção só com contagens e erros (`verbose` para listar),
+   leitura de scripts por intervalo de linhas, `kit_list` em resumo e `project_get_context` filtrado por
+   `sections`/`role`.
+3. **Número de turnos** — cada chamada é um turno em que o modelo relê o contexto: `studio_build` e
+   `studio_batch` fazem muitas mudanças numa chamada; kits instalam sistemas inteiros sem o código passar
+   pelo modelo; a IA principal manda o contexto necessário ao delegar, agrupa tarefas pequenas e faz as
+   triviais ela mesma (cada subagente começa com um contexto novo).
+
 ## Desenvolvimento
 
 ```bash
@@ -253,6 +282,7 @@ npm run build        # compila para dist/
 npm run typecheck    # verificação de tipos (código e testes)
 npm test             # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes, versões)
 npm run smoke        # inicia o servidor compilado via stdio e confere as ferramentas
+npm run token-report # custo fixo em tokens (definições + instruções) e as maiores ferramentas
 npm run lint:luau    # sintaxe e formatação do plugin Luau (StyLua)
 npm run format:luau  # formata o plugin
 ```
@@ -288,5 +318,5 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 ## Próximos passos (roadmap)
 
 - Playtest com vários jogadores (`ExecuteMultiplayerTestAsync`).
-- Mais kits (combate, inventário, missões, NPCs inimigos) e modelos completos por gênero.
+- Mais kits (times/PvP, veículos, construção, pets) e modelos completos por gênero.
 - Inserção de assets da Creator Store e geração de terreno.

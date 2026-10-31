@@ -1,0 +1,49 @@
+{
+  "name": "missoes",
+  "title": "Missões",
+  "description": "Missões com objetivos (ir, coletar, derrotar, evento), pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas em moedas e itens, progresso salvo, rastreador e avisos na tela. Integra-se aos kits Combate e Inventário quando instalados.",
+  "requires": ["dados"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Missoes",
+          "children": [
+            { "className": "ModuleScript", "name": "Missoes", "sourceFile": "Missoes.luau" },
+            { "className": "RemoteFunction", "name": "Obter" },
+            { "className": "RemoteEvent", "name": "Atualizado" },
+            { "className": "RemoteEvent", "name": "Aviso" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Missoes",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "MissaoConcluida" },
+            { "className": "ModuleScript", "name": "Quests", "sourceFile": "Quests.luau" },
+            { "className": "Script", "name": "MissoesServer", "sourceFile": "MissoesServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Missoes",
+          "children": [{ "className": "LocalScript", "name": "MissoesUI", "sourceFile": "MissoesUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Missoes/Missoes` — lista de `{id, name, description, objective = {type, target, amount}, reward = {moedas, xp, itens}, requires, autoStart}`; tipos: `ir`, `coletar`, `derrotar`, `evento`. Edite com `studio_edit_script`.\n- **Servidor:** `ServerScriptService/Missoes/Quests`: `Start(jogador, id) -> (ok, msg)`, `Progress(jogador, tipo, alvo, n?)` (use `\"evento\"` para objetivos do seu jogo), `Get(jogador)`; evento `ServerScriptService/Missoes/MissaoConcluida` `(jogador, missão)`.\n- **Mapa:** destinos de `ir` = `BasePart` com tag `OBJECTIVE_TAG` (padrão `ObjetivoMissao`) e atributo `@Alvo`; doadores = NPC/peça com tag `GIVER_TAG` (padrão `DadorDeMissao`) e atributo `@Missao` (ganha ProximityPrompt).\n- **Integrações:** `derrotar` usa o evento `Abate` do kit Combate (alvo = atributo `@Tipo` do inimigo ou o nome); `coletar` usa `ItemAdicionado` do kit Inventário; recompensas usam os kits Moedas, Níveis (xp) e Inventário. Os kits são detectados quando o jogo inicia, então a ordem de instalação não importa.\n- **Remotes:** `ReplicatedStorage/Missoes/Obter` (estado), `Atualizado` (servidor -> cliente: estado), `Aviso` (servidor -> cliente: texto).\n- **Interface padrão:** ScreenGui `MissoesUI` (rastreador e avisos); desligue com `SHOW_DEFAULT_UI=false`."
+}

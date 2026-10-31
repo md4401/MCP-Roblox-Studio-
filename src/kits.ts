@@ -234,6 +234,12 @@ export function kitMarkerPath(kit: Kit): string {
   return `${target.parent}/${node.name ?? node.className}`;
 }
 
+/** Uma linha por kit: o suficiente para escolher; detalhes com kit_list(name). */
+export function summarizeKit(kit: Kit): string {
+  const requires = kit.requires.length ? ` [requer ${kit.requires.join(", ")}]` : "";
+  return `- ${kit.name}: ${kit.title}${requires} — ${kit.description}`;
+}
+
 export function describeKit(kit: Kit): string {
   const lines = [`## ${kit.name} — ${kit.title}`, kit.description];
   if (kit.requires.length) lines.push(`Requer: ${kit.requires.join(", ")}`);

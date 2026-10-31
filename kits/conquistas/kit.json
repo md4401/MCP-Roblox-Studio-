@@ -1,0 +1,48 @@
+{
+  "name": "conquistas",
+  "title": "Conquistas e recompensa diária",
+  "description": "Conquistas desbloqueadas por estatísticas (abates, missões, nível, dias seguidos ou estatísticas do jogo) com recompensa em moedas, e recompensa diária que cresce com a sequência de dias.",
+  "requires": ["dados"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Conquistas",
+          "children": [
+            { "className": "ModuleScript", "name": "Lista", "sourceFile": "Lista.luau" },
+            { "className": "RemoteFunction", "name": "Obter" },
+            { "className": "RemoteEvent", "name": "Aviso" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Conquistas",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "ConquistaDesbloqueada" },
+            { "className": "ModuleScript", "name": "Achievements", "sourceFile": "Achievements.luau" },
+            { "className": "Script", "name": "ConquistasServer", "sourceFile": "ConquistasServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Conquistas",
+          "children": [{ "className": "LocalScript", "name": "ConquistasUI", "sourceFile": "ConquistasUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Conquistas/Lista` — `{id, name, description, stat, goal, reward = {moedas}}`; edite com `studio_edit_script`.\n- **Estatísticas automáticas:** `abates` (kit Combate), `missoes` (kit Missões), `nivel` (kit Níveis), `dias` (sequência diária). Outras: `ServerScriptService/Conquistas/Achievements.Increment(jogador, stat, n)` ou `SetMax(jogador, stat, valor)`.\n- **Evento (servidor):** `ServerScriptService/Conquistas/ConquistaDesbloqueada` `(jogador, conquista)`.\n- **Recompensa diária:** ao entrar, uma vez por dia (UTC): `DAILY_BASE x min(dias seguidos, DAILY_MAX_STREAK)` moedas (kit Moedas).\n- **Remotes:** `ReplicatedStorage/Conquistas/Obter` (RemoteFunction -> `{stats, unlocked, streak}`), `Aviso` (servidor -> cliente: texto).\n- **Interface padrão:** ScreenGui `ConquistasUI` (avisos); desligue com `SHOW_DEFAULT_UI=false`."
+}

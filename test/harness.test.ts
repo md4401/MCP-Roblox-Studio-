@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadHarness, wrapChecks } from "../src/harness.js";
+import { HELP_TOPICS } from "../src/tools/help.js";
 
 const root = join(import.meta.dirname, "..");
 const plugin = readFileSync(join(root, "plugin", "RobloxAIGameBuilder.server.luau"), "utf8");
-const studioTools = readFileSync(join(root, "src", "tools", "studio.ts"), "utf8");
 const harness = loadHarness();
 
 function ctxMembers(source: string): Set<string> {
@@ -16,11 +16,11 @@ function ctxMembers(source: string): Set<string> {
 }
 
 function describedMembers(side: "servidor" | "cliente"): string[] {
-  const description = /"studio_run_playtest",[\s\S]*?inputSchema/.exec(studioTools)![0];
-  const marker = side === "servidor" ? "- servidor (serverChecks):" : "- cliente (clientChecks):";
-  const start = description.indexOf(marker);
-  const end = side === "servidor" ? description.indexOf("- cliente (clientChecks):") : description.indexOf("Alvos aceitam");
-  return [...new Set([...description.slice(start, end).matchAll(/ctx\.([a-zA-Z]+)/g)].map((m) => m[1]))];
+  // A API do ctx é documentada em studio_help("playtest") (fora das descrições, para economizar tokens).
+  const doc = HELP_TOPICS.playtest;
+  const start = doc.indexOf(side === "servidor" ? "Servidor:" : "Cliente:");
+  const end = side === "servidor" ? doc.indexOf("Cliente:") : doc.indexOf("Alvos:");
+  return [...new Set([...doc.slice(start, end).matchAll(/ctx\.([a-zA-Z]+)/g)].map((m) => m[1]))];
 }
 
 describe("harness do playtest", () => {
