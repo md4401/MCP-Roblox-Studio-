@@ -278,39 +278,48 @@ export class ProjectStore {
   }
 
   /** Resumo em Markdown para a IA retomar o trabalho. */
-  async getContext(opts: { maxDocChars?: number; decisions?: number } = {}): Promise<string> {
+  /**
+   * Resumo em Markdown para a IA retomar o trabalho.
+   * `sections` limita os documentos; `role` limita as tarefas às daquele papel (subagentes leem só o que usam).
+   */
+  async getContext(
+    opts: { maxDocChars?: number; decisions?: number; sections?: DocSection[]; role?: Role } = {},
+  ): Promise<string> {
     const maxDocChars = opts.maxDocChars ?? 6000;
     const nDecisions = opts.decisions ?? 15;
     const data = await this.load();
     const lines: string[] = [];
-    lines.push(`# Projeto: ${data.name}`, "");
-    lines.push(`- **Gênero:** ${data.genre}`, `- **Ideia:** ${data.pitch}`, `- **Atualizado em:** ${data.updatedAt}`, "");
+    lines.push(`# Projeto: ${data.name} (${data.genre})`, `Ideia: ${data.pitch}`);
 
-    lines.push("## Documentos");
-    for (const section of DOC_SECTIONS) {
+    const sections = opts.sections?.length ? opts.sections : [...DOC_SECTIONS];
+    const empty: string[] = [];
+    for (const section of sections) {
       const doc = (await this.readDoc(section)).trim();
-      lines.push("", `### ${section} — ${DOC_TITLES[section]}`);
       if (!doc) {
-        lines.push("_(vazio)_");
-      } else if (doc.length > maxDocChars) {
-        lines.push(doc.slice(0, maxDocChars), `\n_(truncado: ${doc.length} caracteres; arquivo ${this.docFile(section)})_`);
+        empty.push(section);
+        continue;
+      }
+      lines.push("", `## ${section} — ${DOC_TITLES[section]}`);
+      if (doc.length > maxDocChars) {
+        lines.push(doc.slice(0, maxDocChars), `_(truncado: ${doc.length} caracteres; use project_read_doc ${section})_`);
       } else {
         lines.push(doc);
       }
     }
+    if (empty.length) lines.push("", `Documentos vazios: ${empty.join(", ")}`);
 
-    lines.push("", "## Decisões recentes");
     const recent = data.decisions.slice(-nDecisions);
-    if (!recent.length) lines.push("_(nenhuma)_");
-    for (const d of recent) lines.push(`- **${d.title}** — ${d.rationale} _(${d.at.slice(0, 10)})_`);
+    if (recent.length) {
+      lines.push("", "## Decisões recentes");
+      for (const d of recent) lines.push(`- ${d.title} — ${d.rationale}`);
+    }
 
-    lines.push("", "## Tarefas");
-    const counts = TASK_STATUSES.map((s) => `${s}: ${data.tasks.filter((t) => t.status === s).length}`);
-    lines.push(counts.join(" · "));
-    const open = data.tasks.filter((t) => t.status !== "done");
-    for (const t of open) lines.push(formatTaskLine(t));
-    const ready = ProjectStore.readyTasks(data);
-    if (ready.length) lines.push("", `**Prontas para começar:** ${ready.map((t) => t.id).join(", ")}`);
+    const tasks = opts.role ? data.tasks.filter((t) => t.role === opts.role) : data.tasks;
+    lines.push("", `## Tarefas${opts.role ? ` (${opts.role})` : ""}`);
+    lines.push(TASK_STATUSES.map((s) => `${s}: ${tasks.filter((t) => t.status === s).length}`).join(" · "));
+    for (const t of tasks.filter((t) => t.status !== "done")) lines.push(formatTaskLine(t));
+    const ready = ProjectStore.readyTasks(data).filter((t) => !opts.role || t.role === opts.role);
+    if (ready.length) lines.push(`Prontas para começar: ${ready.map((t) => t.id).join(", ")}`);
     return lines.join("\n");
   }
 }

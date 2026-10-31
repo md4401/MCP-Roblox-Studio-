@@ -51,13 +51,10 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
     {
       title: "Baixar scripts para o disco",
       description:
-        `Copia os scripts do Studio para arquivos .luau em ${scriptsDir} (Script -> .server.luau, LocalScript -> .client.luau, ` +
-        "ModuleScript -> .luau, pastas iguais à hierarquia). Depois disso dá para usar Read/Grep/Edit do Claude Code e git nos " +
-        "scripts e mandar as mudanças de volta com studio_push_scripts. Arquivos editados no disco desde o último sync não são " +
-        "sobrescritos (conflito) a menos que force=true. Scripts que sumiram do Studio têm o arquivo removido se ele não foi editado.",
+        `Studio -> arquivos .luau em ${scriptsDir} (para Read/Grep/Edit e git). Não sobrescreve arquivos editados sem force (studio_help sync).`,
       inputSchema: {
-        root: z.string().default("game").describe('Só os scripts sob este caminho (ex.: "ServerScriptService"). "game" = todos.'),
-        force: z.boolean().default(false).describe("Sobrescreve arquivos editados no disco com a versão do Studio."),
+        root: z.string().default("game"),
+        force: z.boolean().default(false),
       },
     },
     safe(async ({ root, force }) => {
@@ -102,18 +99,15 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
     {
       title: "Enviar scripts do disco para o Studio",
       description:
-        `Envia para o Studio os arquivos .luau de ${scriptsDir} que mudaram desde o último sync (editados ou novos), numa ` +
-        "única ação desfazível (Ctrl+Z). Se o script também mudou no Studio desde o último sync, é conflito e não é enviado " +
-        "(a menos que force=true). Arquivos novos criam o script (e pastas que faltarem). Arquivos apagados no disco só são " +
-        "listados: nada é apagado no Studio. Use dryRun=true para ver o que seria enviado.",
+        `Arquivos alterados/novos de ${scriptsDir} -> Studio, num só Ctrl+Z. Conflito se também mudou no Studio (force envia).`,
       inputSchema: {
         files: z
           .array(z.string())
           .optional()
-          .describe("Só estes arquivos (caminho relativo, ex.: ServerScriptService/Loja/LojaServer.server.luau). Padrão: todos os alterados."),
-        force: z.boolean().default(false).describe("Envia mesmo se o script mudou no Studio desde o último sync."),
+          .describe("Caminhos relativos (padrão: todos os alterados)"),
+        force: z.boolean().default(false),
         dryRun: z.boolean().default(false),
-        createFolders: z.boolean().default(true).describe("Cria Folders que faltarem no caminho de arquivos novos."),
+        createFolders: z.boolean().default(true),
       },
     },
     safe(async ({ files, force, dryRun, createFolders }) => {
@@ -193,8 +187,7 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
     {
       title: "Estado da sincronização",
       description:
-        `Compara ${scriptsDir} com o Studio desde o último sync, como um "git status": o que mudou só no disco (enviar com ` +
-        "studio_push_scripts), só no Studio (baixar com studio_pull_scripts), nos dois (conflito), e scripts novos ou apagados.",
+        `"git status" entre ${scriptsDir} e o Studio: mudou no disco, no Studio, nos dois, novos e apagados.`,
       annotations: { readOnlyHint: true },
     },
     safe(async () => {

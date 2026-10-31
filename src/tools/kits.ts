@@ -1,9 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { StudioBridge } from "../bridge/server.js";
-import { KitError, describeKit, installOrder, kitMarkerPath, loadKits, renderKit, type Kit } from "../kits.js";
+import { KitError, describeKit, installOrder, kitMarkerPath, loadKits, renderKit, summarizeKit, type Kit } from "../kits.js";
 import type { ProjectStore } from "../project/store.js";
-import { json, safe, text } from "./util.js";
+import { safe, text } from "./util.js";
 
 interface BuildResult {
   createdCount?: number;
@@ -18,33 +18,32 @@ export function registerKitTools(server: McpServer, bridge: StudioBridge, store:
   server.registerTool(
     "kit_list",
     {
-      title: "Listar kits prontos",
+      title: "Kits prontos",
       description:
-        "Lista os kits de sistemas prontos e testados (salvamento de dados, moedas, checkpoints, rodadas, loja, combate com inimigos, inventário com coletáveis, missões, níveis/XP, habilidades, diálogos de NPC, conquistas e recompensa diária), " +
-        "com dependências, opções e o contrato (caminhos, remotes, atributos) que o resto do jogo pode usar. " +
-        "Prefira um kit a escrever o mesmo sistema do zero.",
+        "Sistemas prontos e testados (dados, moedas, combate, inventário, missões, níveis, loja...). Sem name: resumo; com name: opções e contrato. Prefira kit a reescrever.",
+      inputSchema: { name: z.string().optional() },
       annotations: { readOnlyHint: true },
     },
-    safe(async () => {
-      const all = [...kits().values()];
-      return text(all.length ? all.map(describeKit).join("\n\n") : "(nenhum kit encontrado)");
+    safe(async ({ name }) => {
+      const all = kits();
+      if (name) {
+        const kit = all.get(name);
+        if (!kit) throw new KitError(`kit "${name}" não existe. Disponíveis: ${[...all.keys()].join(", ")}`);
+        return text(describeKit(kit));
+      }
+      return text(all.size ? [...all.values()].map(summarizeKit).join("\n") : "(nenhum kit encontrado)");
     }),
   );
 
   server.registerTool(
     "studio_install_kit",
     {
-      title: "Instalar kit pronto",
+      title: "Instalar kit",
       description:
-        "Instala um kit no Studio (scripts, módulos, remotes e pastas), com as opções escolhidas. " +
-        "Dependências que faltam são instaladas antes. Reinstalar um kit substitui as pastas dele " +
-        "(perde edições feitas nelas). O contrato do kit é acrescentado ao documento systems do projeto.",
+        "Instala um kit (e dependências que faltam) com opções; registra o contrato em project systems. Reinstalar substitui as pastas do kit.",
       inputSchema: {
-        name: z.string().describe("Nome do kit (veja kit_list)."),
-        options: z
-          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-          .default({})
-          .describe('Opções do kit, ex.: {"CURRENCY_NAME": "Gemas", "START_AMOUNT": 100}.'),
+        name: z.string(),
+        options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
         withDependencies: z
           .boolean()
           .default(true)
@@ -99,12 +98,14 @@ export function registerKitTools(server: McpServer, bridge: StudioBridge, store:
       }
 
       const documented = await documentContracts(store, toInstall);
-      return json({
-        installed,
-        alreadyPresent: alreadyPresent.length ? alreadyPresent : undefined,
-        documentedInProject: documented,
-        contract: toInstall.map((k) => `### Kit: ${k.title} (${k.name})\n${k.contract}`).join("\n\n"),
-      });
+      // Só o contrato do kit pedido: o das dependências já está no documento systems (ou em kit_list(name)).
+      const lines = installed.map(
+        (i) => `Instalado ${i.kit}: ${i.created} instâncias em ${i.roots.join(", ")}${i.errors ? ` — erros: ${JSON.stringify(i.errors)}` : ""}`,
+      );
+      if (alreadyPresent.length) lines.push(`Já instalados: ${alreadyPresent.join(", ")}`);
+      lines.push(documented ? "Contratos registrados em project systems." : "Sem projeto: contratos não registrados.");
+      lines.push("", `Contrato de ${target.name}:`, target.contract);
+      return text(lines.join("\n"));
     }),
   );
 }

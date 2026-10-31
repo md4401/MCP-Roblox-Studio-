@@ -1,46 +1,56 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { PROTOCOL_VERSION } from "../bridge/protocol.js";
-import { SERVER_VERSION } from "../version.js";
 import type { StudioBridge } from "../bridge/server.js";
 import { loadHarness, wrapChecks } from "../harness.js";
+import { SERVER_VERSION } from "../version.js";
+import {
+  formatBuild,
+  formatErrors,
+  formatLogs,
+  formatMatches,
+  formatPlace,
+  formatPropertyResults,
+  formatRun,
+  formatSearch,
+  formatTree,
+  numberLines,
+  type BuildResult,
+  type LogEntry,
+  type PathMatch,
+  type PlaceSummary,
+  type PropertyResult,
+  type RunReport,
+  type ScriptError,
+  type TreeNode,
+} from "./format.js";
 import { json, safe, text } from "./util.js";
 
-const PATH_HELP =
-  'Caminho separado por "/" a partir do serviço, ex.: "Workspace/Map/Tree" ou "ServerScriptService/Combat". Use "game" para a raiz.';
-
-const VALUE_HELP =
-  "Mapa propriedade -> valor. Formatos: Vector3/Vector2 [x,y,(z)], Color3 [r,g,b] (0-1) ou \"#rrggbb\", " +
-  "CFrame [x,y,z] ou 12 números, UDim2 [escalaX,offsetX,escalaY,offsetY], UDim [escala,offset], " +
-  'Enum pelo nome ("Neon"), BrickColor pelo nome ("Bright red"), NumberRange [min,max], ' +
-  'referência a Instance pelo caminho ("Workspace/Spawn"). Atributos: use a chave "@NomeDoAtributo". ' +
-  'Tags do CollectionService: chave "$tags" com lista de strings.';
-
-const properties = z.record(z.string(), z.any()).describe(VALUE_HELP);
-
+// Descrições curtas: o detalhe fica em studio_help (custa tokens só quando usado).
+const path = z.string().describe('Caminho "Servico/Pasta/Nome" (studio_help caminhos)');
+const props = z.record(z.string(), z.any()).describe("Propriedade -> valor (studio_help valores)");
 const scriptType = z.enum(["Script", "LocalScript", "ModuleScript"]);
 
-const buildNodeDescription =
-  "Nó: { className, name?, properties?, source? (para scripts), children?: [nós...] }.";
+/** Scripts maiores que isto, lidos inteiros, vêm com a sugestão de ler por intervalo. */
+const LONG_SCRIPT_LINES = 300;
 
 export function registerStudioTools(server: McpServer, bridge: StudioBridge): void {
-  const call = (type: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
-    bridge.call(type, params, timeoutMs);
+  const call = <T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
+    bridge.call<T>(type, params, timeoutMs);
 
   server.registerTool(
     "studio_status",
     {
-      title: "Estado da conexão com o Studio",
-      description:
-        "Mostra se o Roblox Studio está conectado, qual lugar está aberto e a versão do plugin. Chame primeiro se outras ferramentas studio_* falharem.",
+      title: "Estado do Studio",
+      description: "Conexão com o Studio, lugar aberto e versões. Use primeiro se algo studio_* falhar.",
       annotations: { readOnlyHint: true },
     },
     safe(async () => {
       const base = {
         bridgePort: bridge.port,
-        bridgeError: bridge.startError,
+        bridgeError: bridge.startError ?? undefined,
         connected: bridge.isConnected(),
-        session: bridge.session,
+        session: bridge.session ?? undefined,
       };
       if (!base.connected) {
         return json({
@@ -65,57 +75,59 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_summarize_place",
     {
       title: "Resumo do lugar",
-      description:
-        "Visão geral do lugar aberto: quantidade de instâncias por serviço, lista de scripts (caminho, tipo, linhas) e principais pastas/modelos. Bom para entender um projeto existente.",
+      description: "Visão geral: instâncias por serviço e scripts agrupados por pasta (tipo e linhas).",
       annotations: { readOnlyHint: true },
     },
-    safe(async () => json(await call("summarize_place", {}, 60_000))),
+    safe(async () => text(formatPlace(await call<PlaceSummary>("summarize_place", {}, 60_000)))),
   );
 
   server.registerTool(
     "studio_get_tree",
     {
-      title: "Ler árvore de instâncias",
-      description: "Lista a hierarquia de instâncias (nome, classe, nº de filhos) a partir de um caminho.",
+      title: "Árvore de instâncias",
+      description: "Hierarquia a partir de um caminho (Nome (Classe) [+filhos ocultos]).",
       inputSchema: {
-        path: z.string().default("game").describe(PATH_HELP),
+        path: path.default("game"),
         depth: z.number().int().min(0).max(10).default(2),
         maxNodes: z.number().int().min(1).max(2000).default(300),
-        classFilter: z.string().optional().describe("Se informado, retorna uma lista plana dos descendentes que são (IsA) esta classe, em vez da árvore."),
+        classFilter: z.string().optional().describe("Lista plana dos descendentes IsA esta classe"),
       },
       annotations: { readOnlyHint: true },
     },
-    safe(async (args) => json(await call("get_tree", args))),
+    safe(async (args) => {
+      const result = await call<TreeNode & { matches?: PathMatch[]; truncated?: boolean }>("get_tree", args);
+      if (result.matches) return text(formatMatches(result.matches, result.truncated, `${args.classFilter} em ${args.path}`));
+      return text(formatTree(result));
+    }),
   );
 
   server.registerTool(
     "studio_find",
     {
       title: "Procurar instâncias",
-      description: "Procura descendentes por classe (IsA), trecho do nome, tag ou atributo.",
+      description: "Descendentes por classe (IsA), trecho do nome, tag ou atributo.",
       inputSchema: {
-        root: z.string().default("game").describe(PATH_HELP),
+        root: path.default("game"),
         className: z.string().optional(),
         nameContains: z.string().optional(),
         tag: z.string().optional(),
-        attribute: z.string().optional().describe("Nome de atributo que a instância precisa ter."),
+        attribute: z.string().optional(),
         limit: z.number().int().min(1).max(1000).default(100),
       },
       annotations: { readOnlyHint: true },
     },
-    safe(async (args) => json(await call("find", args))),
+    safe(async (args) => {
+      const r = await call<{ matches: PathMatch[]; truncated?: boolean }>("find", args);
+      return text(formatMatches(r.matches, r.truncated));
+    }),
   );
 
   server.registerTool(
     "studio_get_properties",
     {
       title: "Ler propriedades",
-      description:
-        "Lê propriedades, atributos e tags de uma instância. Sem `properties`, retorna um conjunto comum para a classe.",
-      inputSchema: {
-        path: z.string().describe(PATH_HELP),
-        properties: z.array(z.string()).optional(),
-      },
+      description: "Propriedades, atributos e tags de uma instância (sem `properties`: as comuns da classe).",
+      inputSchema: { path, properties: z.array(z.string()).optional() },
       annotations: { readOnlyHint: true },
     },
     safe(async (args) => json(await call("get_properties", args))),
@@ -125,36 +137,34 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_create_instance",
     {
       title: "Criar instância",
-      description: "Cria uma instância (Part, Model, Folder, ScreenGui, etc.) com propriedades. Pode ser desfeito com Ctrl+Z.",
-      inputSchema: {
-        className: z.string(),
-        parent: z.string().describe(PATH_HELP),
-        name: z.string().optional(),
-        properties: properties.optional(),
-      },
+      description: "Cria uma instância com propriedades (Ctrl+Z desfaz). Várias de uma vez: studio_build.",
+      inputSchema: { className: z.string(), parent: path, name: z.string().optional(), properties: props.optional() },
     },
-    safe(async (args) => json(await call("create_instance", args))),
+    safe(async (args) => {
+      const r = await call<{ path: string; class: string; errors?: Record<string, string> }>("create_instance", args);
+      const errors = Object.entries(r.errors ?? {}).map(([prop, err]) => `- ${prop}: ${err}`);
+      return text([`Criado ${r.path} (${r.class})`, ...(errors.length ? ["Erros:", ...errors] : [])].join("\n"));
+    }),
   );
 
   server.registerTool(
     "studio_set_properties",
     {
       title: "Alterar propriedades",
-      description: "Altera propriedades/atributos/tags de uma ou várias instâncias.",
-      inputSchema: {
-        paths: z.array(z.string()).min(1).describe("Uma ou mais instâncias. " + PATH_HELP),
-        properties,
-      },
+      description: "Altera propriedades/atributos/tags de uma ou várias instâncias. Retorna só erros (verbose: tudo).",
+      inputSchema: { paths: z.array(z.string()).min(1), properties: props, verbose: z.boolean().default(false) },
     },
-    safe(async (args) => json(await call("set_properties", args))),
+    safe(async ({ verbose, ...args }) =>
+      text(formatPropertyResults(await call<PropertyResult[]>("set_properties", args), verbose)),
+    ),
   );
 
   server.registerTool(
     "studio_delete_instance",
     {
       title: "Apagar instâncias",
-      description: "Apaga (Destroy) instâncias. Pode ser desfeito com Ctrl+Z.",
-      inputSchema: { paths: z.array(z.string()).min(1).describe(PATH_HELP) },
+      description: "Apaga instâncias (Ctrl+Z desfaz).",
+      inputSchema: { paths: z.array(z.string()).min(1) },
       annotations: { destructiveHint: true },
     },
     safe(async (args) => json(await call("delete_instance", args))),
@@ -163,13 +173,9 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
   server.registerTool(
     "studio_move_instance",
     {
-      title: "Mover/renomear instância",
+      title: "Mover/renomear",
       description: "Muda o Parent e/ou o nome de uma instância.",
-      inputSchema: {
-        path: z.string().describe(PATH_HELP),
-        newParent: z.string().optional(),
-        newName: z.string().optional(),
-      },
+      inputSchema: { path, newParent: z.string().optional(), newName: z.string().optional() },
     },
     safe(async (args) => json(await call("move_instance", args))),
   );
@@ -178,17 +184,13 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_clone_instance",
     {
       title: "Clonar instância",
-      description: "Clona uma instância (com descendentes), opcionalmente várias vezes, com deslocamento entre as cópias.",
+      description: "Clona uma instância, opcionalmente N vezes com deslocamento [x,y,z] acumulado.",
       inputSchema: {
-        path: z.string().describe(PATH_HELP),
+        path,
         newParent: z.string().optional(),
         newName: z.string().optional(),
         count: z.number().int().min(1).max(200).default(1),
-        offset: z
-          .array(z.number())
-          .length(3)
-          .optional()
-          .describe("Deslocamento [x,y,z] acumulado aplicado a cada cópia (Model via PivotTo, BasePart via CFrame)."),
+        offset: z.array(z.number()).length(3).optional(),
       },
     },
     safe(async (args) => json(await call("clone_instance", args))),
@@ -197,14 +199,27 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
   server.registerTool(
     "studio_get_script_source",
     {
-      title: "Ler código de script",
-      description: "Retorna o código-fonte de um Script, LocalScript ou ModuleScript.",
-      inputSchema: { path: z.string().describe(PATH_HELP) },
+      title: "Ler script",
+      description:
+        "Código de um script. startLine/endLine leem só um trecho, numerado (use as linhas de studio_search_scripts).",
+      inputSchema: {
+        path,
+        startLine: z.number().int().min(1).optional(),
+        endLine: z.number().int().min(1).optional(),
+      },
       annotations: { readOnlyHint: true },
     },
-    safe(async (args) => {
-      const r = (await call("get_script_source", args)) as { path: string; className: string; source: string };
-      return text(`-- ${r.path} (${r.className})\n${r.source}`);
+    safe(async ({ path: scriptPath, startLine, endLine }) => {
+      const r = await call<{ path: string; className: string; source: string }>("get_script_source", { path: scriptPath });
+      const lines = r.source.split("\n");
+      if (startLine !== undefined || endLine !== undefined) {
+        const first = Math.min(startLine ?? 1, lines.length);
+        const last = Math.min(endLine ?? lines.length, lines.length);
+        const slice = lines.slice(first - 1, last).join("\n");
+        return text(`-- ${r.path} (${r.className}) linhas ${first}-${last} de ${lines.length}\n${numberLines(slice, first)}`);
+      }
+      const hint = lines.length > LONG_SCRIPT_LINES ? ` — ${lines.length} linhas; para economizar, leia por intervalo` : "";
+      return text(`-- ${r.path} (${r.className})${hint}\n${r.source}`);
     }),
   );
 
@@ -212,13 +227,8 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_set_script_source",
     {
       title: "Escrever script",
-      description:
-        "Define o código de um script. Se o caminho não existir, cria o script (tipo definido por scriptType) no pai indicado pelo caminho.",
-      inputSchema: {
-        path: z.string().describe(PATH_HELP + " O último segmento é o nome do script."),
-        source: z.string(),
-        scriptType: scriptType.default("Script").describe("Usado apenas ao criar."),
-      },
+      description: "Define o código inteiro de um script; cria se não existir. Para mudanças pontuais: studio_edit_script.",
+      inputSchema: { path, source: z.string(), scriptType: scriptType.default("Script").describe("Só ao criar") },
     },
     safe(async (args) => json(await call("set_script_source", args))),
   );
@@ -226,21 +236,13 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
   server.registerTool(
     "studio_edit_script",
     {
-      title: "Editar trechos de um script",
+      title: "Editar trechos de script",
       description:
-        "Substitui trechos exatos de um script sem reenviar o arquivo inteiro (mais barato e não apaga o resto do código). " +
-        "Cada `old` precisa aparecer exatamente uma vez (ou use replaceAll); copie o trecho com os mesmos espaços/tabs. " +
-        "As edições são aplicadas em ordem e tudo vira uma única ação desfazível. Para criar um script novo, use studio_set_script_source.",
+        "Troca trechos exatos (old precisa ser único, salvo replaceAll), em ordem, num só Ctrl+Z. Copie o trecho com os mesmos espaços.",
       inputSchema: {
-        path: z.string().describe(PATH_HELP),
+        path,
         edits: z
-          .array(
-            z.object({
-              old: z.string().min(1).describe("Trecho atual, exatamente como está no script."),
-              new: z.string().describe("Texto que substitui o trecho."),
-              replaceAll: z.boolean().default(false).describe("Substitui todas as ocorrências."),
-            }),
-          )
+          .array(z.object({ old: z.string().min(1), new: z.string(), replaceAll: z.boolean().default(false) }))
           .min(1),
       },
     },
@@ -251,86 +253,114 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_search_scripts",
     {
       title: "Buscar nos scripts",
-      description:
-        "Procura um texto em todos os scripts e devolve caminho, número da linha e a linha encontrada. " +
-        "Use para achar onde uma função, RemoteEvent, atributo ou tag é usado antes de editar.",
+      description: "Busca texto em todos os scripts: caminho:linha: trecho.",
       inputSchema: {
         pattern: z.string().min(1),
-        root: z.string().default("game").describe(PATH_HELP),
-        plain: z.boolean().default(true).describe("false = interpretar como padrão Lua (string.find)."),
-        caseSensitive: z
-          .boolean()
-          .default(false)
-          .describe("Só vale para busca literal (plain=true); padrões Lua são sempre sensíveis a maiúsculas."),
+        root: path.default("game"),
+        plain: z.boolean().default(true).describe("false = padrão Lua"),
+        caseSensitive: z.boolean().default(false),
         maxResults: z.number().int().min(1).max(1000).default(100),
       },
       annotations: { readOnlyHint: true },
     },
-    safe(async (args) => json(await call("search_scripts", args, 60_000))),
+    safe(async (args) =>
+      text(
+        formatSearch(
+          await call<{ count: number; scriptsScanned?: number; truncated?: boolean; matches: { path: string; line: number; text: string }[] }>(
+            "search_scripts",
+            args,
+            60_000,
+          ),
+        ),
+      ),
+    ),
   );
 
   server.registerTool(
     "studio_build",
     {
       title: "Construir hierarquia",
-      description:
-        "Operação de alto nível: cria uma hierarquia inteira (modelos, peças, GUIs, scripts e filhos) em uma única ação desfazível. " +
-        "Ideal para montar mapas, NPCs, interfaces e sistemas de uma vez. " +
-        buildNodeDescription,
+      description: "Cria uma hierarquia inteira (peças, modelos, GUIs, scripts) num só Ctrl+Z (formato: studio_help build).",
       inputSchema: {
-        parent: z.string().describe(PATH_HELP),
-        nodes: z.array(z.record(z.string(), z.any())).min(1).describe(buildNodeDescription + " " + VALUE_HELP),
-        replaceExisting: z
-          .boolean()
-          .default(false)
-          .describe("Se true, apaga filhos de mesmo nome no pai antes de criar os nós do nível superior."),
+        parent: path,
+        nodes: z.array(z.record(z.string(), z.any())).min(1),
+        replaceExisting: z.boolean().default(false),
+        verbose: z.boolean().default(false).describe("Lista todas as instâncias criadas"),
       },
     },
-    safe(async (args) => json(await call("build", args, 120_000))),
+    safe(async ({ verbose, ...args }) => text(formatBuild(await call<BuildResult>("build", args, 120_000), verbose))),
+  );
+
+  server.registerTool(
+    "studio_batch",
+    {
+      title: "Várias operações",
+      description:
+        "Executa create/set/delete/move/clone/script/edit/build numa chamada e num só Ctrl+Z (studio_help batch). Prefira a várias chamadas pequenas.",
+      inputSchema: {
+        ops: z
+          .array(
+            z
+              .object({ op: z.enum(["create", "set", "delete", "move", "clone", "script", "edit", "build"]) })
+              .passthrough(),
+          )
+          .min(1)
+          .max(200),
+        atomic: z.boolean().default(true).describe("Se uma falhar, nada é aplicado"),
+      },
+    },
+    safe(async (args) => {
+      const r = await call<{ results: { op: string; ok: boolean; result?: unknown; error?: string }[]; reverted?: boolean }>(
+        "batch",
+        args,
+        120_000,
+      );
+      const lines = r.results.map((x, i) => `${i + 1}. ${x.op}: ${x.ok ? summarizeOp(x.op, x.result) : `ERRO ${x.error}`}`);
+      if (r.reverted) lines.unshift("Nada foi aplicado (atomic): corrija a operação com erro e repita.");
+      return text(lines.join("\n"));
+    }),
   );
 
   server.registerTool(
     "studio_run_luau",
     {
       title: "Executar Luau",
-      description:
-        "Executa código Luau no contexto do plugin (modo edição) e retorna o que foi impresso e os valores retornados. " +
-        "Útil para operações em massa, geração procedural e inspeção. Mudanças podem ser desfeitas com Ctrl+Z.",
-      inputSchema: {
-        code: z.string(),
-        timeoutSeconds: z.number().int().min(1).max(300).default(30),
-      },
+      description: "Executa Luau no Studio (modo edição); devolve prints e retornos. Ctrl+Z desfaz.",
+      inputSchema: { code: z.string(), timeoutSeconds: z.number().int().min(1).max(300).default(30) },
     },
-    safe(async (args) =>
-      json(await call("run_luau", { code: args.code }, args.timeoutSeconds * 1000 + 5_000)),
-    ),
+    safe(async (args) => json(await call("run_luau", { code: args.code }, args.timeoutSeconds * 1000 + 5_000))),
   );
 
   server.registerTool(
     "studio_get_output",
     {
-      title: "Ler saída (Output)",
-      description:
-        "Lê as mensagens recentes da janela Output (print, warn, erros), inclusive durante simulação. Use sinceId para ler só as novas. " +
-        "O campo `errors` traz os erros de script estruturados: mensagem, caminho do script, linha e stack.",
+      title: "Ler Output",
+      description: "Mensagens e erros (com script e linha) recentes do Output, agrupados. sinceId lê só as novas.",
       inputSchema: {
         sinceId: z.number().int().min(0).default(0),
         maxEntries: z.number().int().min(1).max(1000).default(200),
-        types: z
-          .array(z.enum(["output", "info", "warning", "error"]))
-          .optional()
-          .describe("Filtra pelo tipo de mensagem."),
+        types: z.array(z.enum(["output", "info", "warning", "error"])).optional(),
       },
       annotations: { readOnlyHint: true },
     },
-    safe(async (args) => json(await call("get_output", args))),
+    safe(async (args) => {
+      const r = await call<{ entries: LogEntry[]; errors?: ScriptError[]; truncated?: boolean; lastId: number }>(
+        "get_output",
+        args,
+      );
+      const out = [`lastId=${r.lastId}${r.truncated ? " (truncado)" : ""}`];
+      if (r.errors?.length) out.push("Erros:", ...formatErrors(r.errors));
+      const logs = formatLogs(r.entries);
+      out.push(...(logs.length ? ["Output:", ...logs] : ["(sem mensagens)"]));
+      return text(out.join("\n"));
+    }),
   );
 
   server.registerTool(
     "studio_clear_output",
     {
-      title: "Limpar buffer de saída",
-      description: "Esvazia o buffer de mensagens guardado pelo plugin (não apaga a janela Output do Studio).",
+      title: "Limpar Output",
+      description: "Esvazia o buffer de mensagens do plugin.",
     },
     safe(async () => json(await call("clear_output"))),
   );
@@ -338,21 +368,23 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
   server.registerTool(
     "studio_start_simulation",
     {
-      title: "Iniciar simulação",
+      title: "Simular (modo Run)",
       description:
-        "Inicia a simulação do servidor (equivale a Run/F8: scripts rodam, sem jogador). Depois use studio_get_output para ver erros e studio_stop_simulation para parar.",
+        "Roda os scripts sem jogador (Run). Com durationSeconds para sozinho e devolve erros/avisos. Com jogador: studio_run_playtest.",
       inputSchema: {
-        durationSeconds: z
-          .number()
-          .min(0)
-          .max(120)
-          .default(0)
-          .describe("Se > 0, para automaticamente depois desse tempo e retorna a saída produzida."),
+        durationSeconds: z.number().min(0).max(120).default(0),
+        includeOutput: z.boolean().default(false).describe("Inclui prints, não só avisos/erros"),
       },
     },
-    safe(async (args) =>
-      json(await call("start_simulation", args, (args.durationSeconds + 20) * 1000)),
-    ),
+    safe(async ({ durationSeconds, includeOutput }) => {
+      const r = await call<RunReport & { running?: boolean; sinceId?: number }>(
+        "start_simulation",
+        { durationSeconds },
+        (durationSeconds + 20) * 1000,
+      );
+      if (r.running) return text(`Simulação rodando (sinceId=${r.sinceId}). Use studio_get_output e studio_stop_simulation.`);
+      return text(formatRun(r, { includeOutput, title: "Simulação" }));
+    }),
   );
 
   server.registerTool(
@@ -360,31 +392,17 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     {
       title: "Playtest com jogador",
       description:
-        "Roda um teste no modo Play (com jogador, personagem, LocalScripts e interface) e devolve os erros e o Output " +
-        "do servidor E do cliente, mais o resultado das verificações. Diferente de studio_start_simulation (modo Run, " +
-        "sem jogador). Verificações são corpos de função Luau que recebem `ctx`:\n" +
-        "- servidor (serverChecks): ctx.player, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), " +
-        "ctx.find(caminho), ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(peça|caminho), ctx.wait(s), ctx.log(...);\n" +
-        "- cliente (clientChecks): ctx.player, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminhoRemoteFunction, ...), " +
-        "ctx.fire(caminhoRemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log.\n" +
-        "Alvos aceitam Vector3, {x,y,z}, uma peça/modelo ou um caminho. Exemplo de serverChecks: " +
-        "'ctx.check(\"tem placar\", ctx.player:FindFirstChild(\"leaderstats\") ~= nil)'. " +
-        "Exemplo de clientChecks: 'local r = ctx.invoke(\"ReplicatedStorage/Loja/Comprar\", \"espada\") ctx.check(\"compra responde\", r ~= nil, r and r.message)'. " +
-        "Requer Studio recente (StudioTestService). Enquanto roda, o Studio fica em modo Play.",
+        "Modo Play com jogador: erros de servidor e cliente + verificações Luau com ctx (studio_help playtest).",
       inputSchema: {
-        durationSeconds: z
-          .number()
-          .min(2)
-          .max(120)
-          .default(10)
-          .describe("Tempo total observando o jogo (as verificações rodam dentro desse tempo)."),
-        serverChecks: z.string().optional().describe("Corpo Luau das verificações no servidor (usa ctx)."),
-        clientChecks: z.string().optional().describe("Corpo Luau das verificações no cliente (usa ctx)."),
+        durationSeconds: z.number().min(2).max(120).default(10),
+        serverChecks: z.string().optional(),
+        clientChecks: z.string().optional(),
+        includeOutput: z.boolean().default(false).describe("Inclui prints, não só avisos/erros"),
       },
     },
-    safe(async ({ durationSeconds, serverChecks, clientChecks }) => {
+    safe(async ({ durationSeconds, serverChecks, clientChecks, includeOutput }) => {
       const timeoutSeconds = durationSeconds + 75;
-      const result = await call(
+      const result = await call<RunReport>(
         "run_playtest",
         {
           harness: loadHarness(),
@@ -395,36 +413,51 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
         },
         (timeoutSeconds + 15) * 1000,
       );
-      return json(result);
+      return text(formatRun(result, { includeOutput, title: "Playtest" }));
     }),
   );
 
   server.registerTool(
     "studio_stop_simulation",
-    {
-      title: "Parar simulação",
-      description: "Para a simulação iniciada por studio_start_simulation e restaura o modo edição.",
-    },
+    { title: "Parar simulação", description: "Para a simulação do modo Run." },
     safe(async () => json(await call("stop_simulation", {}, 20_000))),
   );
 
   server.registerTool(
     "studio_get_selection",
-    {
-      title: "Ler seleção",
-      description: "Retorna as instâncias selecionadas pelo usuário no Studio.",
-      annotations: { readOnlyHint: true },
-    },
-    safe(async () => json(await call("get_selection"))),
+    { title: "Ler seleção", description: "Instâncias selecionadas no Studio.", annotations: { readOnlyHint: true } },
+    safe(async () => text(formatMatches(await call<PathMatch[]>("get_selection"), false, "Selecionadas"))),
   );
 
   server.registerTool(
     "studio_set_selection",
     {
-      title: "Selecionar instâncias",
-      description: "Seleciona instâncias no Studio (útil para mostrar ao usuário o que foi criado).",
-      inputSchema: { paths: z.array(z.string()).describe(PATH_HELP) },
+      title: "Selecionar",
+      description: "Seleciona instâncias no Studio para o usuário ver.",
+      inputSchema: { paths: z.array(z.string()) },
     },
     safe(async (args) => json(await call("set_selection", args))),
   );
+}
+
+/** Uma linha por operação do studio_batch. */
+function summarizeOp(op: string, result: unknown): string {
+  const r = (result ?? {}) as Record<string, unknown>;
+  switch (op) {
+    case "create":
+      return `criado ${String(r.path)}${r.errors ? ` (erros: ${JSON.stringify(r.errors)})` : ""}`;
+    case "set": {
+      const list = Array.isArray(result) ? (result as PropertyResult[]) : [];
+      const errors = list.filter((x) => x.errors && Object.keys(x.errors).length);
+      return `${list.length} alterada(s)${errors.length ? `; erros: ${JSON.stringify(errors.map((e) => ({ [e.path]: e.errors })))}` : ""}`;
+    }
+    case "build":
+      return formatBuild(r as BuildResult, false).replace(/\n/g, " | ");
+    case "script":
+      return `${String(r.path)} (${String(r.lines)} linhas${r.created ? ", criado" : ""})`;
+    case "edit":
+      return `${String(r.path)}: ${String(r.replacements)} troca(s)`;
+    default:
+      return JSON.stringify(result);
+  }
 }

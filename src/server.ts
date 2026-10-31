@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { StudioBridge } from "./bridge/server.js";
 import type { ProjectStore } from "./project/store.js";
 import { WORKFLOW, registerPrompts } from "./prompts.js";
+import { slimToolList } from "./slim.js";
+import { registerHelpTool } from "./tools/help.js";
 import { registerKitTools } from "./tools/kits.js";
 import { registerProjectTools } from "./tools/project.js";
 import { registerStudioTools } from "./tools/studio.js";
@@ -24,6 +26,8 @@ export function createMcpServer(
   registerProjectTools(server, store);
   registerKitTools(server, bridge, store, opts.kitsDir);
   registerSyncTools(server, bridge, opts.scriptsDir ?? join(dirname(store.dir), "studio-src"));
+  registerHelpTool(server);
   registerPrompts(server);
+  slimToolList(server);
   return server;
 }

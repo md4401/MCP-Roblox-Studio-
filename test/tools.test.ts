@@ -70,26 +70,39 @@ describe("servidor MCP", () => {
 
   it("explica quando o Studio não está conectado", async () => {
     const status = await client.callTool({ name: "studio_status", arguments: {} });
-    expect(textOf(status)).toContain('"connected": false');
+    expect(textOf(status)).toContain('"connected":false');
     const tree = await client.callTool({ name: "studio_get_tree", arguments: { path: "Workspace" } });
     expect(tree.isError).toBe(true);
     expect(textOf(tree)).toMatch(/não está conectado/);
   });
 
   it("encaminha ferramentas do Studio ao plugin com os parâmetros validados", async () => {
+    const received: Record<string, unknown> = {};
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
-      get_tree: (p) => ({ name: "Workspace", class: "Workspace", params: p }),
+      get_tree: (p) => {
+        received.get_tree = p;
+        return {
+          name: "Workspace",
+          class: "Workspace",
+          childCount: 2,
+          children: [{ name: "Mapa", class: "Folder", childCount: 5 }],
+        };
+      },
       get_script_source: (p) => ({ path: p.path, className: "Script", source: "print('oi')" }),
-      build: (p) => ({ createdCount: (p.nodes as unknown[]).length }),
+      build: (p) => {
+        received.build = p;
+        return { createdCount: 2, roots: ["Workspace/Casa"], created: ["Workspace/Casa", "Workspace/Casa/Chao"] };
+      },
     });
     await plugin.hello();
     plugin.start();
 
     const tree = await client.callTool({ name: "studio_get_tree", arguments: { path: "Workspace" } });
     expect(tree.isError).toBeFalsy();
-    const parsed = JSON.parse(textOf(tree));
     // Valores padrão aplicados pelo schema
-    expect(parsed.params).toEqual({ path: "Workspace", depth: 2, maxNodes: 300 });
+    expect(received.get_tree).toEqual({ path: "Workspace", depth: 2, maxNodes: 300 });
+    // Árvore em texto indentado; filhos não listados aparecem como [+N].
+    expect(textOf(tree)).toMatch(/^Workspace \(Workspace\) \[\+1\]\n  Mapa \(Folder\) \[\+5\]/);
 
     const src = await client.callTool({
       name: "studio_get_script_source",
@@ -104,7 +117,14 @@ describe("servidor MCP", () => {
         nodes: [{ className: "Model", name: "Casa", children: [{ className: "Part", name: "Chao" }] }],
       },
     });
-    expect(JSON.parse(textOf(build))).toEqual({ createdCount: 1 });
+    // Resultado enxuto por padrão (sem a lista de criadas); verbose não é repassado ao plugin.
+    expect(textOf(build)).toBe("Criadas 2 instâncias. Raízes: Workspace/Casa");
+    expect(received.build).not.toHaveProperty("verbose");
+    const verbose = await client.callTool({
+      name: "studio_build",
+      arguments: { parent: "Workspace", nodes: [{ className: "Model" }], verbose: true },
+    });
+    expect(textOf(verbose)).toContain("Workspace/Casa/Chao");
   });
 
   it("studio_status avisa quando o plugin usa outro protocolo", async () => {
@@ -116,14 +136,90 @@ describe("servidor MCP", () => {
     expect(status.warning).toMatch(/protocolo 1/);
   });
 
-  it("devolve JSON compacto quando a resposta é grande", async () => {
+  it("studio_find devolve uma linha por instância, sem chaves JSON repetidas", async () => {
     const big = Array.from({ length: 300 }, (_, i) => ({ path: `Workspace/Parte${i}`, class: "Part" }));
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, { find: () => ({ matches: big }) });
     await plugin.hello();
     plugin.start();
     const out = textOf(await client.callTool({ name: "studio_find", arguments: { className: "Part" } }));
-    expect(out).not.toContain("\n");
-    expect(JSON.parse(out).matches).toHaveLength(300);
+    const lines = out.split("\n");
+    expect(lines[0]).toBe("Encontradas: 300");
+    expect(lines[1]).toBe("Workspace/Parte0 (Part)");
+    expect(out).not.toContain('"path"');
+  });
+
+  it("studio_get_script_source lê um intervalo de linhas numerado", async () => {
+    const source = Array.from({ length: 12 }, (_, i) => `linha ${i + 1}`).join("\n");
+    plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
+      get_script_source: (p) => ({ path: p.path, className: "ModuleScript", source }),
+    });
+    await plugin.hello();
+    plugin.start();
+    const out = textOf(
+      await client.callTool({
+        name: "studio_get_script_source",
+        arguments: { path: "ReplicatedStorage/M", startLine: 9, endLine: 11 },
+      }),
+    );
+    expect(out).toBe("-- ReplicatedStorage/M (ModuleScript) linhas 9-11 de 12\n 9\tlinha 9\n10\tlinha 10\n11\tlinha 11");
+  });
+
+  it("studio_get_output agrupa mensagens e erros repetidos", async () => {
+    const spam = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, type: "warning", message: "loop lento" }));
+    const err = { message: "attempt to index nil", path: "ServerScriptService/Main", line: 7, stack: "Stack Begin\nScript 'x', Line 7\nStack End" };
+    plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
+      get_output: () => ({ entries: [{ id: 0, type: "output", message: "oi" }, ...spam], errors: [err, err, err], lastId: 50 }),
+    });
+    await plugin.hello();
+    plugin.start();
+    const out = textOf(await client.callTool({ name: "studio_get_output", arguments: {} }));
+    expect(out).toContain("lastId=50");
+    expect(out).toContain("- ServerScriptService/Main:7 — attempt to index nil ×3");
+    expect(out).toContain("[warning] loop lento ×50");
+    expect(out.match(/loop lento/g)).toHaveLength(1);
+    expect(out).not.toContain("Stack Begin");
+  });
+
+  it("studio_batch envia as operações e resume uma linha por operação", async () => {
+    let received: Record<string, unknown> = {};
+    plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
+      batch: (p) => {
+        received = p;
+        return {
+          results: [
+            { op: "create", ok: true, result: { path: "Workspace/A", class: "Part" } },
+            { op: "edit", ok: false, error: "edição 1: trecho não encontrado" },
+          ],
+          reverted: true,
+        };
+      },
+    });
+    await plugin.hello();
+    plugin.start();
+    const out = textOf(
+      await client.callTool({
+        name: "studio_batch",
+        arguments: {
+          ops: [
+            { op: "create", className: "Part", parent: "Workspace", name: "A" },
+            { op: "edit", path: "ServerScriptService/Main", edits: [{ old: "x", new: "y" }] },
+          ],
+        },
+      }),
+    );
+    expect(received.atomic).toBe(true);
+    expect((received.ops as { op: string; className?: string }[])[0]).toEqual({
+      op: "create",
+      className: "Part",
+      parent: "Workspace",
+      name: "A",
+    });
+    expect(out).toContain("Nada foi aplicado (atomic)");
+    expect(out).toContain("1. create: criado Workspace/A");
+    expect(out).toContain("2. edit: ERRO edição 1: trecho não encontrado");
+
+    const invalid = await client.callTool({ name: "studio_batch", arguments: { ops: [{ op: "explodir" }] } });
+    expect(invalid.isError).toBe(true);
   });
 
   it("studio_status avisa quando o plugin está em outra versão", async () => {
@@ -135,9 +231,13 @@ describe("servidor MCP", () => {
   });
 
   it("studio_edit_script e studio_search_scripts repassam parâmetros com padrões", async () => {
+    let searchParams: Record<string, unknown> = {};
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
       edit_script: (p) => ({ received: p }),
-      search_scripts: (p) => ({ received: p }),
+      search_scripts: (p) => {
+        searchParams = p;
+        return { count: 1, scriptsScanned: 4, matches: [{ path: "ServerScriptService/Main", line: 3, text: "  remote.OnServerEvent:Connect(f)" }] };
+      },
     });
     await plugin.hello();
     plugin.start();
@@ -161,10 +261,9 @@ describe("servidor MCP", () => {
     });
     expect(empty.isError).toBe(true);
 
-    const search = JSON.parse(
-      textOf(await client.callTool({ name: "studio_search_scripts", arguments: { pattern: "OnServerEvent" } })),
-    );
-    expect(search.received).toEqual({
+    const search = textOf(await client.callTool({ name: "studio_search_scripts", arguments: { pattern: "OnServerEvent" } }));
+    expect(search).toBe("1 ocorrência(s) em 4 scripts\nServerScriptService/Main:3: remote.OnServerEvent:Connect(f)");
+    expect(searchParams).toEqual({
       pattern: "OnServerEvent",
       root: "game",
       plain: true,
@@ -178,7 +277,20 @@ describe("servidor MCP", () => {
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
       run_playtest: (p) => {
         received = p;
-        return { ok: true, errorCount: 0, failedChecks: 0, checks: [{ source: "server", name: "a", passed: true }] };
+        return {
+          ok: false,
+          durationSeconds: 5,
+          players: 1,
+          checks: [
+            { source: "server", name: "a", passed: true },
+            { source: "client", name: "HUD existe", passed: false, detail: "nil" },
+          ],
+          errors: [{ source: "client", message: "erro no HUD", path: "StarterGui/HUD/Main", line: 4 }],
+          output: [
+            { source: "server", type: "output", message: "carregou" },
+            { source: "client", type: "warning", message: "lento" },
+          ],
+        };
       },
     });
     await plugin.hello();
@@ -189,7 +301,16 @@ describe("servidor MCP", () => {
       arguments: { durationSeconds: 5, serverChecks: 'ctx.check("a", true)' },
     });
     expect(out.isError).toBeFalsy();
-    expect(JSON.parse(textOf(out))).toMatchObject({ ok: true, failedChecks: 0 });
+    const report = textOf(out);
+    expect(report.split("\n")[0]).toBe("Playtest: FALHOU · 1 erro(s) · 1/2 verificação(ões) falharam · 5s · 1 jogador(es)");
+    expect(report).toContain("✓ [server] a");
+    expect(report).toContain("✗ [client] HUD existe — nil");
+    expect(report).toContain("- [client] StarterGui/HUD/Main:4 — erro no HUD");
+    // Por padrão só avisos/erros do Output; prints comuns são resumidos.
+    expect(report).toContain("[client][warning] lento");
+    expect(report).not.toContain("carregou");
+    expect(report).toContain("1 mensagens comuns omitidas");
+    expect(received).not.toHaveProperty("includeOutput");
     const harness = received.harness as { server: string; client: string };
     expect(harness.server).toContain("EndTest");
     expect(harness.client).toContain("FireServer");
@@ -216,11 +337,19 @@ describe("servidor MCP", () => {
   });
 
   it("kit_list descreve os kits com opções e contrato", async () => {
-    const out = textOf(await client.callTool({ name: "kit_list", arguments: {} }));
+    // Sem nome: uma linha por kit, sem opções nem contrato.
+    const summary = textOf(await client.callTool({ name: "kit_list", arguments: {} }));
+    expect(summary).toContain("- moedas: Moedas e placar [requer dados] — ");
+    expect(summary).not.toContain("Contrato:");
+    expect(summary).not.toContain("CURRENCY_NAME");
+    // Com nome: detalhe completo daquele kit.
+    const out = textOf(await client.callTool({ name: "kit_list", arguments: { name: "moedas" } }));
     expect(out).toContain("## moedas");
     expect(out).toContain("Requer: dados");
     expect(out).toContain("`CURRENCY_NAME`");
     expect(out).toContain("Contrato:");
+    const missing = await client.callTool({ name: "kit_list", arguments: { name: "nada" } });
+    expect(missing.isError).toBe(true);
   });
 
   it("studio_install_kit instala dependências que faltam, aplica opções e documenta o contrato", async () => {
@@ -242,17 +371,19 @@ describe("servidor MCP", () => {
     plugin.start();
     await client.callTool({ name: "project_init", arguments: { name: "Loja", genre: "simulador", pitch: "x" } });
 
-    const result = JSON.parse(
-      textOf(
-        await client.callTool({
-          name: "studio_install_kit",
-          arguments: { name: "loja", options: { COOLDOWN_SECONDS: 1 } },
-        }),
-      ),
+    const result = textOf(
+      await client.callTool({
+        name: "studio_install_kit",
+        arguments: { name: "loja", options: { COOLDOWN_SECONDS: 1 } },
+      }),
     );
     // dados já estava no lugar; moedas foi instalado antes da loja.
-    expect(result.alreadyPresent).toEqual(["dados"]);
-    expect(result.installed.map((i: { kit: string }) => i.kit)).toEqual(["moedas", "loja"]);
+    expect(result).toContain("Já instalados: dados");
+    expect(result.indexOf("Instalado moedas")).toBeLessThan(result.indexOf("Instalado loja"));
+    expect(result).toContain("Contratos registrados em project systems.");
+    // Só o contrato do kit pedido vem na resposta.
+    expect(result).toContain("Contrato de loja:");
+    expect(result).not.toContain("Contrato de moedas:");
     expect(builds.map((b) => `${b.parent}/${b.nodes[0].name}`)).toEqual([
       "ServerScriptService/Moedas",
       "ReplicatedStorage/Loja",
@@ -321,7 +452,7 @@ describe("servidor MCP", () => {
       name: "task_create",
       arguments: { title: "Sistema de combate", role: "programmer" },
     });
-    expect(JSON.parse(textOf(task)).id).toBe("T-001");
+    expect(textOf(task)).toBe("Criada - [todo] T-001 (programmer) Sistema de combate");
 
     await client.callTool({ name: "task_update", arguments: { id: "T-001", status: "in_progress", note: "começando" } });
 
@@ -332,6 +463,17 @@ describe("servidor MCP", () => {
     expect(ctx).toContain("Anime RPG");
     expect(ctx).toContain("Combate com cooldowns no servidor.");
     expect(ctx).toContain("Dados no DataStore");
+
+    // Contexto filtrado: só as seções e o papel pedidos.
+    await client.callTool({ name: "task_create", arguments: { title: "HUD", role: "ui" } });
+    const filtered = textOf(
+      await client.callTool({ name: "project_get_context", arguments: { sections: ["systems"], role: "ui" } }),
+    );
+    expect(filtered).toContain("Combate com cooldowns no servidor.");
+    expect(filtered).not.toContain("## design");
+    expect(filtered).toContain("T-002 (ui) HUD");
+    expect(filtered).not.toContain("Sistema de combate");
+    expect(filtered.length).toBeLessThan(ctx.length);
 
     const bad = await client.callTool({ name: "task_update", arguments: { id: "T-404", status: "done" } });
     expect(bad.isError).toBe(true);

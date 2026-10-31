@@ -66,7 +66,13 @@ for (const required of ["studio_status", "studio_build", "project_get_context", 
 
 const status = await send("tools/call", { name: "studio_status", arguments: {} });
 const text = status.result?.content?.[0]?.text ?? "";
-if (!text.includes('"connected": false')) fail(`studio_status inesperado: ${text}`);
+let parsedStatus;
+try {
+  parsedStatus = JSON.parse(text);
+} catch {
+  fail(`studio_status não é JSON: ${text}`);
+}
+if (parsedStatus.connected !== false) fail(`studio_status inesperado: ${text}`);
 
 clearTimeout(timer);
 child.kill();

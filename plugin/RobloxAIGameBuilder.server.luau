@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.5.0"
+local VERSION = "0.6.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -612,12 +612,20 @@ end
 -- Histórico (Ctrl+Z)
 ---------------------------------------------------------------------------
 
+-- Profundidade de gravações abertas por este plugin: operações aninhadas (studio_batch) participam da
+-- gravação externa em vez de abrir outra, para que um cancelamento desfaça tudo de uma vez.
+local historyDepth = 0
+
 local function withHistory(name: string, fn: () -> any): any
 	local recording = nil
-	pcall(function()
-		recording = ChangeHistoryService:TryBeginRecording("AI: " .. name)
-	end)
+	if historyDepth == 0 then
+		pcall(function()
+			recording = ChangeHistoryService:TryBeginRecording("AI: " .. name)
+		end)
+	end
+	historyDepth += 1
 	local ok, result = pcall(fn)
+	historyDepth -= 1
 	if recording then
 		ChangeHistoryService:FinishRecording(
 			recording,
@@ -1744,6 +1752,52 @@ handlers.summarize_place = function()
 		end
 	end
 	return { placeName = game.Name, placeId = game.PlaceId, services = services, scripts = scripts }
+end
+
+-- Várias operações numa chamada e numa única gravação de histórico (um Ctrl+Z).
+-- Os handlers chamados por dentro participam desta gravação (ver historyDepth em withHistory).
+local BATCH_HANDLERS = {
+	create = "create_instance",
+	set = "set_properties",
+	delete = "delete_instance",
+	move = "move_instance",
+	clone = "clone_instance",
+	script = "set_script_source",
+	edit = "edit_script",
+	build = "build",
+}
+
+handlers.batch = function(p)
+	assertEditable()
+	local atomic = p.atomic ~= false
+	local results = {}
+	local failed = false
+	local ok, err = pcall(withHistory, "várias operações", function()
+		for i, operation in p.ops do
+			local handlerName = BATCH_HANDLERS[operation.op]
+			if not handlerName then
+				results[i] = { op = tostring(operation.op), ok = false, error = "operação desconhecida" }
+				failed = true
+			else
+				local okOp, result = pcall(handlers[handlerName], operation)
+				if okOp then
+					results[i] = { op = operation.op, ok = true, result = result }
+				else
+					local message = if type(result) == "table" and result.luaError then result.luaError else result
+					results[i] = { op = operation.op, ok = false, error = tostring(message) }
+					failed = true
+				end
+			end
+			if failed and atomic then
+				-- Interrompe e faz o withHistory cancelar a gravação (desfaz o que já foi feito).
+				error("__batch_atomic_abort__", 0)
+			end
+		end
+	end)
+	if not ok and err ~= "__batch_atomic_abort__" then
+		error(err, 0)
+	end
+	return { results = results, reverted = (atomic and failed) or nil }
 end
 
 ---------------------------------------------------------------------------

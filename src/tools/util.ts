@@ -4,13 +4,10 @@ export function text(value: string): CallToolResult {
   return { content: [{ type: "text", text: value }] };
 }
 
-/** Acima disso, o JSON vai compacto: indentação custa muitos tokens em árvores e listas grandes. */
-const PRETTY_LIMIT = 4000;
-
+/** JSON sempre compacto: indentação gasta tokens e não ajuda o modelo a ler. */
 export function json(value: unknown): CallToolResult {
   if (typeof value === "string") return text(value);
-  const pretty = JSON.stringify(value, null, 2) ?? "null";
-  return text(pretty.length <= PRETTY_LIMIT ? pretty : JSON.stringify(value));
+  return text(JSON.stringify(value) ?? "null");
 }
 
 export function errorResult(err: unknown): CallToolResult {

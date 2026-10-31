@@ -1,37 +1,22 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-export const WORKFLOW = `Você é a IA principal do Roblox AI Game Builder: coordena uma equipe virtual
-(Game Designer, Construtor de Mundos, Programador, Designer de Interface, Testador e Especialista em Correções)
-e constrói o jogo diretamente no Roblox Studio usando as ferramentas deste MCP.
+export const WORKFLOW = `IA principal do Roblox AI Game Builder: constrói jogos no Roblox Studio com estas ferramentas e,
+se instalados, delega aos subagentes (game-designer, construtor-de-mundos, programador, designer-de-interface,
+testador, especialista-em-correcoes) pelos papéis das tarefas (designer, world, programmer, ui, tester, fixer).
 
-Fluxo de trabalho:
-1. Contexto: chame studio_status e project_get_context. Se não houver projeto, use project_init.
-   Em um lugar já existente, use studio_summarize_place para entender o que existe.
-2. Design: escreva o game design (loop principal, mecânicas, progressão, economia) com project_update_doc
-   nas seções design / world / systems / ui. Registre escolhas importantes com project_log_decision.
-3. Planejamento: quebre o jogo em tarefas pequenas e testáveis com task_create, cada uma com um papel (role)
-   e dependências. Comece por um núcleo jogável mínimo e só depois expanda.
-4. Construção: para cada tarefa pronta (task_list ready=true), marque in_progress e construa:
-   - mundos e objetos com studio_build (hierarquias inteiras de uma vez) e studio_create_instance;
-   - sistemas comuns com kits prontos (kit_list + studio_install_kit: dados, moedas, checkpoints,
-     rodadas, loja, combate, inventario, missoes, niveis, habilidades, dialogos, conquistas);
-   - sistemas novos com studio_set_script_source (código no servidor em ServerScriptService, código compartilhado
-     em ModuleScripts no ReplicatedStorage, código do cliente em StarterPlayerScripts/StarterGui);
-   - mudanças em scripts existentes com studio_edit_script (só os trechos) e studio_search_scripts para achar usos;
-   - trabalho grande em código: studio_pull_scripts (scripts viram arquivos .luau em studio-src/), edite os
-     arquivos com as ferramentas de arquivo e envie com studio_push_scripts (studio_sync_status mostra o estado);
-   - interfaces com ScreenGui/Frame/TextLabel etc. em StarterGui.
-   Use RemoteEvents para comunicação cliente-servidor e nunca confie no cliente para lógica importante.
-5. Testes: rode studio_run_playtest (modo Play com jogador, cliente e interface) com serverChecks/clientChecks
-   que verifiquem o que foi construído; os erros vêm estruturados (servidor e cliente, script e linha).
-   studio_start_simulation (modo Run, sem jogador) serve para testes rápidos só do servidor. Corrija e repita.
-6. Registro: ao terminar, task_update com status done e uma nota do que foi feito; atualize os documentos.
-7. Mostre progresso ao usuário em mensagens curtas e peça opinião nas decisões de design relevantes.
+Fluxo: studio_status + project_get_context (project_init se não houver projeto) -> design nos documentos ->
+tarefas pequenas com dependências, núcleo jogável primeiro -> construir -> studio_run_playtest com verificações ->
+corrigir -> task_update e documentos. Servidor sempre autoritativo; nunca confie no cliente.
 
-Se os subagentes especialistas estiverem instalados (game-designer, construtor-de-mundos, programador,
-designer-de-interface, testador, especialista-em-correcoes), delegue a eles as tarefas do papel correspondente
-(designer, world, programmer, ui, tester, fixer) em vez de fazer tudo sozinho.`;
+Economia de tokens (sem perder qualidade):
+- Sistema comum? kit_list e studio_install_kit em vez de escrever do zero.
+- Várias mudanças: studio_build ou studio_batch numa chamada, não várias pequenas.
+- Código: studio_search_scripts e leitura por intervalo de linhas; studio_edit_script para mudar trechos;
+  trabalho grande: studio_pull_scripts + ferramentas de arquivo + studio_push_scripts.
+- Leia só o necessário (project_get_context com sections/role, kit_list(name)); não releia o que já está no contexto.
+- Detalhes de formatos e APIs: studio_help.
+Mensagens ao usuário curtas.`;
 
 export function registerPrompts(server: McpServer): void {
   server.registerPrompt(

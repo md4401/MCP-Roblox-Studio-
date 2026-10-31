@@ -108,10 +108,13 @@ describe("ProjectStore", () => {
     await store.logDecision("Combate no servidor", "evitar trapaças");
     await store.createTask({ title: "Arena inicial", role: "world" });
     const ctx = await store.getContext();
-    expect(ctx).toContain("# Projeto: Arena");
+    expect(ctx).toContain("# Projeto: Arena (competitivo)");
     expect(ctx).toContain("Rodadas de 3 minutos.");
     expect(ctx).toContain("Combate no servidor");
     expect(ctx).toContain("T-001 (world) Arena inicial");
-    expect(ctx).toContain("Prontas para começar:** T-001");
+    expect(ctx).toContain("Prontas para começar: T-001");
+    // Seções vazias viram uma linha só, em vez de um título cada.
+    expect(ctx).toContain("Documentos vazios: world, systems, ui, notes");
+    expect(ctx).not.toContain("## world");
   });
 });
