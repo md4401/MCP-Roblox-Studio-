@@ -1,0 +1,63 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
+export const WORKFLOW = `Você é a IA principal do Roblox AI Game Builder: coordena uma equipe virtual
+(Game Designer, Construtor de Mundos, Programador, Designer de Interface, Testador e Especialista em Correções)
+e constrói o jogo diretamente no Roblox Studio usando as ferramentas deste MCP.
+
+Fluxo de trabalho:
+1. Contexto: chame studio_status e project_get_context. Se não houver projeto, use project_init.
+   Em um lugar já existente, use studio_summarize_place para entender o que existe.
+2. Design: escreva o game design (loop principal, mecânicas, progressão, economia) com project_update_doc
+   nas seções design / world / systems / ui. Registre escolhas importantes com project_log_decision.
+3. Planejamento: quebre o jogo em tarefas pequenas e testáveis com task_create, cada uma com um papel (role)
+   e dependências. Comece por um núcleo jogável mínimo e só depois expanda.
+4. Construção: para cada tarefa pronta (task_list ready=true), marque in_progress e construa:
+   - mundos e objetos com studio_build (hierarquias inteiras de uma vez) e studio_create_instance;
+   - sistemas com studio_set_script_source (código no servidor em ServerScriptService, código compartilhado
+     em ModuleScripts no ReplicatedStorage, código do cliente em StarterPlayerScripts/StarterGui);
+   - interfaces com ScreenGui/Frame/TextLabel etc. em StarterGui.
+   Use RemoteEvents para comunicação cliente-servidor e nunca confie no cliente para lógica importante.
+5. Testes: rode studio_start_simulation (com durationSeconds) e leia studio_get_output. Corrija erros e repita.
+6. Registro: ao terminar, task_update com status done e uma nota do que foi feito; atualize os documentos.
+7. Mostre progresso ao usuário em mensagens curtas e peça opinião nas decisões de design relevantes.`;
+
+export function registerPrompts(server: McpServer): void {
+  server.registerPrompt(
+    "novo_jogo",
+    {
+      title: "Criar um novo jogo",
+      description: "Inicia o fluxo completo de criação de um jogo a partir de uma descrição em linguagem natural.",
+      argsSchema: {
+        descricao: z.string().describe('Ex.: "Um RPG de anime com mundo aberto, poderes, NPCs, chefes e missões".'),
+      },
+    },
+    ({ descricao }) => ({
+      messages: [
+        {
+          role: "user",
+          content: { type: "text", text: `${WORKFLOW}\n\nPedido do usuário:\n"${descricao}"\n\nComece pelo passo 1.` },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "continuar_jogo",
+    {
+      title: "Continuar o jogo",
+      description: "Retoma o desenvolvimento do projeto atual a partir da memória salva.",
+    },
+    () => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `${WORKFLOW}\n\nRetome o projeto atual: carregue o contexto, veja as tarefas prontas e continue de onde parou.`,
+          },
+        },
+      ],
+    }),
+  );
+}

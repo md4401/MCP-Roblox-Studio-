@@ -1,0 +1,51 @@
+{
+  "name": "roblox-ai-game-builder",
+  "version": "0.1.0",
+  "description": "MCP especializado em desenvolvimento de jogos no Roblox Studio: ponte com o Studio, memória do projeto e quadro de tarefas.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "npm run build && node dist/index.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "install-plugin": "node scripts/install-plugin.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/md4401/MCP-Roblox-Studio-.git"
+  },
+  "keywords": [
+    "mcp",
+    "roblox",
+    "roblox-studio",
+    "ai",
+    "game-development"
+  ],
+  "author": "",
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/md4401/MCP-Roblox-Studio-/issues"
+  },
+  "homepage": "https://github.com/md4401/MCP-Roblox-Studio-#readme",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  },
+  "type": "module",
+  "bin": {
+    "roblox-ai-game-builder": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "plugin",
+    "scripts"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

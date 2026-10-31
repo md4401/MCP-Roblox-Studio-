@@ -1,0 +1,1405 @@
+--[[
+	Roblox AI Game Builder — plugin do Roblox Studio
+
+	Conecta o Studio ao servidor MCP local (roblox-ai-game-builder) via HTTP long-poll:
+	  POST /hello  -> anuncia esta sessão do Studio
+	  GET  /poll   -> recebe o próximo comando
+	  POST /result -> devolve o resultado
+
+	Instalação: `npm run install-plugin` (ou copie este arquivo para a pasta Plugins do Studio
+	com a extensão .lua). Na aba Plugins, clique em "Conectar".
+]]
+
+local HttpService = game:GetService("HttpService")
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local ScriptEditorService = game:GetService("ScriptEditorService")
+local LogService = game:GetService("LogService")
+local RunService = game:GetService("RunService")
+local Selection = game:GetService("Selection")
+local CollectionService = game:GetService("CollectionService")
+
+local VERSION = "0.1.0"
+local PROTOCOL_VERSION = 1
+local DEFAULT_PORT = 44877
+local MAX_LOG_ENTRIES = 2000
+
+-- Serviços "visíveis" usados quando o caminho é a raiz (game).
+local MAIN_SERVICES = {
+	"Workspace",
+	"Players",
+	"Lighting",
+	"MaterialService",
+	"ReplicatedFirst",
+	"ReplicatedStorage",
+	"ServerScriptService",
+	"ServerStorage",
+	"StarterGui",
+	"StarterPack",
+	"StarterPlayer",
+	"Teams",
+	"SoundService",
+	"TextChatService",
+}
+
+---------------------------------------------------------------------------
+-- Estado e configurações
+---------------------------------------------------------------------------
+
+local port = tonumber(plugin:GetSetting("RAGB_Port")) or DEFAULT_PORT
+local running = false
+local loopToken = 0
+local statusText = "Desconectado"
+local lastActivity = "-"
+local commandCount = 0
+
+local logEntries = {}
+local nextLogId = 1
+
+local ui = {} -- preenchido mais abaixo
+local function refreshUi() end -- substituída quando a UI é criada
+
+local function setStatus(text: string)
+	statusText = text
+	refreshUi()
+end
+
+---------------------------------------------------------------------------
+-- Buffer da janela Output
+---------------------------------------------------------------------------
+
+local MESSAGE_TYPES = {
+	[Enum.MessageType.MessageOutput] = "output",
+	[Enum.MessageType.MessageInfo] = "info",
+	[Enum.MessageType.MessageWarning] = "warning",
+	[Enum.MessageType.MessageError] = "error",
+}
+
+LogService.MessageOut:Connect(function(message, messageType)
+	table.insert(logEntries, {
+		id = nextLogId,
+		time = os.time(),
+		type = MESSAGE_TYPES[messageType] or "output",
+		message = message,
+	})
+	nextLogId += 1
+	if #logEntries > MAX_LOG_ENTRIES then
+		table.remove(logEntries, 1)
+	end
+end)
+
+local function logsSince(sinceId: number, maxEntries: number?, types: { string }?)
+	local allowed = nil
+	if types and #types > 0 then
+		allowed = {}
+		for _, t in types do
+			allowed[t] = true
+		end
+	end
+	local result = {}
+	for _, entry in logEntries do
+		if entry.id > sinceId and (not allowed or allowed[entry.type]) then
+			table.insert(result, entry)
+		end
+	end
+	local limit = maxEntries or 200
+	if #result > limit then
+		local trimmed = {}
+		for i = #result - limit + 1, #result do
+			table.insert(trimmed, result[i])
+		end
+		return trimmed, true
+	end
+	return result, false
+end
+
+---------------------------------------------------------------------------
+-- Caminhos
+---------------------------------------------------------------------------
+
+local function pathOf(inst: Instance?): string
+	if inst == nil then
+		return "nil"
+	end
+	if inst == game then
+		return "game"
+	end
+	local parts = {}
+	local current: Instance? = inst
+	while current and current ~= game do
+		table.insert(parts, 1, current.Name)
+		current = current.Parent
+	end
+	if current == nil then
+		-- Fora da árvore do jogo (ex.: Parent = nil)
+		return "<sem parent>/" .. table.concat(parts, "/")
+	end
+	return table.concat(parts, "/")
+end
+
+local function splitPath(path: string): { string }
+	local segments = {}
+	for segment in string.gmatch(path, "[^/]+") do
+		table.insert(segments, segment)
+	end
+	return segments
+end
+
+local function resolveFrom(base: Instance, segments: { string }, original: string): Instance
+	local current = base
+	for i, segment in segments do
+		if i == 1 and current == game and (segment == "game" or segment == "Game") then
+			continue
+		end
+		if segment == "." then
+			continue
+		end
+		if segment == ".." then
+			current = current.Parent or error(("Caminho inválido '%s': acima da raiz"):format(original), 0)
+			continue
+		end
+		local child = current:FindFirstChild(segment)
+		if not child and current == game then
+			local ok, service = pcall(game.GetService, game, segment)
+			if ok then
+				child = service
+			end
+		end
+		if not child then
+			error(("Instância não encontrada: '%s' (não existe '%s' em %s)"):format(original, segment, pathOf(current)), 0)
+		end
+		current = child
+	end
+	return current
+end
+
+local function resolve(path: string?): Instance
+	if path == nil or path == "" or path == "game" then
+		return game
+	end
+	return resolveFrom(game, splitPath(path :: string), path :: string)
+end
+
+local function tryResolve(path: string?): Instance?
+	local ok, inst = pcall(resolve, path)
+	return if ok then inst else nil
+end
+
+local function topLevelRoots(root: Instance): { Instance }
+	if root ~= game then
+		return { root }
+	end
+	local roots = {}
+	for _, name in MAIN_SERVICES do
+		local ok, service = pcall(game.GetService, game, name)
+		if ok and service then
+			table.insert(roots, service)
+		end
+	end
+	return roots
+end
+
+---------------------------------------------------------------------------
+-- Conversão de valores (JSON <-> tipos do Roblox)
+---------------------------------------------------------------------------
+
+local function round(n: number, places: number?): number
+	local m = 10 ^ (places or 3)
+	return math.floor(n * m + 0.5) / m
+end
+
+local function serialize(value: any, depth: number?): any
+	local t = typeof(value)
+	local d = depth or 0
+	if value == nil then
+		return "nil"
+	elseif t == "number" then
+		if value ~= value or value == math.huge or value == -math.huge then
+			return tostring(value)
+		end
+		return round(value, 4)
+	elseif t == "string" or t == "boolean" then
+		return value
+	elseif t == "Vector3" then
+		return { round(value.X), round(value.Y), round(value.Z) }
+	elseif t == "Vector2" then
+		return { round(value.X), round(value.Y) }
+	elseif t == "Color3" then
+		return "#" .. value:ToHex()
+	elseif t == "CFrame" then
+		local rx, ry, rz = value:ToOrientation()
+		return {
+			round(value.X),
+			round(value.Y),
+			round(value.Z),
+			round(math.deg(rx)),
+			round(math.deg(ry)),
+			round(math.deg(rz)),
+		}
+	elseif t == "UDim2" then
+		return { round(value.X.Scale), value.X.Offset, round(value.Y.Scale), value.Y.Offset }
+	elseif t == "UDim" then
+		return { round(value.Scale), value.Offset }
+	elseif t == "EnumItem" then
+		return value.Name
+	elseif t == "BrickColor" then
+		return value.Name
+	elseif t == "Instance" then
+		return pathOf(value)
+	elseif t == "NumberRange" then
+		return { value.Min, value.Max }
+	elseif t == "NumberSequence" then
+		local keys = {}
+		for _, k in value.Keypoints do
+			table.insert(keys, { round(k.Time), round(k.Value) })
+		end
+		return keys
+	elseif t == "ColorSequence" then
+		local keys = {}
+		for _, k in value.Keypoints do
+			table.insert(keys, { round(k.Time), "#" .. k.Value:ToHex() })
+		end
+		return keys
+	elseif t == "Font" then
+		return { family = value.Family, weight = value.Weight.Name, style = value.Style.Name }
+	elseif t == "table" then
+		if d >= 4 then
+			return "<tabela>"
+		end
+		local out = {}
+		local count = 0
+		for k, v in value do
+			count += 1
+			if count > 200 then
+				break
+			end
+			out[if type(k) == "number" then k else tostring(k)] = serialize(v, d + 1)
+		end
+		return out
+	else
+		return tostring(value)
+	end
+end
+
+local function toColor3(value: any): Color3
+	if typeof(value) == "Color3" then
+		return value
+	elseif type(value) == "string" then
+		if string.sub(value, 1, 1) == "#" then
+			return Color3.fromHex(value)
+		end
+		return BrickColor.new(value).Color
+	elseif type(value) == "table" then
+		local r, g, b = value[1] or value.r or 0, value[2] or value.g or 0, value[3] or value.b or 0
+		if r > 1 or g > 1 or b > 1 then
+			return Color3.fromRGB(r, g, b)
+		end
+		return Color3.new(r, g, b)
+	end
+	error("cor inválida (use [r,g,b] ou \"#rrggbb\")", 0)
+end
+
+local function toVector3(value: any): Vector3
+	if type(value) == "table" then
+		return Vector3.new(value[1] or value.x or 0, value[2] or value.y or 0, value[3] or value.z or 0)
+	elseif type(value) == "number" then
+		return Vector3.new(value, value, value)
+	end
+	error("Vector3 inválido (use [x,y,z])", 0)
+end
+
+local function toCFrame(value: any): CFrame
+	if type(value) ~= "table" then
+		error("CFrame inválido (use [x,y,z], [x,y,z,rx,ry,rz] em graus ou 12 números)", 0)
+	end
+	if value.position then
+		local pos = toVector3(value.position)
+		if value.lookAt then
+			return CFrame.lookAt(pos, toVector3(value.lookAt))
+		end
+		local rot = value.orientation or { 0, 0, 0 }
+		return CFrame.new(pos) * CFrame.fromOrientation(math.rad(rot[1]), math.rad(rot[2]), math.rad(rot[3]))
+	end
+	local n = #value
+	if n == 3 then
+		return CFrame.new(value[1], value[2], value[3])
+	elseif n == 6 then
+		return CFrame.new(value[1], value[2], value[3])
+			* CFrame.fromOrientation(math.rad(value[4]), math.rad(value[5]), math.rad(value[6]))
+	elseif n == 12 then
+		return CFrame.new(table.unpack(value))
+	end
+	error("CFrame inválido (use [x,y,z], [x,y,z,rx,ry,rz] em graus ou 12 números)", 0)
+end
+
+local function toEnum(current: EnumItem, value: any): EnumItem
+	local enumType = current.EnumType
+	for _, item in enumType:GetEnumItems() do
+		if item.Name == value or item.Value == value then
+			return item
+		end
+	end
+	local names = {}
+	for _, item in enumType:GetEnumItems() do
+		table.insert(names, item.Name)
+	end
+	error(("valor inválido '%s' para %s (opções: %s)"):format(tostring(value), tostring(enumType), table.concat(names, ", ")), 0)
+end
+
+local function toNumberSequence(value: any): NumberSequence
+	if type(value) == "number" then
+		return NumberSequence.new(value)
+	end
+	local keys = {}
+	for i, k in value do
+		if type(k) == "number" then
+			table.insert(keys, NumberSequenceKeypoint.new((i - 1) / math.max(#value - 1, 1), k))
+		else
+			table.insert(keys, NumberSequenceKeypoint.new(k[1], k[2], k[3] or 0))
+		end
+	end
+	return NumberSequence.new(keys)
+end
+
+local function toColorSequence(value: any): ColorSequence
+	if type(value) == "string" or (type(value) == "table" and type(value[1]) == "number") then
+		return ColorSequence.new(toColor3(value))
+	end
+	local keys = {}
+	for i, k in value do
+		if type(k) == "table" and type(k[1]) == "number" and #k == 2 then
+			table.insert(keys, ColorSequenceKeypoint.new(k[1], toColor3(k[2])))
+		else
+			table.insert(keys, ColorSequenceKeypoint.new((i - 1) / math.max(#value - 1, 1), toColor3(k)))
+		end
+	end
+	return ColorSequence.new(keys)
+end
+
+local function toFont(value: any): Font
+	if type(value) == "string" then
+		local ok, enumFont = pcall(function()
+			return (Enum.Font :: any)[value]
+		end)
+		if ok and enumFont then
+			return Font.fromEnum(enumFont)
+		end
+		if string.find(value, "://") then
+			return Font.new(value)
+		end
+		return Font.fromName(value)
+	elseif type(value) == "table" then
+		local family = value.family or "rbxasset://fonts/families/SourceSansPro.json"
+		local weight = if value.weight then (Enum.FontWeight :: any)[value.weight] else Enum.FontWeight.Regular
+		local style = if value.style then (Enum.FontStyle :: any)[value.style] else Enum.FontStyle.Normal
+		return Font.new(family, weight, style)
+	end
+	error("fonte inválida", 0)
+end
+
+-- Converte um valor JSON para o tipo da propriedade, usando o valor atual como referência.
+local function convertValue(inst: Instance, prop: string, value: any): any
+	local okCurrent, current = pcall(function()
+		return (inst :: any)[prop]
+	end)
+	if not okCurrent then
+		error(("propriedade '%s' não existe em %s"):format(prop, inst.ClassName), 0)
+	end
+	local t = typeof(current)
+
+	if t == "Vector3" then
+		return toVector3(value)
+	elseif t == "Vector2" then
+		return Vector2.new(value[1] or value.x or 0, value[2] or value.y or 0)
+	elseif t == "Color3" then
+		return toColor3(value)
+	elseif t == "CFrame" then
+		return toCFrame(value)
+	elseif t == "UDim2" then
+		if type(value) ~= "table" or #value ~= 4 then
+			error("UDim2 inválido (use [escalaX, offsetX, escalaY, offsetY])", 0)
+		end
+		return UDim2.new(value[1], value[2], value[3], value[4])
+	elseif t == "UDim" then
+		return UDim.new(value[1] or 0, value[2] or 0)
+	elseif t == "EnumItem" then
+		return toEnum(current, value)
+	elseif t == "BrickColor" then
+		if type(value) == "table" or (type(value) == "string" and string.sub(value, 1, 1) == "#") then
+			return BrickColor.new(toColor3(value))
+		end
+		return BrickColor.new(value)
+	elseif t == "NumberRange" then
+		if type(value) == "number" then
+			return NumberRange.new(value)
+		end
+		return NumberRange.new(value[1], value[2] or value[1])
+	elseif t == "NumberSequence" then
+		return toNumberSequence(value)
+	elseif t == "ColorSequence" then
+		return toColorSequence(value)
+	elseif t == "Font" then
+		return toFont(value)
+	elseif t == "Rect" then
+		return Rect.new(value[1], value[2], value[3], value[4])
+	elseif t == "number" then
+		return tonumber(value) or error(("'%s' espera um número"):format(prop), 0)
+	elseif t == "string" then
+		return tostring(value)
+	elseif t == "boolean" then
+		return value == true or value == "true"
+	elseif t == "Instance" or (t == "nil" and type(value) == "string") then
+		if value == "nil" or value == "" then
+			return nil
+		end
+		if type(value) == "string" and string.sub(value, 1, 2) == "./" then
+			return resolveFrom(inst, splitPath(string.sub(value, 3)), value)
+		end
+		return resolve(value)
+	end
+	return value
+end
+
+local function toAttributeValue(value: any): any
+	if type(value) == "table" then
+		if #value == 3 and type(value[1]) == "number" then
+			return Vector3.new(value[1], value[2], value[3])
+		elseif #value == 2 and type(value[1]) == "number" then
+			return Vector2.new(value[1], value[2])
+		end
+		error("atributos aceitam número, texto, booleano, [x,y,z] ou [x,y]", 0)
+	end
+	return value
+end
+
+--[[
+	Aplica um mapa de propriedades. Chaves especiais:
+	  "@Nome"  -> atributo
+	  "$tags"  -> lista de tags do CollectionService
+	  "$pivot" -> PivotTo (Model/BasePart), em formato CFrame
+	Retorna (aplicadas, erros). Referências não resolvidas vão para `deferred` quando fornecido.
+]]
+local function applyProperties(inst: Instance, props: { [string]: any }?, deferred: { any }?)
+	local applied, errors = {}, {}
+	if not props then
+		return applied, errors
+	end
+	local pivot = nil
+	for key, value in props do
+		local ok, err = pcall(function()
+			if string.sub(key, 1, 1) == "@" then
+				inst:SetAttribute(string.sub(key, 2), toAttributeValue(value))
+			elseif key == "$tags" then
+				for _, tag in (if type(value) == "table" then value else { value }) do
+					CollectionService:AddTag(inst, tag)
+				end
+			elseif key == "$pivot" then
+				pivot = value
+			elseif key == "ClassName" then
+				return
+			else
+				local converted = convertValue(inst, key, value)
+				;(inst :: any)[key] = converted
+			end
+		end)
+		if ok then
+			table.insert(applied, key)
+		elseif deferred and type(value) == "string" and string.find(tostring(err), "Instância não encontrada", 1, true) then
+			table.insert(deferred, { inst = inst, key = key, value = value })
+		else
+			errors[key] = tostring(err)
+		end
+	end
+	if pivot ~= nil then
+		local ok, err = pcall(function()
+			if not inst:IsA("PVInstance") then
+				error("$pivot só funciona em Model/BasePart", 0)
+			end
+			(inst :: PVInstance):PivotTo(toCFrame(pivot))
+		end)
+		if ok then
+			table.insert(applied, "$pivot")
+		else
+			errors["$pivot"] = tostring(err)
+		end
+	end
+	return applied, errors
+end
+
+---------------------------------------------------------------------------
+-- Histórico (Ctrl+Z)
+---------------------------------------------------------------------------
+
+local function withHistory(name: string, fn: () -> any): any
+	local recording = nil
+	pcall(function()
+		recording = ChangeHistoryService:TryBeginRecording("AI: " .. name)
+	end)
+	local ok, result = pcall(fn)
+	if recording then
+		ChangeHistoryService:FinishRecording(
+			recording,
+			if ok then Enum.FinishRecordingOperation.Commit else Enum.FinishRecordingOperation.Cancel
+		)
+	end
+	if not ok then
+		error(result, 0)
+	end
+	return result
+end
+
+---------------------------------------------------------------------------
+-- Leitura de propriedades
+---------------------------------------------------------------------------
+
+local TEXT_PROPS = { "Text", "TextColor3", "TextSize", "TextScaled", "FontFace", "TextXAlignment", "TextWrapped" }
+local IMAGE_PROPS = { "Image", "ImageColor3", "ImageTransparency", "ScaleType" }
+
+local COMMON_PROPS = {
+	{ "Instance", { "Name", "ClassName", "Parent" } },
+	{
+		"BasePart",
+		{ "Position", "Orientation", "Size", "Color", "Material", "Transparency", "Anchored", "CanCollide", "CanTouch", "CastShadow" },
+	},
+	{ "Part", { "Shape" } },
+	{ "MeshPart", { "MeshId", "TextureID" } },
+	{ "Model", { "PrimaryPart", "WorldPivot" } },
+	{ "Humanoid", { "Health", "MaxHealth", "WalkSpeed", "JumpPower", "DisplayName", "RigType" } },
+	{ "BaseScript", { "Enabled", "RunContext" } },
+	{ "GuiObject", { "Position", "Size", "AnchorPoint", "BackgroundColor3", "BackgroundTransparency", "Visible", "ZIndex", "LayoutOrder" } },
+	{ "LayerCollector", { "Enabled", "ResetOnSpawn" } },
+	{ "ScreenGui", { "IgnoreGuiInset", "ZIndexBehavior", "DisplayOrder" } },
+	{ "TextLabel", TEXT_PROPS },
+	{ "TextButton", TEXT_PROPS },
+	{ "TextBox", TEXT_PROPS },
+	{ "TextBox", { "PlaceholderText", "ClearTextOnFocus" } },
+	{ "ImageLabel", IMAGE_PROPS },
+	{ "ImageButton", IMAGE_PROPS },
+	{ "Light", { "Brightness", "Color", "Enabled", "Shadows" } },
+	{ "PointLight", { "Range" } },
+	{ "SpotLight", { "Range", "Angle", "Face" } },
+	{ "Sound", { "SoundId", "Volume", "Looped", "PlaybackSpeed" } },
+	{ "Decal", { "Texture", "Face", "Transparency" } },
+	{ "ValueBase", { "Value" } },
+	{ "Attachment", { "Position", "Orientation" } },
+	{ "SpawnLocation", { "Duration", "Neutral", "TeamColor" } },
+	{ "ProximityPrompt", { "ActionText", "ObjectText", "HoldDuration", "MaxActivationDistance", "KeyboardKeyCode" } },
+	{ "ParticleEmitter", { "Enabled", "Rate", "Lifetime", "Speed", "Color", "Texture" } },
+	{ "Lighting", { "ClockTime", "Brightness", "Ambient", "OutdoorAmbient", "FogEnd", "FogColor", "GlobalShadows", "Technology" } },
+	{ "Workspace", { "Gravity", "FallenPartsDestroyHeight" } },
+	{ "Team", { "TeamColor", "AutoAssignable" } },
+	{ "Tool", { "RequiresHandle", "CanBeDropped", "ToolTip" } },
+}
+
+local function defaultPropertyNames(inst: Instance): { string }
+	local names, seen = {}, {}
+	for _, entry in COMMON_PROPS do
+		if inst:IsA(entry[1]) then
+			for _, name in entry[2] do
+				if not seen[name] then
+					seen[name] = true
+					table.insert(names, name)
+				end
+			end
+		end
+	end
+	return names
+end
+
+local function lineCount(source: string): number
+	local _, n = string.gsub(source, "\n", "\n")
+	return n + 1
+end
+
+local function readSource(script: LuaSourceContainer): string
+	local ok, source = pcall(function()
+		return ScriptEditorService:GetEditorSource(script)
+	end)
+	if ok and type(source) == "string" then
+		return source
+	end
+	return (script :: any).Source
+end
+
+---------------------------------------------------------------------------
+-- Comandos
+---------------------------------------------------------------------------
+
+local handlers: { [string]: (params: any) -> any } = {}
+
+handlers.status = function()
+	return {
+		placeName = game.Name,
+		placeId = game.PlaceId,
+		gameId = game.GameId,
+		isEdit = RunService:IsEdit(),
+		isRunning = RunService:IsRunning(),
+		studioVersion = version(),
+		pluginVersion = VERSION,
+		selectionCount = #Selection:Get(),
+		lastLogId = nextLogId - 1,
+	}
+end
+
+local function nodeOf(inst: Instance, depth: number, budget: { n: number }): any
+	budget.n -= 1
+	local children = inst:GetChildren()
+	local node: any = { name = inst.Name, class = inst.ClassName }
+	if #children > 0 then
+		node.childCount = #children
+	end
+	if depth > 0 and #children > 0 then
+		node.children = {}
+		for _, child in children do
+			if budget.n <= 0 then
+				node.truncated = true
+				break
+			end
+			table.insert(node.children, nodeOf(child, depth - 1, budget))
+		end
+	end
+	return node
+end
+
+handlers.get_tree = function(p)
+	local root = resolve(p.path)
+	local depth = p.depth or 2
+	local budget = { n = p.maxNodes or 300 }
+
+	if p.classFilter then
+		local matches = {}
+		for _, top in topLevelRoots(root) do
+			for _, d in top:GetDescendants() do
+				if #matches >= budget.n then
+					break
+				end
+				if d:IsA(p.classFilter) then
+					table.insert(matches, { path = pathOf(d), class = d.ClassName })
+				end
+			end
+		end
+		return { root = pathOf(root), classFilter = p.classFilter, matches = matches }
+	end
+
+	if root == game then
+		local services = {}
+		for _, service in topLevelRoots(game) do
+			if budget.n <= 0 then
+				break
+			end
+			table.insert(services, nodeOf(service, math.max(depth - 1, 0), budget))
+		end
+		return { name = "game", class = "DataModel", children = services, truncated = budget.n <= 0 or nil }
+	end
+	local tree = nodeOf(root, depth, budget)
+	tree.path = pathOf(root)
+	return tree
+end
+
+handlers.find = function(p)
+	local root = resolve(p.root)
+	local limit = p.limit or 100
+	local needle = if p.nameContains then string.lower(p.nameContains) else nil
+	local matches = {}
+	local truncated = false
+	for _, top in topLevelRoots(root) do
+		for _, d in top:GetDescendants() do
+			local ok = (not p.className or d:IsA(p.className))
+				and (not needle or string.find(string.lower(d.Name), needle, 1, true) ~= nil)
+				and (not p.tag or CollectionService:HasTag(d, p.tag))
+				and (not p.attribute or d:GetAttribute(p.attribute) ~= nil)
+			if ok then
+				if #matches >= limit then
+					truncated = true
+					break
+				end
+				table.insert(matches, { path = pathOf(d), class = d.ClassName })
+			end
+		end
+	end
+	return { count = #matches, truncated = truncated, matches = matches }
+end
+
+handlers.get_properties = function(p)
+	local inst = resolve(p.path)
+	local names = p.properties or defaultPropertyNames(inst)
+	local props, errors = {}, {}
+	for _, name in names do
+		local ok, value = pcall(function()
+			return (inst :: any)[name]
+		end)
+		if ok then
+			props[name] = serialize(value)
+		else
+			errors[name] = "não existe ou não pode ser lida"
+		end
+	end
+	local result: any = { path = pathOf(inst), class = inst.ClassName, properties = props }
+	if next(errors) then
+		result.errors = errors
+	end
+	local attributes = inst:GetAttributes()
+	if next(attributes) then
+		result.attributes = serialize(attributes)
+	end
+	local tags = CollectionService:GetTags(inst)
+	if #tags > 0 then
+		result.tags = tags
+	end
+	if inst:IsA("LuaSourceContainer") then
+		result.lines = lineCount(readSource(inst :: LuaSourceContainer))
+	end
+	if inst:IsA("Model") and inst ~= workspace then
+		local ok, size = pcall(function()
+			return (inst :: Model):GetExtentsSize()
+		end)
+		if ok then
+			result.extentsSize = serialize(size)
+		end
+	end
+	result.childCount = #inst:GetChildren()
+	return result
+end
+
+handlers.create_instance = function(p)
+	return withHistory("criar " .. tostring(p.className), function()
+		local parent = resolve(p.parent)
+		local inst = Instance.new(p.className)
+		inst.Name = p.name or p.className
+		local applied, errors = applyProperties(inst, p.properties)
+		inst.Parent = parent
+		local result: any = { path = pathOf(inst), class = inst.ClassName, applied = applied }
+		if next(errors) then
+			result.errors = errors
+		end
+		return result
+	end)
+end
+
+handlers.set_properties = function(p)
+	return withHistory("alterar propriedades", function()
+		local results = {}
+		for _, path in p.paths do
+			local inst = resolve(path)
+			local applied, errors = applyProperties(inst, p.properties)
+			local r: any = { path = pathOf(inst), applied = applied }
+			if next(errors) then
+				r.errors = errors
+			end
+			table.insert(results, r)
+		end
+		return results
+	end)
+end
+
+handlers.delete_instance = function(p)
+	return withHistory("apagar", function()
+		local deleted, errors = {}, {}
+		for _, path in p.paths do
+			local inst = tryResolve(path)
+			if not inst then
+				errors[path] = "não encontrada"
+			elseif inst == game or inst.Parent == game then
+				errors[path] = "não é possível apagar serviços"
+			else
+				inst:Destroy()
+				table.insert(deleted, path)
+			end
+		end
+		return { deleted = deleted, errors = if next(errors) then errors else nil }
+	end)
+end
+
+handlers.move_instance = function(p)
+	return withHistory("mover", function()
+		local inst = resolve(p.path)
+		if inst == game or inst.Parent == game then
+			error("não é possível mover serviços", 0)
+		end
+		if p.newName then
+			inst.Name = p.newName
+		end
+		if p.newParent then
+			inst.Parent = resolve(p.newParent)
+		end
+		return { path = pathOf(inst) }
+	end)
+end
+
+handlers.clone_instance = function(p)
+	return withHistory("clonar", function()
+		local source = resolve(p.path)
+		local parent = if p.newParent then resolve(p.newParent) else source.Parent
+		local count = p.count or 1
+		local offset = if p.offset then toVector3(p.offset) else nil
+		local created = {}
+		for i = 1, count do
+			local copy = source:Clone()
+			if not copy then
+				error("a instância não pode ser clonada (Archivable = false?)", 0)
+			end
+			local baseName = p.newName or source.Name
+			copy.Name = if count > 1 then ("%s_%d"):format(baseName, i) else baseName
+			if offset and copy:IsA("PVInstance") then
+				(copy :: PVInstance):PivotTo((source :: PVInstance):GetPivot() + offset * i)
+			end
+			copy.Parent = parent
+			table.insert(created, pathOf(copy))
+		end
+		return { created = created }
+	end)
+end
+
+handlers.get_script_source = function(p)
+	local inst = resolve(p.path)
+	if not inst:IsA("LuaSourceContainer") then
+		error(("'%s' não é um script (%s)"):format(p.path, inst.ClassName), 0)
+	end
+	return { path = pathOf(inst), className = inst.ClassName, source = readSource(inst :: LuaSourceContainer) }
+end
+
+local function writeSource(script: LuaSourceContainer, source: string)
+	local ok = pcall(function()
+		ScriptEditorService:UpdateSourceAsync(script, function()
+			return source
+		end)
+	end)
+	if not ok then
+		(script :: any).Source = source
+	end
+end
+
+handlers.set_script_source = function(p)
+	return withHistory("escrever script", function()
+		local inst = tryResolve(p.path)
+		local created = false
+		if not inst then
+			local segments = splitPath(p.path)
+			local name = table.remove(segments)
+			if not name then
+				error("caminho vazio", 0)
+			end
+			local parent = resolveFrom(game, segments, p.path)
+			inst = Instance.new(p.scriptType or "Script")
+			inst.Name = name
+			inst.Parent = parent
+			created = true
+		end
+		local script = inst :: Instance
+		if not script:IsA("LuaSourceContainer") then
+			error(("'%s' já existe e não é um script (%s)"):format(p.path, script.ClassName), 0)
+		end
+		writeSource(script :: LuaSourceContainer, p.source)
+		return {
+			path = pathOf(script),
+			className = script.ClassName,
+			created = created,
+			lines = lineCount(p.source),
+		}
+	end)
+end
+
+local function buildNode(spec: any, created: { Instance }, errors: { any }, deferred: { any }): Instance
+	if type(spec) ~= "table" or type(spec.className) ~= "string" then
+		error("cada nó precisa de className", 0)
+	end
+	local ok, inst = pcall(Instance.new, spec.className)
+	if not ok then
+		error(("classe inválida '%s'"):format(spec.className), 0)
+	end
+	inst.Name = spec.name or spec.className
+	table.insert(created, inst)
+	if spec.source ~= nil then
+		if inst:IsA("LuaSourceContainer") then
+			(inst :: any).Source = spec.source
+		else
+			table.insert(errors, { node = inst.Name, error = "source só se aplica a scripts" })
+		end
+	end
+	-- Filhos primeiro, para que "$pivot" e referências relativas ("./Filho") funcionem.
+	if type(spec.children) == "table" then
+		for _, childSpec in spec.children do
+			local child = buildNode(childSpec, created, errors, deferred)
+			child.Parent = inst
+		end
+	end
+	local _, propErrors = applyProperties(inst, spec.properties, deferred)
+	for key, err in propErrors do
+		table.insert(errors, { instance = inst, property = key, error = err })
+	end
+	return inst
+end
+
+handlers.build = function(p)
+	return withHistory("construir", function()
+		local parent = resolve(p.parent)
+		if p.replaceExisting then
+			for _, spec in p.nodes do
+				local existing = parent:FindFirstChild(spec.name or spec.className or "")
+				if existing then
+					existing:Destroy()
+				end
+			end
+		end
+		local created, errors, deferred = {}, {}, {}
+		local roots = {}
+		for _, spec in p.nodes do
+			table.insert(roots, buildNode(spec, created, errors, deferred))
+		end
+		for _, root in roots do
+			root.Parent = parent
+		end
+		-- Referências a instâncias que só passaram a existir depois de tudo ser montado.
+		for _, item in deferred do
+			local ok, err = pcall(function()
+				(item.inst :: any)[item.key] = convertValue(item.inst, item.key, item.value)
+			end)
+			if not ok then
+				table.insert(errors, { instance = item.inst, property = item.key, error = tostring(err) })
+			end
+		end
+		local paths = {}
+		for i, inst in created do
+			if i > 300 then
+				break
+			end
+			table.insert(paths, pathOf(inst))
+		end
+		local errorList = {}
+		for _, e in errors do
+			table.insert(errorList, {
+				path = if e.instance then pathOf(e.instance) else e.node,
+				property = e.property,
+				error = e.error,
+			})
+		end
+		return {
+			createdCount = #created,
+			roots = (function()
+				local r = {}
+				for _, inst in roots do
+					table.insert(r, pathOf(inst))
+				end
+				return r
+			end)(),
+			created = paths,
+			errors = if #errorList > 0 then errorList else nil,
+		}
+	end)
+end
+
+handlers.run_luau = function(p)
+	local fn, compileError = loadstring(p.code, "=ai_code")
+	if not fn then
+		error("Erro de compilação: " .. tostring(compileError), 0)
+	end
+	local output = {}
+	local function capture(kind: string, ...)
+		local parts = {}
+		for i = 1, select("#", ...) do
+			parts[i] = tostring((select(i, ...)))
+		end
+		table.insert(output, (if kind == "warn" then "[warn] " else "") .. table.concat(parts, " "))
+	end
+	local env = setmetatable({
+		print = function(...)
+			capture("print", ...)
+			print(...)
+		end,
+		warn = function(...)
+			capture("warn", ...)
+			warn(...)
+		end,
+		plugin = plugin,
+	}, { __index = getfenv(1) })
+	setfenv(fn, env)
+	return withHistory("executar Luau", function()
+		local results = table.pack(xpcall(fn, function(err)
+			return debug.traceback(tostring(err), 2)
+		end))
+		if not results[1] then
+			error({ luaError = results[2], output = output }, 0)
+		end
+		local returned = {}
+		for i = 2, results.n do
+			table.insert(returned, serialize(results[i]))
+		end
+		return { output = output, returned = returned }
+	end)
+end
+
+handlers.get_output = function(p)
+	local entries, truncated = logsSince(p.sinceId or 0, p.maxEntries, p.types)
+	return { entries = entries, truncated = truncated, lastId = nextLogId - 1 }
+end
+
+handlers.clear_output = function()
+	table.clear(logEntries)
+	return { cleared = true, lastId = nextLogId - 1 }
+end
+
+handlers.start_simulation = function(p)
+	if RunService:IsRunning() then
+		error("a simulação já está em execução; use studio_stop_simulation", 0)
+	end
+	if not RunService:IsEdit() then
+		error("o Studio não está em modo edição", 0)
+	end
+	local startId = nextLogId - 1
+	RunService:Run()
+	local duration = p.durationSeconds or 0
+	if duration > 0 then
+		task.wait(duration)
+		local entries = logsSince(startId, 300)
+		RunService:Stop()
+		local errorCount = 0
+		for _, e in entries do
+			if e.type == "error" then
+				errorCount += 1
+			end
+		end
+		return { ran = duration, stopped = true, errorCount = errorCount, output = entries }
+	end
+	return { running = true, sinceId = startId }
+end
+
+handlers.stop_simulation = function()
+	if not RunService:IsRunning() then
+		return { stopped = false, message = "a simulação não estava rodando" }
+	end
+	RunService:Stop()
+	return { stopped = true }
+end
+
+handlers.get_selection = function()
+	local items = {}
+	for _, inst in Selection:Get() do
+		table.insert(items, { path = pathOf(inst), class = inst.ClassName })
+	end
+	return items
+end
+
+handlers.set_selection = function(p)
+	local list, missing = {}, {}
+	for _, path in p.paths do
+		local inst = tryResolve(path)
+		if inst then
+			table.insert(list, inst)
+		else
+			table.insert(missing, path)
+		end
+	end
+	Selection:Set(list)
+	return { selected = #list, missing = if #missing > 0 then missing else nil }
+end
+
+handlers.summarize_place = function()
+	local services = {}
+	local scripts = {}
+	for _, service in topLevelRoots(game) do
+		local descendants = service:GetDescendants()
+		local byClass = {}
+		for _, d in descendants do
+			byClass[d.ClassName] = (byClass[d.ClassName] or 0) + 1
+			if d:IsA("LuaSourceContainer") and #scripts < 300 then
+				local okSrc, src = pcall(readSource, d)
+				local entry: any = {
+					path = pathOf(d),
+					class = d.ClassName,
+					lines = if okSrc then lineCount(src) else nil,
+				}
+				if d:IsA("BaseScript") then
+					entry.enabled = (d :: BaseScript).Enabled
+				end
+				table.insert(scripts, entry)
+			end
+		end
+		local top = {}
+		for className, n in byClass do
+			table.insert(top, { class = className, count = n })
+		end
+		table.sort(top, function(a, b)
+			return a.count > b.count
+		end)
+		local topClasses = {}
+		for i = 1, math.min(8, #top) do
+			topClasses[top[i].class] = top[i].count
+		end
+		local children = {}
+		for i, child in service:GetChildren() do
+			if i > 40 then
+				table.insert(children, "...")
+				break
+			end
+			table.insert(children, ("%s (%s)"):format(child.Name, child.ClassName))
+		end
+		if #descendants > 0 then
+			services[service.Name] = {
+				descendants = #descendants,
+				topClasses = topClasses,
+				children = children,
+			}
+		end
+	end
+	return { placeName = game.Name, placeId = game.PlaceId, services = services, scripts = scripts }
+end
+
+---------------------------------------------------------------------------
+-- Comunicação com o servidor
+---------------------------------------------------------------------------
+
+local function baseUrl(): string
+	return ("http://127.0.0.1:%d"):format(port)
+end
+
+local function request(method: string, route: string, body: any?)
+	local ok, response = pcall(function()
+		return HttpService:RequestAsync({
+			Url = baseUrl() .. route,
+			Method = method,
+			Headers = { ["Content-Type"] = "application/json" },
+			Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
+		})
+	end)
+	if not ok then
+		return nil, tostring(response)
+	end
+	return response, nil
+end
+
+local function errorMessage(err: any): (string, { string }?)
+	if type(err) == "table" and err.luaError then
+		return tostring(err.luaError), err.output
+	end
+	return tostring(err), nil
+end
+
+local function handleCommand(command: any)
+	commandCount += 1
+	lastActivity = ("%s (%s)"):format(tostring(command.type), os.date("%H:%M:%S"))
+	refreshUi()
+	local handler = handlers[command.type]
+	local result
+	if not handler then
+		result = { id = command.id, ok = false, error = "comando desconhecido: " .. tostring(command.type) }
+	else
+		local ok, data = pcall(handler, command.params or {})
+		if ok then
+			result = { id = command.id, ok = true, data = data }
+		else
+			local message, output = errorMessage(data)
+			if output and #output > 0 then
+				message ..= "\nSaída antes do erro:\n" .. table.concat(output, "\n")
+			end
+			result = { id = command.id, ok = false, error = message }
+		end
+	end
+	local okEncode = pcall(HttpService.JSONEncode, HttpService, result)
+	if not okEncode then
+		result = { id = command.id, ok = false, error = "o resultado não pôde ser convertido para JSON" }
+	end
+	for _ = 1, 3 do
+		local response = request("POST", "/result", result)
+		if response then
+			return
+		end
+		task.wait(0.5)
+	end
+end
+
+local function connectLoop(token: number)
+	local helloDone = false
+	local backoff = 1
+	while running and token == loopToken do
+		if not helloDone then
+			local response, err = request("POST", "/hello", {
+				placeName = game.Name,
+				placeId = game.PlaceId,
+				gameId = game.GameId,
+				pluginVersion = VERSION,
+				protocolVersion = PROTOCOL_VERSION,
+			})
+			if response and response.Success then
+				helloDone = true
+				backoff = 1
+				setStatus(("Conectado (porta %d)"):format(port))
+			else
+				local reason = if response then ("HTTP %d"):format(response.StatusCode) else tostring(err)
+				if string.find(reason, "Http requests are not enabled", 1, true) then
+					reason = "requisições HTTP bloqueadas — permita o acesso a localhost para este plugin"
+				end
+				setStatus(("Aguardando servidor na porta %d... (%s)"):format(port, reason))
+				task.wait(backoff)
+				backoff = math.min(backoff * 2, 10)
+				continue
+			end
+		end
+
+		local response = request("GET", "/poll")
+		if not response then
+			helloDone = false
+			continue
+		end
+		if response.StatusCode == 200 then
+			local okDecode, command = pcall(HttpService.JSONDecode, HttpService, response.Body)
+			if okDecode and type(command) == "table" and command.id then
+				handleCommand(command)
+			end
+		elseif response.StatusCode == 409 then
+			helloDone = false
+		elseif response.StatusCode ~= 204 then
+			task.wait(1)
+		end
+	end
+	if token == loopToken then
+		setStatus("Desconectado")
+	end
+end
+
+local function setConnected(value: boolean)
+	running = value
+	loopToken += 1
+	if value then
+		setStatus("Conectando...")
+		task.spawn(connectLoop, loopToken)
+	else
+		setStatus("Desconectado")
+	end
+	plugin:SetSetting("RAGB_AutoConnect", value)
+end
+
+---------------------------------------------------------------------------
+-- Interface
+---------------------------------------------------------------------------
+
+local toolbar = plugin:CreateToolbar("AI Game Builder")
+local connectButton = toolbar:CreateButton(
+	"Conectar",
+	"Conecta/desconecta o Studio do servidor MCP do AI Game Builder",
+	"rbxasset://textures/StudioToolbox/AssetPreview/play.png"
+)
+connectButton.ClickableWhenViewportHidden = true
+local panelButton = toolbar:CreateButton("Painel", "Mostra o painel do AI Game Builder", "rbxasset://textures/ui/Settings/MenuBarIcons/GameSettingsTab.png")
+panelButton.ClickableWhenViewportHidden = true
+
+local widget = plugin:CreateDockWidgetPluginGui(
+	"RobloxAIGameBuilder",
+	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 280, 200, 220, 160)
+)
+widget.Title = "AI Game Builder"
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromScale(1, 1)
+frame.BackgroundColor3 = Color3.fromRGB(37, 37, 37)
+frame.BorderSizePixel = 0
+frame.Parent = widget
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 6)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = frame
+
+local padding = Instance.new("UIPadding")
+padding.PaddingTop = UDim.new(0, 8)
+padding.PaddingLeft = UDim.new(0, 8)
+padding.PaddingRight = UDim.new(0, 8)
+padding.Parent = frame
+
+local function label(order: number, text: string, height: number?): TextLabel
+	local l = Instance.new("TextLabel")
+	l.LayoutOrder = order
+	l.Size = UDim2.new(1, 0, 0, height or 20)
+	l.BackgroundTransparency = 1
+	l.TextColor3 = Color3.fromRGB(220, 220, 220)
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.TextWrapped = true
+	l.Font = Enum.Font.SourceSans
+	l.TextSize = 15
+	l.Text = text
+	l.Parent = frame
+	return l
+end
+
+ui.title = label(1, "Roblox AI Game Builder v" .. VERSION)
+ui.title.Font = Enum.Font.SourceSansBold
+ui.status = label(2, "", 36)
+
+local portRow = Instance.new("Frame")
+portRow.LayoutOrder = 3
+portRow.Size = UDim2.new(1, 0, 0, 26)
+portRow.BackgroundTransparency = 1
+portRow.Parent = frame
+
+local portLabel = Instance.new("TextLabel")
+portLabel.Size = UDim2.new(0, 50, 1, 0)
+portLabel.BackgroundTransparency = 1
+portLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+portLabel.Font = Enum.Font.SourceSans
+portLabel.TextSize = 15
+portLabel.TextXAlignment = Enum.TextXAlignment.Left
+portLabel.Text = "Porta:"
+portLabel.Parent = portRow
+
+local portBox = Instance.new("TextBox")
+portBox.Position = UDim2.new(0, 50, 0, 0)
+portBox.Size = UDim2.new(0, 80, 1, 0)
+portBox.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+portBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+portBox.Font = Enum.Font.SourceSans
+portBox.TextSize = 15
+portBox.Text = tostring(port)
+portBox.ClearTextOnFocus = false
+portBox.Parent = portRow
+
+portBox.FocusLost:Connect(function()
+	local value = tonumber(portBox.Text)
+	if value and value > 0 and value < 65536 then
+		port = math.floor(value)
+		plugin:SetSetting("RAGB_Port", port)
+		if running then
+			setConnected(false)
+			setConnected(true)
+		end
+	end
+	portBox.Text = tostring(port)
+end)
+
+local toggle = Instance.new("TextButton")
+toggle.LayoutOrder = 4
+toggle.Size = UDim2.new(1, 0, 0, 30)
+toggle.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
+toggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggle.Font = Enum.Font.SourceSansBold
+toggle.TextSize = 16
+toggle.Parent = frame
+toggle.MouseButton1Click:Connect(function()
+	setConnected(not running)
+end)
+ui.toggle = toggle
+
+ui.activity = label(5, "", 36)
+
+refreshUi = function()
+	ui.status.Text = "Estado: " .. statusText
+	ui.toggle.Text = if running then "Desconectar" else "Conectar"
+	ui.toggle.BackgroundColor3 = if running then Color3.fromRGB(170, 60, 60) else Color3.fromRGB(0, 120, 215)
+	ui.activity.Text = ("Comandos: %d · último: %s"):format(commandCount, lastActivity)
+	connectButton:SetActive(running)
+end
+
+connectButton.Click:Connect(function()
+	setConnected(not running)
+end)
+panelButton.Click:Connect(function()
+	widget.Enabled = not widget.Enabled
+end)
+
+plugin.Unloading:Connect(function()
+	running = false
+	loopToken += 1
+end)
+
+refreshUi()
+-- Só reconecta automaticamente no Studio de edição (não nos DataModels de teste Play/Run).
+if plugin:GetSetting("RAGB_AutoConnect") and RunService:IsEdit() then
+	setConnected(true)
+end

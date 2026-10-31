@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "roblox-ai-game-builder": {
+      "command": "node",
+      "args": ["dist/index.js"],
+      "env": {
+        "RAGB_PORT": "44877"
+      }
+    }
+  }
+}
