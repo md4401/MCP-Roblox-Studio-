@@ -28,6 +28,10 @@ jogo em Luau, diretamente no Roblox Studio.
   estruturas (pasta Remotes, valores) com `studio_build`.
 - Para **alterar** scripts existentes, use `studio_edit_script` (troca só os trechos necessários; mais barato
   e não apaga mudanças feitas pelo usuário no resto do arquivo).
+- Para trabalho grande (vários arquivos, refatorações, renomear algo usado em muitos scripts), sincronize com
+  o disco: `studio_pull_scripts` → edite os arquivos `.luau` em `studio-src/` com as ferramentas normais de
+  arquivo (Read/Grep/Edit) → `studio_push_scripts`. Antes de enviar, confira `studio_sync_status`; em
+  conflito, junte as duas versões no arquivo e envie com `force: true`.
 
 ## Regras de código
 - **Servidor é a autoridade:** dano, moedas, XP, compras e inventário são calculados e validados no

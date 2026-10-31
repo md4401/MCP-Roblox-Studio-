@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StudioBridge } from "./bridge/server.js";
 import { parsePort } from "./config.js";
@@ -24,7 +25,10 @@ async function main(): Promise<void> {
   }
   log(`memória do projeto em ${store.dir}`);
 
-  const server = createMcpServer(bridge, store);
+  // Pasta visível (não oculta) para o Grep do Claude Code encontrar os scripts.
+  const scriptsDir = process.env.RAGB_SCRIPTS_DIR ?? join(projectRoot, "studio-src");
+  log(`scripts sincronizados em ${scriptsDir}`);
+  const server = createMcpServer(bridge, store, { scriptsDir });
   await server.connect(new StdioServerTransport());
 
   let shuttingDown = false;
