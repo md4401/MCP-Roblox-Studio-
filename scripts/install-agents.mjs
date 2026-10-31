@@ -4,7 +4,7 @@
 // Uso:
 //   npm run install-agents                      -> ~/.claude (disponível em todos os projetos)
 //   npm run install-agents -- --project <pasta> -> <pasta>/.claude (só naquele projeto)
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,8 +33,11 @@ for (const kind of ["agents", "commands"]) {
   const to = join(targetRoot, kind);
   mkdirSync(to, { recursive: true });
   for (const file of readdirSync(from).filter((f) => f.endsWith(".md"))) {
-    copyFileSync(join(from, file), join(to, file));
-    console.log(`  ${kind}/${file}`);
+    const src = join(from, file);
+    const dest = join(to, file);
+    const replaced = existsSync(dest) && readFileSync(dest, "utf8") !== readFileSync(src, "utf8");
+    copyFileSync(src, dest);
+    console.log(`  ${kind}/${file}${replaced ? "  (substituiu uma versão diferente)" : ""}`);
     total += 1;
   }
 }

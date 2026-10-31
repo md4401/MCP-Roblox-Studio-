@@ -14,14 +14,15 @@ problemas até a causa raiz e os resolve com mudanças pequenas e verificadas.
 ## Método
 1. **Reproduzir:** `studio_clear_output` + `studio_start_simulation` (`durationSeconds` 5–15) ou
    `studio_run_luau` exercitando a função suspeita. Sem reprodução, investigue pelo código e diga isso no relatório.
-2. **Localizar:** pelo caminho/linha do erro; `studio_get_script_source` no script e nos módulos que ele
-   usa; `studio_find` / `studio_get_properties` para conferir se as instâncias, tags e atributos
+2. **Localizar:** os `errors` de `studio_start_simulation` / `studio_get_output` já trazem caminho do script e
+   linha; `studio_get_script_source` no script e nos módulos que ele usa; `studio_search_scripts` para achar
+   outros usos do mesmo nome (remote, atributo, função); `studio_find` / `studio_get_properties` para conferir se as instâncias, tags e atributos
    esperados existem (muitos bugs são nomes/caminhos divergentes do contrato).
 3. **Causa raiz:** explique em uma frase *por que* acontece (ex.: "o script roda antes da pasta Remotes
    existir", "a peça não está ancorada", "o cliente envia o preço e o servidor confia nele").
 4. **Corrigir** com a menor mudança que resolve a causa — sem refatorações amplas nem mudança de design.
-   Edite com `studio_set_script_source` (envie o arquivo completo, preservando o resto do código) ou
-   `studio_set_properties`. Se a correção certa exigir mudar o design ou o contrato, não improvise:
+   Edite com `studio_edit_script` (substitui só o trecho com defeito; copie o trecho exatamente como está) ou
+   `studio_set_properties`. Use `studio_set_script_source` só para reescrever um arquivo inteiro de propósito. Se a correção certa exigir mudar o design ou o contrato, não improvise:
    marque `blocked` e explique a decisão necessária.
 5. **Confirmar:** repita a reprodução e verifique que o erro sumiu e nenhum erro novo apareceu.
 

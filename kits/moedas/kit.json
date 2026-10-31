@@ -1,0 +1,23 @@
+{
+  "name": "moedas",
+  "title": "Moedas e placar",
+  "description": "Moeda do jogo salva no DataStore, com API para dar e gastar moedas no servidor e exibição no placar (leaderstats).",
+  "requires": ["dados"],
+  "install": [
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Moedas",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "ModuleScript", "name": "Currency", "sourceFile": "Currency.luau" },
+            { "className": "Script", "name": "MoedasServer", "sourceFile": "MoedasServer.server.luau" }
+          ]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Módulo:** `ServerScriptService/Moedas/Currency` (só servidor): `Get(jogador)`, `Add(jogador, n)`, `Spend(jogador, n) -> bool`, evento `Changed(jogador, saldo)`.\n- **Placar:** `leaderstats/<CURRENCY_NAME>` (IntValue) em cada jogador.\n- **Dados:** chave `DATA_KEY` no kit Dados.\n- Nunca dê moedas a partir de pedidos do cliente sem validar no servidor."
+}

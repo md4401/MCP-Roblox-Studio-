@@ -59,6 +59,10 @@ Ou use o arquivo `.mcp.json` deste repositório como modelo. Variáveis de ambie
 
 A porta padrão é diferente da usada pelo MCP oficial da Roblox, então os dois podem rodar juntos.
 
+Só **uma janela do Studio** fica conectada por vez: ao clicar em Conectar em outra janela, a anterior é
+desconectada (o painel dela avisa). Depois de atualizar este repositório, rode `npm run install-plugin` de
+novo — `studio_status` avisa quando plugin e servidor estão em versões diferentes.
+
 ## Como usar
 
 No Claude Code, na pasta do seu jogo:
@@ -105,14 +109,18 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_get_properties` | Propriedades, atributos e tags |
 | `studio_create_instance` / `studio_set_properties` | Criar e alterar instâncias |
 | `studio_delete_instance` / `studio_move_instance` / `studio_clone_instance` | Apagar, mover/renomear, clonar (com repetição e deslocamento) |
-| `studio_get_script_source` / `studio_set_script_source` | Ler e escrever scripts (cria se não existir) |
+| `studio_get_script_source` / `studio_set_script_source` | Ler e escrever scripts inteiros (cria se não existir) |
+| `studio_edit_script` | Troca só trechos exatos de um script (mais barato e seguro que reenviar o arquivo) |
+| `studio_search_scripts` | Busca texto (ou padrão Lua) em todos os scripts: caminho, linha e trecho |
 | `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo (modo Run) para testar |
-| `studio_get_output` / `studio_clear_output` | Lê a janela Output (prints, avisos, erros) |
+| `studio_get_output` / `studio_clear_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack) |
 | `studio_get_selection` / `studio_set_selection` | Seleção do usuário no Studio |
 
-Todas as alterações entram no histórico do Studio: **Ctrl+Z desfaz** o que a IA fez.
+Todas as alterações entram no histórico do Studio: **Ctrl+Z desfaz** o que a IA fez. Enquanto uma simulação
+iniciada por `studio_start_simulation` estiver rodando, as ferramentas de edição são recusadas, porque o
+Studio descarta tudo o que muda durante a simulação quando ela para.
 
 **Caminhos** usam `/` a partir do serviço: `Workspace/Mapa/Arvore`, `ServerScriptService/Combate`.
 
@@ -146,6 +154,28 @@ Exemplo de `studio_build`:
 }
 ```
 
+### Kits prontos
+
+Sistemas comuns, escritos uma vez com cuidado (validação no servidor, tentativas no DataStore, limpeza de
+conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
+
+| Kit | O que instala | Requer |
+| --- | --- | --- |
+| `dados` | Salvamento dos jogadores (DataStore com tentativas, autosave, `BindToClose`) e API `PlayerData` | — |
+| `moedas` | Moeda salva, API `Currency` (`Add`/`Spend`) e placar (leaderstats) | dados |
+| `checkpoints` | Checkpoints por tag + atributo `Ordem`, renascimento no último alcançado | dados |
+| `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim | — |
+| `loja` | Catálogo compartilhado e compra validada no servidor (RemoteFunction), itens salvos e entregues | moedas |
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `kit_list` | Lista kits, dependências, opções e contrato |
+| `studio_install_kit` | Instala um kit (e as dependências que faltam) com opções; registra o contrato no documento `systems` |
+
+Os kits ficam em `kits/<nome>/` (`kit.json` + arquivos `.luau`). As opções são linhas do `Config` marcadas
+com `--@option` — por exemplo `Config.CURRENCY_NAME = "Moedas" --@option Nome exibido no placar` — e podem
+ser trocadas na instalação: `{"name": "moedas", "options": {"CURRENCY_NAME": "Gemas"}}`.
+
 ### Projeto (memória e tarefas)
 
 | Ferramenta | O que faz |
@@ -156,18 +186,24 @@ Exemplo de `studio_build`:
 | `project_log_decision` | Registra decisões e motivos |
 | `task_create` / `task_update` / `task_list` | Quadro de tarefas com papéis, status e dependências |
 
-A memória fica em `.roblox-ai/` (`project.json` + `docs/*.md`), legível por humanos e versionável.
+A memória fica em `.roblox-ai/` (`project.json` + `docs/*.md`), legível por humanos e versionável. Ao
+recomeçar com `project_init` e `overwrite=true`, o projeto anterior é movido para `.roblox-ai/archive/<data>/`.
+IDs de tarefa aceitam `T-001`, `t-1` ou só `1`.
 
 ## Desenvolvimento
 
 ```bash
-npm run build      # compila para dist/
-npm test           # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes)
-npm run smoke      # inicia o servidor compilado via stdio e confere as ferramentas
+npm run build        # compila para dist/
+npm run typecheck    # verificação de tipos (código e testes)
+npm test             # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes, versões)
+npm run smoke        # inicia o servidor compilado via stdio e confere as ferramentas
+npm run lint:luau    # sintaxe e formatação do plugin Luau (StyLua)
+npm run format:luau  # formata o plugin
 ```
 
-O CI (GitHub Actions, `.github/workflows/ci.yml`) roda build, testes e smoke em Node 22 e 24 a cada push na
-`main` e em pull requests, e confere que o servidor compilado roda em Node 20. Para desenvolver é
+O CI (GitHub Actions, `.github/workflows/ci.yml`) roda tipos, build, testes e smoke em Node 22 e 24 a cada
+push na `main` e em pull requests, checa sintaxe e formatação do plugin Luau e confere que o servidor
+compilado roda em Node 20. Para desenvolver é
 preciso Node 22.12+ (exigência do vitest); para apenas usar o servidor, Node 20+.
 
 Estrutura:
@@ -196,5 +232,6 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 ## Próximos passos (roadmap)
 
 - Testes de jogo com jogador (Play) e verificações automáticas.
-- Modelos/kits prontos por gênero (RPG, simulador, tycoon, obby, sobrevivência).
+- Mais kits (combate, inventário, missões, NPCs inimigos) e modelos completos por gênero.
+- Sincronizar os scripts com arquivos `.luau` no disco (git e ferramentas do Claude Code).
 - Inserção de assets da Creator Store e geração de terreno.

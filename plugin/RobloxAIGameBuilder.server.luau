@@ -2,9 +2,11 @@
 	Roblox AI Game Builder — plugin do Roblox Studio
 
 	Conecta o Studio ao servidor MCP local (roblox-ai-game-builder) via HTTP long-poll:
-	  POST /hello  -> anuncia esta sessão do Studio
-	  GET  /poll   -> recebe o próximo comando
-	  POST /result -> devolve o resultado
+	  POST /hello              -> anuncia esta sessão do Studio e recebe um sessionId
+	  GET  /poll?session=<id>  -> recebe o próximo comando
+	  POST /result             -> devolve o resultado
+
+	Só uma janela do Studio fica conectada por vez: conectar outra janela desconecta esta.
 
 	Instalação: `npm run install-plugin` (ou copie este arquivo para a pasta Plugins do Studio
 	com a extensão .lua). Na aba Plugins, clique em "Conectar".
@@ -17,11 +19,13 @@ local LogService = game:GetService("LogService")
 local RunService = game:GetService("RunService")
 local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
+local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.1.0"
-local PROTOCOL_VERSION = 1
+local VERSION = "0.3.0"
+local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
+local MAX_SCRIPT_ERRORS = 500
 
 -- Serviços "visíveis" usados quando o caminho é a raiz (game).
 local MAIN_SERVICES = {
@@ -52,7 +56,9 @@ local statusText = "Desconectado"
 local lastActivity = "-"
 local commandCount = 0
 
+-- Output e erros de script compartilham o mesmo contador de ids (sinceId vale para os dois).
 local logEntries = {}
+local scriptErrors = {}
 local nextLogId = 1
 
 local ui = {} -- preenchido mais abaixo
@@ -165,7 +171,10 @@ local function resolveFrom(base: Instance, segments: { string }, original: strin
 			end
 		end
 		if not child then
-			error(("Instância não encontrada: '%s' (não existe '%s' em %s)"):format(original, segment, pathOf(current)), 0)
+			error(
+				("Instância não encontrada: '%s' (não existe '%s' em %s)"):format(original, segment, pathOf(current)),
+				0
+			)
 		end
 		current = child
 	end
@@ -196,6 +205,55 @@ local function topLevelRoots(root: Instance): { Instance }
 		end
 	end
 	return roots
+end
+
+---------------------------------------------------------------------------
+-- Erros de script estruturados (script + linha), além do texto do Output
+---------------------------------------------------------------------------
+
+local function parseLine(...: string?): number?
+	for i = 1, select("#", ...) do
+		local text = select(i, ...)
+		if type(text) == "string" then
+			local n = string.match(text, ":(%d+):")
+				or string.match(text, ":(%d+)%s*$")
+				or string.match(text, ":(%d+)\n")
+				or string.match(text, "[Ll]ine (%d+)")
+			if n then
+				return tonumber(n)
+			end
+		end
+	end
+	return nil
+end
+
+ScriptContext.Error:Connect(function(message, stackTrace, script)
+	table.insert(scriptErrors, {
+		id = nextLogId,
+		time = os.time(),
+		message = message,
+		path = if script then pathOf(script) else nil,
+		line = parseLine(message, stackTrace),
+		stack = stackTrace,
+	})
+	nextLogId += 1
+	if #scriptErrors > MAX_SCRIPT_ERRORS then
+		table.remove(scriptErrors, 1)
+	end
+end)
+
+local function errorsSince(sinceId: number, maxEntries: number?)
+	local result = {}
+	for _, entry in scriptErrors do
+		if entry.id > sinceId then
+			table.insert(result, entry)
+		end
+	end
+	local limit = maxEntries or 50
+	while #result > limit do
+		table.remove(result, 1)
+	end
+	return result
 end
 
 ---------------------------------------------------------------------------
@@ -265,14 +323,28 @@ local function serialize(value: any, depth: number?): any
 		if d >= 4 then
 			return "<tabela>"
 		end
-		local out = {}
+		-- JSONEncode só aceita arrays sequenciais ou dicionários com chaves de texto;
+		-- tabelas mistas ou esparsas viram dicionários com chaves convertidas para texto.
 		local count = 0
-		for k, v in value do
+		for _ in value do
 			count += 1
-			if count > 200 then
+		end
+		local isArray = count == #value
+		local out = {}
+		local n = 0
+		for k, v in value do
+			n += 1
+			if n > 200 then
+				if not isArray then
+					out["..."] = ("%d itens omitidos"):format(count - 200)
+				end
 				break
 			end
-			out[if type(k) == "number" then k else tostring(k)] = serialize(v, d + 1)
+			if isArray then
+				out[k] = serialize(v, d + 1)
+			else
+				out[tostring(k)] = serialize(v, d + 1)
+			end
 		end
 		return out
 	else
@@ -295,7 +367,7 @@ local function toColor3(value: any): Color3
 		end
 		return Color3.new(r, g, b)
 	end
-	error("cor inválida (use [r,g,b] ou \"#rrggbb\")", 0)
+	error('cor inválida (use [r,g,b] ou "#rrggbb")', 0)
 end
 
 local function toVector3(value: any): Vector3
@@ -342,7 +414,14 @@ local function toEnum(current: EnumItem, value: any): EnumItem
 	for _, item in enumType:GetEnumItems() do
 		table.insert(names, item.Name)
 	end
-	error(("valor inválido '%s' para %s (opções: %s)"):format(tostring(value), tostring(enumType), table.concat(names, ", ")), 0)
+	error(
+		("valor inválido '%s' para %s (opções: %s)"):format(
+			tostring(value),
+			tostring(enumType),
+			table.concat(names, ", ")
+		),
+		0
+	)
 end
 
 local function toNumberSequence(value: any): NumberSequence
@@ -497,13 +576,17 @@ local function applyProperties(inst: Instance, props: { [string]: any }?, deferr
 			elseif key == "ClassName" then
 				return
 			else
-				local converted = convertValue(inst, key, value)
-				;(inst :: any)[key] = converted
+				local converted = convertValue(inst, key, value);
+				(inst :: any)[key] = converted
 			end
 		end)
 		if ok then
 			table.insert(applied, key)
-		elseif deferred and type(value) == "string" and string.find(tostring(err), "Instância não encontrada", 1, true) then
+		elseif
+			deferred
+			and type(value) == "string"
+			and string.find(tostring(err), "Instância não encontrada", 1, true)
+		then
 			table.insert(deferred, { inst = inst, key = key, value = value })
 		else
 			errors[key] = tostring(err)
@@ -547,6 +630,16 @@ local function withHistory(name: string, fn: () -> any): any
 	return result
 end
 
+-- Mudanças feitas durante a simulação são descartadas quando ela para; por isso as edições são recusadas.
+local function assertEditable()
+	if RunService:IsRunning() then
+		error(
+			"a simulação está rodando: pare com studio_stop_simulation antes de editar (mudanças durante a simulação são perdidas)",
+			0
+		)
+	end
+end
+
 ---------------------------------------------------------------------------
 -- Leitura de propriedades
 ---------------------------------------------------------------------------
@@ -558,14 +651,37 @@ local COMMON_PROPS = {
 	{ "Instance", { "Name", "ClassName", "Parent" } },
 	{
 		"BasePart",
-		{ "Position", "Orientation", "Size", "Color", "Material", "Transparency", "Anchored", "CanCollide", "CanTouch", "CastShadow" },
+		{
+			"Position",
+			"Orientation",
+			"Size",
+			"Color",
+			"Material",
+			"Transparency",
+			"Anchored",
+			"CanCollide",
+			"CanTouch",
+			"CastShadow",
+		},
 	},
 	{ "Part", { "Shape" } },
 	{ "MeshPart", { "MeshId", "TextureID" } },
 	{ "Model", { "PrimaryPart", "WorldPivot" } },
 	{ "Humanoid", { "Health", "MaxHealth", "WalkSpeed", "JumpPower", "DisplayName", "RigType" } },
 	{ "BaseScript", { "Enabled", "RunContext" } },
-	{ "GuiObject", { "Position", "Size", "AnchorPoint", "BackgroundColor3", "BackgroundTransparency", "Visible", "ZIndex", "LayoutOrder" } },
+	{
+		"GuiObject",
+		{
+			"Position",
+			"Size",
+			"AnchorPoint",
+			"BackgroundColor3",
+			"BackgroundTransparency",
+			"Visible",
+			"ZIndex",
+			"LayoutOrder",
+		},
+	},
 	{ "LayerCollector", { "Enabled", "ResetOnSpawn" } },
 	{ "ScreenGui", { "IgnoreGuiInset", "ZIndexBehavior", "DisplayOrder" } },
 	{ "TextLabel", TEXT_PROPS },
@@ -584,7 +700,10 @@ local COMMON_PROPS = {
 	{ "SpawnLocation", { "Duration", "Neutral", "TeamColor" } },
 	{ "ProximityPrompt", { "ActionText", "ObjectText", "HoldDuration", "MaxActivationDistance", "KeyboardKeyCode" } },
 	{ "ParticleEmitter", { "Enabled", "Rate", "Lifetime", "Speed", "Color", "Texture" } },
-	{ "Lighting", { "ClockTime", "Brightness", "Ambient", "OutdoorAmbient", "FogEnd", "FogColor", "GlobalShadows", "Technology" } },
+	{
+		"Lighting",
+		{ "ClockTime", "Brightness", "Ambient", "OutdoorAmbient", "FogEnd", "FogColor", "GlobalShadows", "Technology" },
+	},
 	{ "Workspace", { "Gravity", "FallenPartsDestroyHeight" } },
 	{ "Team", { "TeamColor", "AutoAssignable" } },
 	{ "Tool", { "RequiresHandle", "CanBeDropped", "ToolTip" } },
@@ -667,17 +786,22 @@ handlers.get_tree = function(p)
 
 	if p.classFilter then
 		local matches = {}
+		local truncated = false
 		for _, top in topLevelRoots(root) do
 			for _, d in top:GetDescendants() do
-				if #matches >= budget.n then
-					break
-				end
 				if d:IsA(p.classFilter) then
+					if #matches >= budget.n then
+						truncated = true
+						break
+					end
 					table.insert(matches, { path = pathOf(d), class = d.ClassName })
 				end
 			end
+			if truncated then
+				break
+			end
 		end
-		return { root = pathOf(root), classFilter = p.classFilter, matches = matches }
+		return { root = pathOf(root), classFilter = p.classFilter, matches = matches, truncated = truncated }
 	end
 
 	if root == game then
@@ -714,6 +838,9 @@ handlers.find = function(p)
 				end
 				table.insert(matches, { path = pathOf(d), class = d.ClassName })
 			end
+		end
+		if truncated then
+			break
 		end
 	end
 	return { count = #matches, truncated = truncated, matches = matches }
@@ -761,6 +888,7 @@ handlers.get_properties = function(p)
 end
 
 handlers.create_instance = function(p)
+	assertEditable()
 	return withHistory("criar " .. tostring(p.className), function()
 		local parent = resolve(p.parent)
 		local inst = Instance.new(p.className)
@@ -776,6 +904,7 @@ handlers.create_instance = function(p)
 end
 
 handlers.set_properties = function(p)
+	assertEditable()
 	return withHistory("alterar propriedades", function()
 		local results = {}
 		for _, path in p.paths do
@@ -792,6 +921,7 @@ handlers.set_properties = function(p)
 end
 
 handlers.delete_instance = function(p)
+	assertEditable()
 	return withHistory("apagar", function()
 		local deleted, errors = {}, {}
 		for _, path in p.paths do
@@ -810,6 +940,7 @@ handlers.delete_instance = function(p)
 end
 
 handlers.move_instance = function(p)
+	assertEditable()
 	return withHistory("mover", function()
 		local inst = resolve(p.path)
 		if inst == game or inst.Parent == game then
@@ -826,6 +957,7 @@ handlers.move_instance = function(p)
 end
 
 handlers.clone_instance = function(p)
+	assertEditable()
 	return withHistory("clonar", function()
 		local source = resolve(p.path)
 		local parent = if p.newParent then resolve(p.newParent) else source.Parent
@@ -869,6 +1001,7 @@ local function writeSource(script: LuaSourceContainer, source: string)
 end
 
 handlers.set_script_source = function(p)
+	assertEditable()
 	return withHistory("escrever script", function()
 		local inst = tryResolve(p.path)
 		local created = false
@@ -896,6 +1029,138 @@ handlers.set_script_source = function(p)
 			lines = lineCount(p.source),
 		}
 	end)
+end
+
+local function countPlain(haystack: string, needle: string): number
+	local count, init = 0, 1
+	while true do
+		local first, last = string.find(haystack, needle, init, true)
+		if not first then
+			return count
+		end
+		count += 1
+		init = (last :: number) + 1
+	end
+end
+
+local function replacePlain(haystack: string, needle: string, replacement: string, all: boolean): string
+	local parts, init = {}, 1
+	while true do
+		local first, last = string.find(haystack, needle, init, true)
+		if not first then
+			break
+		end
+		table.insert(parts, string.sub(haystack, init, first - 1))
+		table.insert(parts, replacement)
+		init = (last :: number) + 1
+		if not all then
+			break
+		end
+	end
+	table.insert(parts, string.sub(haystack, init))
+	return table.concat(parts)
+end
+
+-- Edita trechos de um script sem reenviar o arquivo inteiro (substituição exata, como um "find/replace").
+handlers.edit_script = function(p)
+	assertEditable()
+	local inst = resolve(p.path)
+	if not inst:IsA("LuaSourceContainer") then
+		error(("'%s' não é um script (%s)"):format(p.path, inst.ClassName), 0)
+	end
+	if type(p.edits) ~= "table" or #p.edits == 0 then
+		error("informe ao menos uma edição", 0)
+	end
+	local source = readSource(inst :: LuaSourceContainer)
+	local replacements = 0
+	for i, edit in p.edits do
+		local old, new = edit.old, edit.new
+		if type(old) ~= "string" or old == "" or type(new) ~= "string" then
+			error(("edição %d: 'old' (não vazio) e 'new' precisam ser textos"):format(i), 0)
+		end
+		local count = countPlain(source, old)
+		if count == 0 then
+			error(
+				("edição %d: trecho não encontrado em %s (confira espaços, tabs e quebras de linha; use studio_get_script_source)"):format(
+					i,
+					p.path
+				),
+				0
+			)
+		elseif count > 1 and not edit.replaceAll then
+			error(
+				("edição %d: o trecho aparece %d vezes; inclua mais contexto ou use replaceAll"):format(i, count),
+				0
+			)
+		end
+		source = replacePlain(source, old, new, edit.replaceAll == true)
+		replacements += if edit.replaceAll then count else 1
+	end
+	return withHistory("editar script", function()
+		writeSource(inst :: LuaSourceContainer, source)
+		return {
+			path = pathOf(inst),
+			edits = #p.edits,
+			replacements = replacements,
+			lines = lineCount(source),
+		}
+	end)
+end
+
+-- Procura texto (ou padrão Lua) em todos os scripts.
+handlers.search_scripts = function(p)
+	if type(p.pattern) ~= "string" or p.pattern == "" then
+		error("pattern não pode ser vazio", 0)
+	end
+	local root = resolve(p.root)
+	local plain = p.plain ~= false
+	-- Ignorar maiúsculas só vale para busca literal: baixar a caixa de um padrão Lua muda seu sentido (%S vira %s).
+	local lower = plain and p.caseSensitive ~= true
+	local pattern = if lower then string.lower(p.pattern) else p.pattern
+	if not plain then
+		local ok, err = pcall(string.find, "", pattern)
+		if not ok then
+			error("padrão Lua inválido: " .. tostring(err), 0)
+		end
+	end
+	local maxResults = p.maxResults or 100
+	local matches, truncated, scanned = {}, false, 0
+	for _, top in topLevelRoots(root) do
+		local scripts = if top:IsA("LuaSourceContainer") then { top } else {}
+		for _, d in top:GetDescendants() do
+			if d:IsA("LuaSourceContainer") then
+				table.insert(scripts, d)
+			end
+		end
+		for _, script in scripts do
+			scanned += 1
+			local okSource, source = pcall(readSource, script)
+			if okSource then
+				local lineNumber = 0
+				for line in string.gmatch(source .. "\n", "([^\n]*)\n") do
+					lineNumber += 1
+					local haystack = if lower then string.lower(line) else line
+					if string.find(haystack, pattern, 1, plain) then
+						if #matches >= maxResults then
+							truncated = true
+							break
+						end
+						table.insert(
+							matches,
+							{ path = pathOf(script), line = lineNumber, text = string.sub(line, 1, 200) }
+						)
+					end
+				end
+			end
+			if truncated then
+				break
+			end
+		end
+		if truncated then
+			break
+		end
+	end
+	return { count = #matches, scriptsScanned = scanned, truncated = truncated, matches = matches }
 end
 
 local function buildNode(spec: any, created: { Instance }, errors: { any }, deferred: { any }): Instance
@@ -930,6 +1195,7 @@ local function buildNode(spec: any, created: { Instance }, errors: { any }, defe
 end
 
 handlers.build = function(p)
+	assertEditable()
 	return withHistory("construir", function()
 		local parent = resolve(p.parent)
 		if p.replaceExisting then
@@ -988,6 +1254,9 @@ handlers.build = function(p)
 end
 
 handlers.run_luau = function(p)
+	if type(loadstring) ~= "function" then
+		error("loadstring não está disponível neste contexto do Studio; use as outras ferramentas studio_*", 0)
+	end
 	local fn, compileError = loadstring(p.code, "=ai_code")
 	if not fn then
 		error("Erro de compilação: " .. tostring(compileError), 0)
@@ -1023,17 +1292,32 @@ handlers.run_luau = function(p)
 		for i = 2, results.n do
 			table.insert(returned, serialize(results[i]))
 		end
-		return { output = output, returned = returned }
+		local result: any = { output = output, returned = returned }
+		if RunService:IsRunning() then
+			result.note = "executado durante a simulação: mudanças serão descartadas quando ela parar"
+		end
+		return result
 	end)
 end
 
 handlers.get_output = function(p)
-	local entries, truncated = logsSince(p.sinceId or 0, p.maxEntries, p.types)
-	return { entries = entries, truncated = truncated, lastId = nextLogId - 1 }
+	local sinceId = p.sinceId or 0
+	local entries, truncated = logsSince(sinceId, p.maxEntries, p.types)
+	local wantsErrors = true
+	if p.types and #p.types > 0 then
+		wantsErrors = table.find(p.types, "error") ~= nil
+	end
+	return {
+		entries = entries,
+		errors = if wantsErrors then errorsSince(sinceId) else nil,
+		truncated = truncated,
+		lastId = nextLogId - 1,
+	}
 end
 
 handlers.clear_output = function()
 	table.clear(logEntries)
+	table.clear(scriptErrors)
 	return { cleared = true, lastId = nextLogId - 1 }
 end
 
@@ -1057,7 +1341,14 @@ handlers.start_simulation = function(p)
 				errorCount += 1
 			end
 		end
-		return { ran = duration, stopped = true, errorCount = errorCount, output = entries }
+		local errors = errorsSince(startId)
+		return {
+			ran = duration,
+			stopped = true,
+			errorCount = math.max(errorCount, #errors),
+			errors = errors,
+			output = entries,
+		}
 	end
 	return { running = true, sinceId = startId }
 end
@@ -1206,11 +1497,26 @@ local function handleCommand(command: any)
 	end
 end
 
+local function decodeBody(response: any): any
+	local ok, body = pcall(HttpService.JSONDecode, HttpService, response.Body)
+	return if ok and type(body) == "table" then body else {}
+end
+
 local function connectLoop(token: number)
-	local helloDone = false
+	local sessionId: string? = nil
 	local backoff = 1
+	local function stopWith(message: string)
+		-- Desliga a conexão sem reconectar automaticamente.
+		if token == loopToken then
+			running = false
+			loopToken += 1
+			plugin:SetSetting("RAGB_AutoConnect", false)
+			setStatus(message)
+		end
+	end
+
 	while running and token == loopToken do
-		if not helloDone then
+		if not sessionId then
 			local response, err = request("POST", "/hello", {
 				placeName = game.Name,
 				placeId = game.PlaceId,
@@ -1218,14 +1524,27 @@ local function connectLoop(token: number)
 				pluginVersion = VERSION,
 				protocolVersion = PROTOCOL_VERSION,
 			})
-			if response and response.Success then
-				helloDone = true
+			local body = if response and response.Success then decodeBody(response) else {}
+			if type(body.sessionId) == "string" then
+				sessionId = body.sessionId
 				backoff = 1
-				setStatus(("Conectado (porta %d)"):format(port))
+				if body.protocolVersion ~= PROTOCOL_VERSION then
+					setStatus(
+						("Conectado (porta %d), mas o servidor usa o protocolo %s e o plugin o %d: atualize os dois"):format(
+							port,
+							tostring(body.protocolVersion),
+							PROTOCOL_VERSION
+						)
+					)
+				else
+					setStatus(("Conectado (porta %d)"):format(port))
+				end
 			else
 				local reason = if response then ("HTTP %d"):format(response.StatusCode) else tostring(err)
 				if string.find(reason, "Http requests are not enabled", 1, true) then
 					reason = "requisições HTTP bloqueadas — permita o acesso a localhost para este plugin"
+				elseif response and response.Success then
+					reason = "servidor desatualizado (sem sessionId): atualize o roblox-ai-game-builder"
 				end
 				setStatus(("Aguardando servidor na porta %d... (%s)"):format(port, reason))
 				task.wait(backoff)
@@ -1234,23 +1553,40 @@ local function connectLoop(token: number)
 			end
 		end
 
-		local response = request("GET", "/poll")
+		local response = request("GET", "/poll?session=" .. HttpService:UrlEncode(sessionId :: string))
+		if token ~= loopToken then
+			-- Desconectado (ou reconectado) enquanto o poll estava aberto. Um comando já recebido
+			-- ainda é executado abaixo para não se perder.
+			if not (response and response.StatusCode == 200) then
+				break
+			end
+		end
 		if not response then
-			helloDone = false
+			sessionId = nil
+			task.wait(1)
 			continue
 		end
 		if response.StatusCode == 200 then
-			local okDecode, command = pcall(HttpService.JSONDecode, HttpService, response.Body)
-			if okDecode and type(command) == "table" and command.id then
+			local command = decodeBody(response)
+			if command.id then
 				handleCommand(command)
 			end
 		elseif response.StatusCode == 409 then
-			helloDone = false
+			if decodeBody(response).reason == "superseded" then
+				stopWith(
+					"Desconectado: outra janela do Studio assumiu a conexão. Clique em Conectar para retomar aqui."
+				)
+				break
+			end
+			sessionId = nil
+		elseif response.StatusCode == 426 then
+			stopWith("Desconectado: " .. tostring(decodeBody(response).error or "versão incompatível com o servidor"))
+			break
 		elseif response.StatusCode ~= 204 then
 			task.wait(1)
 		end
 	end
-	if token == loopToken then
+	if token == loopToken and not running then
 		setStatus("Desconectado")
 	end
 end
@@ -1278,7 +1614,11 @@ local connectButton = toolbar:CreateButton(
 	"rbxasset://textures/StudioToolbox/AssetPreview/play.png"
 )
 connectButton.ClickableWhenViewportHidden = true
-local panelButton = toolbar:CreateButton("Painel", "Mostra o painel do AI Game Builder", "rbxasset://textures/ui/Settings/MenuBarIcons/GameSettingsTab.png")
+local panelButton = toolbar:CreateButton(
+	"Painel",
+	"Mostra o painel do AI Game Builder",
+	"rbxasset://textures/ui/Settings/MenuBarIcons/GameSettingsTab.png"
+)
 panelButton.ClickableWhenViewportHidden = true
 
 local widget = plugin:CreateDockWidgetPluginGui(

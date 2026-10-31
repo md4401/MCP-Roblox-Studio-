@@ -1,0 +1,246 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Kits: sistemas prontos (salvamento, moedas, checkpoints, rodadas, loja) em `kits/<nome>/`.
+ *
+ * kit.json descreve onde instalar (`install`, no mesmo formato do studio_build, com `sourceFile`
+ * apontando para arquivos .luau da pasta) e o contrato que os outros sistemas podem usar.
+ * Opções ficam nos próprios arquivos Luau, em linhas marcadas com `--@option`:
+ *   Config.NOME = "Moedas" --@option Nome exibido no placar
+ * O valor da linha é o padrão; o instalador o troca pelo valor pedido.
+ */
+
+/** dist/kits.js e src/kits.ts ficam no mesmo nível; os kits estão em ../kits. */
+export const KITS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "kits");
+
+export type OptionValue = string | number | boolean;
+
+export interface KitOption {
+  name: string;
+  file: string;
+  type: "string" | "number" | "boolean";
+  default: OptionValue;
+  description: string;
+}
+
+export interface KitNode {
+  className: string;
+  name?: string;
+  properties?: Record<string, unknown>;
+  sourceFile?: string;
+  children?: KitNode[];
+}
+
+export interface KitInstallTarget {
+  parent: string;
+  nodes: KitNode[];
+}
+
+export interface Kit {
+  name: string;
+  title: string;
+  description: string;
+  requires: string[];
+  install: KitInstallTarget[];
+  contract: string;
+  dir: string;
+  options: KitOption[];
+}
+
+/** Nó pronto para o comando build do plugin (fontes já com as opções aplicadas). */
+export interface BuildNode {
+  className: string;
+  name?: string;
+  properties?: Record<string, unknown>;
+  source?: string;
+  children?: BuildNode[];
+}
+
+export class KitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "KitError";
+  }
+}
+
+const OPTION_LINE = /^(\s*Config\.([A-Z][A-Z0-9_]*)\s*=\s*)(.+?)(\s*--@option\b\s*(.*))$/;
+
+function parseLiteral(raw: string, where: string): OptionValue {
+  const value = raw.trim();
+  if (value === "true" || value === "false") return value === "true";
+  if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+  if (/^"([^"\\]|\\.)*"$/.test(value)) return JSON.parse(value) as string;
+  throw new KitError(`${where}: valor padrão não suportado (${value}); use texto entre aspas, número ou booleano`);
+}
+
+/** Converte um valor para literal Luau. */
+export function toLuauLiteral(value: OptionValue): string {
+  if (typeof value === "boolean") return String(value);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new KitError("números precisam ser finitos");
+    return String(value);
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f]/.test(value)) throw new KitError("textos não podem ter caracteres de controle (quebras de linha, tabs)");
+  // JSON.stringify gera um literal válido em Luau para textos sem caracteres de controle.
+  return JSON.stringify(value);
+}
+
+function parseOptions(source: string, file: string): KitOption[] {
+  const options: KitOption[] = [];
+  source.split("\n").forEach((line, index) => {
+    if (!line.includes("--@option")) return;
+    const match = OPTION_LINE.exec(line);
+    if (!match) throw new KitError(`${file}:${index + 1}: linha com --@option fora do formato Config.NOME = valor`);
+    const value = parseLiteral(match[3], `${file}:${index + 1}`);
+    options.push({
+      name: match[2],
+      file,
+      type: typeof value as KitOption["type"],
+      default: value,
+      description: match[5].trim(),
+    });
+  });
+  return options;
+}
+
+function collectSourceFiles(nodes: KitNode[], out: Set<string> = new Set()): Set<string> {
+  for (const node of nodes) {
+    if (node.sourceFile) out.add(node.sourceFile);
+    if (node.children) collectSourceFiles(node.children, out);
+  }
+  return out;
+}
+
+export function loadKit(dir: string): Kit {
+  const manifestPath = join(dir, "kit.json");
+  let manifest: Omit<Kit, "dir" | "options">;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (err) {
+    throw new KitError(`${manifestPath}: ${(err as Error).message}`);
+  }
+  for (const field of ["name", "title", "description", "contract"] as const) {
+    if (typeof manifest[field] !== "string" || !manifest[field]) {
+      throw new KitError(`${manifestPath}: campo "${field}" obrigatório`);
+    }
+  }
+  if (!Array.isArray(manifest.requires) || !Array.isArray(manifest.install) || manifest.install.length === 0) {
+    throw new KitError(`${manifestPath}: "requires" e "install" precisam ser listas (install não vazia)`);
+  }
+  const options: KitOption[] = [];
+  for (const target of manifest.install) {
+    for (const file of collectSourceFiles(target.nodes)) {
+      const path = join(dir, file);
+      if (!existsSync(path)) throw new KitError(`${manifestPath}: arquivo ${file} não existe`);
+      options.push(...parseOptions(readFileSync(path, "utf8"), file));
+    }
+  }
+  const seen = new Set<string>();
+  for (const option of options) {
+    if (seen.has(option.name)) throw new KitError(`${manifest.name}: opção ${option.name} definida duas vezes`);
+    seen.add(option.name);
+  }
+  return { ...manifest, dir, options };
+}
+
+export function loadKits(dir: string = KITS_DIR): Map<string, Kit> {
+  const kits = new Map<string, Kit>();
+  if (!existsSync(dir)) return kits;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const kit = loadKit(join(dir, entry.name));
+    if (kit.name !== entry.name) {
+      throw new KitError(`kits/${entry.name}: o nome no kit.json ("${kit.name}") precisa ser igual ao da pasta`);
+    }
+    kits.set(kit.name, kit);
+  }
+  for (const kit of kits.values()) {
+    for (const dep of kit.requires) {
+      if (!kits.has(dep)) throw new KitError(`${kit.name}: requer o kit inexistente "${dep}"`);
+    }
+  }
+  installOrder(kits, [...kits.keys()]); // detecta ciclos
+  return kits;
+}
+
+/** Ordem de instalação (dependências primeiro) para os kits pedidos. */
+export function installOrder(kits: Map<string, Kit>, names: string[]): string[] {
+  const order: string[] = [];
+  const state = new Map<string, "visiting" | "done">();
+  const visit = (name: string, path: string[]) => {
+    const kit = kits.get(name);
+    if (!kit) throw new KitError(`kit "${name}" não existe`);
+    if (state.get(name) === "done") return;
+    if (state.get(name) === "visiting") throw new KitError(`dependência circular: ${[...path, name].join(" -> ")}`);
+    state.set(name, "visiting");
+    for (const dep of kit.requires) visit(dep, [...path, name]);
+    state.set(name, "done");
+    order.push(name);
+  };
+  for (const name of names) visit(name, []);
+  return order;
+}
+
+/** Valida as opções pedidas e devolve o valor final de cada uma. */
+export function resolveOptions(kit: Kit, given: Record<string, unknown> = {}): Map<string, OptionValue> {
+  const values = new Map<string, OptionValue>(kit.options.map((o) => [o.name, o.default]));
+  for (const [name, value] of Object.entries(given)) {
+    const option = kit.options.find((o) => o.name === name);
+    if (!option) {
+      const known = kit.options.map((o) => o.name).join(", ") || "nenhuma";
+      throw new KitError(`o kit ${kit.name} não tem a opção ${name} (opções: ${known})`);
+    }
+    if (typeof value !== option.type) {
+      throw new KitError(`a opção ${name} do kit ${kit.name} espera ${option.type}, recebeu ${typeof value}`);
+    }
+    toLuauLiteral(value as OptionValue); // valida (finito, sem caracteres de controle)
+    values.set(name, value as OptionValue);
+  }
+  return values;
+}
+
+export function applyOptions(source: string, values: Map<string, OptionValue>): string {
+  return source
+    .split("\n")
+    .map((line) => {
+      const match = OPTION_LINE.exec(line);
+      if (!match || !values.has(match[2])) return line;
+      return `${match[1]}${toLuauLiteral(values.get(match[2])!)}${match[4]}`;
+    })
+    .join("\n");
+}
+
+/** Monta os alvos de instalação com as fontes lidas e as opções aplicadas. */
+export function renderKit(kit: Kit, given: Record<string, unknown> = {}): { parent: string; nodes: BuildNode[] }[] {
+  const values = resolveOptions(kit, given);
+  const render = (node: KitNode): BuildNode => {
+    const out: BuildNode = { className: node.className };
+    if (node.name) out.name = node.name;
+    if (node.properties) out.properties = node.properties;
+    if (node.sourceFile) out.source = applyOptions(readFileSync(join(kit.dir, node.sourceFile), "utf8"), values);
+    if (node.children) out.children = node.children.map(render);
+    return out;
+  };
+  return kit.install.map((target) => ({ parent: target.parent, nodes: target.nodes.map(render) }));
+}
+
+/** Caminho da primeira pasta instalada pelo kit — usado para saber se ele já está no lugar. */
+export function kitMarkerPath(kit: Kit): string {
+  const target = kit.install[0];
+  const node = target.nodes[0];
+  return `${target.parent}/${node.name ?? node.className}`;
+}
+
+export function describeKit(kit: Kit): string {
+  const lines = [`## ${kit.name} — ${kit.title}`, kit.description];
+  if (kit.requires.length) lines.push(`Requer: ${kit.requires.join(", ")}`);
+  if (kit.options.length) {
+    lines.push("Opções:");
+    for (const o of kit.options) lines.push(`- \`${o.name}\` (${o.type}, padrão ${JSON.stringify(o.default)}): ${o.description}`);
+  }
+  lines.push("Contrato:", kit.contract);
+  return lines.join("\n");
+}

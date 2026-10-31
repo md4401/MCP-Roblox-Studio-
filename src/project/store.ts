@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const DOC_SECTIONS = ["design", "world", "systems", "ui", "notes"] as const;
@@ -102,10 +102,13 @@ export class ProjectStore {
     let text: string;
     try {
       text = await readFile(this.projectFile, "utf8");
-    } catch {
-      throw new ProjectError(
-        `Nenhum projeto encontrado em ${this.dir}. Use project_init para criar um.`,
-      );
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new ProjectError(
+          `Nenhum projeto encontrado em ${this.dir}. Use project_init para criar um.`,
+        );
+      }
+      throw new ProjectError(`Não foi possível ler ${this.projectFile}: ${(err as Error).message}`);
     }
     try {
       return JSON.parse(text) as ProjectData;
@@ -119,12 +122,21 @@ export class ProjectStore {
     await atomicWrite(this.projectFile, JSON.stringify(data, null, 2) + "\n");
   }
 
-  init(input: { name: string; pitch: string; genre: string; overwrite?: boolean }): Promise<ProjectData> {
+  init(input: {
+    name: string;
+    pitch: string;
+    genre: string;
+    overwrite?: boolean;
+  }): Promise<{ data: ProjectData; archivedTo?: string }> {
     return this.serialize(async () => {
-      if (!input.overwrite && (await this.exists())) {
-        throw new ProjectError(
-          `Já existe um projeto em ${this.dir}. Use project_get_context para retomá-lo ou overwrite=true para recomeçar.`,
-        );
+      let archivedTo: string | undefined;
+      if (await this.exists()) {
+        if (!input.overwrite) {
+          throw new ProjectError(
+            `Já existe um projeto em ${this.dir}. Use project_get_context para retomá-lo ou overwrite=true para recomeçar.`,
+          );
+        }
+        archivedTo = await this.archiveCurrent();
       }
       const now = new Date().toISOString();
       const data: ProjectData = {
@@ -144,8 +156,26 @@ export class ProjectStore {
         this.docFile("design"),
         `# ${input.name}\n\n**Gênero:** ${input.genre}\n\n**Ideia:** ${input.pitch}\n`,
       );
-      return data;
+      return { data, archivedTo };
     });
+  }
+
+  /** Move o projeto atual (project.json e docs/) para .roblox-ai/archive/<data>/. */
+  private async archiveCurrent(): Promise<string> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const target = join(this.dir, "archive", stamp);
+    await mkdir(target, { recursive: true });
+    await rename(this.projectFile, join(target, "project.json"));
+    const docsDir = join(this.dir, "docs");
+    const docs = await readdir(docsDir).catch(() => [] as string[]);
+    if (docs.length) await rename(docsDir, join(target, "docs"));
+    return target;
+  }
+
+  /** Aceita "T-001", "t-1", "1" etc. e devolve o ID canônico. */
+  static normalizeTaskId(id: string): string {
+    const match = /^\s*(?:t-?)?0*(\d+)\s*$/i.exec(id);
+    return match ? `T-${match[1].padStart(3, "0")}` : id.trim();
   }
 
   async readDoc(section: DocSection): Promise<string> {
@@ -186,7 +216,7 @@ export class ProjectStore {
   }): Promise<Task> {
     return this.serialize(async () => {
       const data = await this.load();
-      const deps = input.dependsOn ?? [];
+      const deps = [...new Set((input.dependsOn ?? []).map(ProjectStore.normalizeTaskId))];
       const missing = deps.filter((d) => !data.tasks.some((t) => t.id === d));
       if (missing.length) throw new ProjectError(`Dependências inexistentes: ${missing.join(", ")}`);
       const now = new Date().toISOString();
@@ -214,6 +244,7 @@ export class ProjectStore {
   ): Promise<{ task: Task; warnings: string[] }> {
     return this.serialize(async () => {
       const data = await this.load();
+      id = ProjectStore.normalizeTaskId(id);
       const task = data.tasks.find((t) => t.id === id);
       if (!task) throw new ProjectError(`Tarefa ${id} não encontrada.`);
       const warnings: string[] = [];

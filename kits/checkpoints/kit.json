@@ -1,0 +1,22 @@
+{
+  "name": "checkpoints",
+  "title": "Checkpoints (obby)",
+  "description": "Checkpoints numerados: tocar no próximo salva o estágio e o jogador renasce no último alcançado. Ideal para obbies e fases.",
+  "requires": ["dados"],
+  "install": [
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Checkpoints",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "Script", "name": "CheckpointsServer", "sourceFile": "CheckpointsServer.server.luau" }
+          ]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Peças de checkpoint:** `BasePart` com a tag `TAG` (padrão `Checkpoint`) e atributo numérico `ORDER_ATTRIBUTE` (padrão `@Ordem` = 1, 2, 3...). Ex.: `{\"$tags\": [\"Checkpoint\"], \"@Ordem\": 1}`.\n- **Dados:** estágio salvo na chave `DATA_KEY` (padrão `Stage`); 0 = SpawnLocation.\n- **Placar:** `leaderstats/<STAT_NAME>`."
+}

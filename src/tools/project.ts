@@ -31,9 +31,11 @@ export function registerProjectTools(server: McpServer, store: ProjectStore): vo
       },
     },
     safe(async (args) => {
-      const data = await store.init(args);
+      const { data, archivedTo } = await store.init(args);
+      const archived = archivedTo ? `O projeto anterior foi arquivado em ${archivedTo}.\n` : "";
       return text(
         `Projeto "${data.name}" criado em ${store.dir}.\n` +
+          archived +
           "Próximos passos: detalhar o design com project_update_doc, quebrar o trabalho em tarefas com task_create e começar a construir.",
       );
     }),

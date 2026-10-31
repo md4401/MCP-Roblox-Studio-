@@ -14,11 +14,14 @@ Fluxo de trabalho:
    e dependências. Comece por um núcleo jogável mínimo e só depois expanda.
 4. Construção: para cada tarefa pronta (task_list ready=true), marque in_progress e construa:
    - mundos e objetos com studio_build (hierarquias inteiras de uma vez) e studio_create_instance;
-   - sistemas com studio_set_script_source (código no servidor em ServerScriptService, código compartilhado
+   - sistemas comuns com kits prontos (kit_list + studio_install_kit: dados, moedas, checkpoints, rodadas, loja);
+   - sistemas novos com studio_set_script_source (código no servidor em ServerScriptService, código compartilhado
      em ModuleScripts no ReplicatedStorage, código do cliente em StarterPlayerScripts/StarterGui);
+   - mudanças em scripts existentes com studio_edit_script (só os trechos) e studio_search_scripts para achar usos;
    - interfaces com ScreenGui/Frame/TextLabel etc. em StarterGui.
    Use RemoteEvents para comunicação cliente-servidor e nunca confie no cliente para lógica importante.
-5. Testes: rode studio_start_simulation (com durationSeconds) e leia studio_get_output. Corrija erros e repita.
+5. Testes: rode studio_start_simulation (com durationSeconds); os erros vêm estruturados (script e linha).
+   Use studio_get_output para o restante do Output. Corrija e repita.
 6. Registro: ao terminar, task_update com status done e uma nota do que foi feito; atualize os documentos.
 7. Mostre progresso ao usuário em mensagens curtas e peça opinião nas decisões de design relevantes.
 

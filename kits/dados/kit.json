@@ -1,0 +1,23 @@
+{
+  "name": "dados",
+  "title": "Dados dos jogadores (DataStore)",
+  "description": "Salva e carrega dados dos jogadores com tentativas automáticas, salvamento periódico e ao fechar o servidor. Base para moedas, checkpoints e loja.",
+  "requires": [],
+  "install": [
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Dados",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "ModuleScript", "name": "PlayerData", "sourceFile": "PlayerData.luau" },
+            { "className": "Script", "name": "DadosServer", "sourceFile": "DadosServer.server.luau" }
+          ]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Módulo:** `ServerScriptService/Dados/PlayerData` (só servidor): `RegisterDefault(chave, valor)`, `WaitForData(jogador)`, `Get`, `Set`, `Update(jogador, chave, fn)`, eventos `Changed(jogador, chave, valor)` e `Loaded(jogador)`.\n- **Config:** `ServerScriptService/Dados/Config` (nome do DataStore, autosave, tentativas).\n- No Studio, os dados só salvam com \"Enable Studio Access to API Services\" ligado."
+}
