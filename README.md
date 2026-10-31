@@ -163,7 +163,12 @@ A memória fica em `.roblox-ai/` (`project.json` + `docs/*.md`), legível por hu
 ```bash
 npm run build      # compila para dist/
 npm test           # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes)
+npm run smoke      # inicia o servidor compilado via stdio e confere as ferramentas
 ```
+
+O CI (GitHub Actions, `.github/workflows/ci.yml`) roda build, testes e smoke em Node 22 e 24 a cada push na
+`main` e em pull requests, e confere que o servidor compilado roda em Node 20. Para desenvolver é
+preciso Node 22.12+ (exigência do vitest); para apenas usar o servidor, Node 20+.
 
 Estrutura:
 

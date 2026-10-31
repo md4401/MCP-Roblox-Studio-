@@ -9,7 +9,8 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "install-plugin": "node scripts/install-plugin.mjs",
-    "install-agents": "node scripts/install-agents.mjs"
+    "install-agents": "node scripts/install-agents.mjs",
+    "smoke": "node scripts/smoke.mjs"
   },
   "repository": {
     "type": "git",
