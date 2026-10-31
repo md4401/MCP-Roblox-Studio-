@@ -222,6 +222,9 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `checkpoints` | Checkpoints por tag + atributo `Ordem`, renascimento no último alcançado | dados |
 | `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim | — |
 | `loja` | Catálogo compartilhado e compra validada no servidor (RemoteFunction), itens salvos e entregues | moedas |
+| `combate` | Ataque corpo a corpo validado no servidor (alcance, direção, intervalo, dano por arma), inimigos que perseguem e golpeiam, reaparecimento, números de dano, evento `Abate` e moedas por abate | — (usa `moedas` se houver) |
+| `inventario` | Itens empilháveis salvos (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor e janela padrão (tecla I) | dados |
+| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas, rastreador e avisos | dados (integra `combate`, `inventario`, `moedas` se houver) |
 
 | Ferramenta | O que faz |
 | --- | --- |
@@ -288,5 +291,5 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 ## Próximos passos (roadmap)
 
 - Playtest com vários jogadores (`ExecuteMultiplayerTestAsync`).
-- Mais kits (combate, inventário, missões, NPCs inimigos) e modelos completos por gênero.
+- Mais kits (habilidades, diálogos de NPC, times/PvP, veículos) e modelos completos por gênero.
 - Inserção de assets da Creator Store e geração de terreno.

@@ -20,8 +20,17 @@ function allNodes(nodes: BuildNode[]): BuildNode[] {
 describe("kits incluídos", () => {
   const kits = loadKits();
 
-  it("carrega os cinco kits com manifestos válidos", () => {
-    expect([...kits.keys()].sort()).toEqual(["checkpoints", "dados", "loja", "moedas", "rodadas"]);
+  it("carrega os kits com manifestos válidos", () => {
+    expect([...kits.keys()].sort()).toEqual([
+      "checkpoints",
+      "combate",
+      "dados",
+      "inventario",
+      "loja",
+      "missoes",
+      "moedas",
+      "rodadas",
+    ]);
     for (const kit of kits.values()) {
       expect(kit.description.length).toBeGreaterThan(30);
       expect(kit.contract.length).toBeGreaterThan(30);
@@ -32,6 +41,48 @@ describe("kits incluídos", () => {
     expect(installOrder(kits, ["loja"])).toEqual(["dados", "moedas", "loja"]);
     expect(installOrder(kits, ["checkpoints", "moedas"])).toEqual(["dados", "checkpoints", "moedas"]);
     expect(installOrder(kits, ["rodadas"])).toEqual(["rodadas"]);
+    expect(installOrder(kits, ["missoes"])).toEqual(["dados", "missoes"]);
+    expect(installOrder(kits, ["inventario", "combate"])).toEqual(["dados", "inventario", "combate"]);
+  });
+
+  it("scripts só acessam diretamente kits declarados em requires; integrações opcionais usam FindFirstChild", () => {
+    // Pasta instalada -> kit dono (ex.: "Moedas" -> "moedas").
+    const owner = new Map<string, string>();
+    for (const kit of kits.values()) {
+      for (const target of kit.install) for (const node of target.nodes) owner.set(node.name ?? node.className, kit.name);
+    }
+    const allowed = (name: string): Set<string> => new Set(installOrder(kits, [name]));
+    for (const kit of kits.values()) {
+      const ok = allowed(kit.name);
+      for (const target of renderKit(kit)) {
+        for (const node of allNodes(target.nodes)) {
+          if (!node.source) continue;
+          const direct = [...node.source.matchAll(/\b(?:ServerScriptService|ReplicatedStorage)\.([A-Za-z]+)\b/g)].map((m) => m[1]);
+          for (const folder of direct) {
+            const dep = owner.get(folder);
+            if (!dep) continue;
+            expect(ok.has(dep), `${kit.name}/${node.name} acessa ${folder} (kit ${dep}) sem declarar em requires`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it("integrações opcionais entre kits procuram pelos nomes reais das pastas e eventos", () => {
+    const sources = (name: string) =>
+      allNodes(renderKit(kits.get(name)!).flatMap((t) => t.nodes))
+        .map((n) => n.source ?? "")
+        .join("\n");
+    const missoes = sources("missoes");
+    const names = (kit: string) => allNodes(kits.get(kit)!.install.flatMap((t) => t.nodes as BuildNode[])).map((n) => n.name);
+    // missoes ouve Combate/Abate e Inventario/ItemAdicionado e usa Moedas/Currency e Inventario/Inventory.
+    expect(missoes).toContain('FindFirstChild("Combate")');
+    expect(names("combate")).toEqual(expect.arrayContaining(["Combate", "Abate"]));
+    expect(missoes).toContain('FindFirstChild("ItemAdicionado")');
+    expect(names("inventario")).toEqual(expect.arrayContaining(["Inventario", "ItemAdicionado", "Inventory"]));
+    expect(missoes).toContain('optionalModule("Moedas", "Currency")');
+    expect(names("moedas")).toEqual(expect.arrayContaining(["Moedas", "Currency"]));
+    expect(sources("combate")).toContain('FindFirstChild("Moedas")');
   });
 
   it("descobre as opções dos arquivos Config com tipos e padrões", () => {

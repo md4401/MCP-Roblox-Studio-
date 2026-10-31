@@ -1,0 +1,47 @@
+{
+  "name": "combate",
+  "title": "Combate corpo a corpo e inimigos",
+  "description": "Ataque corpo a corpo validado no servidor (alcance, direção, intervalo), dano por arma, inimigos que perseguem e golpeiam, reaparecimento, números de dano e evento de abate para missões e recompensas.",
+  "requires": [],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Combate",
+          "children": [
+            { "className": "RemoteEvent", "name": "Atacar" },
+            { "className": "RemoteEvent", "name": "Dano" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Combate",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "Abate" },
+            { "className": "ModuleScript", "name": "Combat", "sourceFile": "Combat.luau" },
+            { "className": "Script", "name": "CombateServer", "sourceFile": "CombateServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Combate",
+          "children": [{ "className": "LocalScript", "name": "CombateClient", "sourceFile": "CombateClient.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Inimigos:** `Model` com `Humanoid` e `HumanoidRootPart`, tag `ENEMY_TAG` (padrão `Inimigo`); atributos opcionais `@Dano`, `@Recompensa` e `@Tipo` (usado pelo kit Missões). Ex.: `{\"$tags\": [\"Inimigo\"], \"@Tipo\": \"Goblin\"}`.\n- **Armas:** uma `Tool` equipada com atributo `@Dano` substitui o dano base.\n- **Remotes:** `ReplicatedStorage/Combate/Atacar` (cliente -> servidor, sem argumentos; o servidor decide quem foi atingido) e `ReplicatedStorage/Combate/Dano` (servidor -> clientes: posição, dano).\n- **Servidor:** `ServerScriptService/Combate/Combat` com `Damage(atacante, humanoid, dano)`; evento `ServerScriptService/Combate/Abate` (BindableEvent) dispara `(vítima: Model, matador: Player?)`.\n- **Recompensa:** moedas por abate se o kit Moedas estiver instalado (`REWARD_COINS` ou atributo `@Recompensa`)."
+}

@@ -22,7 +22,10 @@ objetos diretamente no Roblox Studio usando as ferramentas `studio_*`.
   `CanTouch = false`, `CanQuery = false`, `CastShadow = false` em detalhes pequenos. Dê nomes significativos.
 - **Models:** defina `PrimaryPart` (pode usar referência relativa `"./Base"`) e posicione com `$pivot`.
 - **Gameplay:** coloque tags (`"$tags": ["Moeda"]`) e atributos (`"@Recompensa": 10`) combinados no contrato,
-  para que o Programador encontre os objetos via CollectionService sem depender de caminhos.
+  para que o Programador encontre os objetos via CollectionService sem depender de caminhos. Se o projeto usa
+  kits, siga o contrato deles (`kit_list`): inimigos `Inimigo` com `@Tipo`, coletáveis `Coletavel` com
+  `@Item`/`@Quantidade`, checkpoints `Checkpoint` com `@Ordem`, destinos `ObjetivoMissao` com `@Alvo`,
+  NPCs `DadorDeMissao` com `@Missao`, spawns de arena `ArenaSpawn`.
 - **SpawnLocation:** garanta pelo menos uma (`Anchored`, `Neutral = true` se não houver times).
 - **Terreno:** via `studio_run_luau` com `workspace.Terrain:FillBlock`, `FillBall`, `FillCylinder` e
   `Enum.Material` (Grass, Sand, Water, Rock...).
