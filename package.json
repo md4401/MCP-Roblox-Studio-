@@ -1,6 +1,6 @@
 {
   "name": "roblox-ai-game-builder",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "MCP especializado em desenvolvimento de jogos no Roblox Studio: ponte com o Studio, memória do projeto e quadro de tarefas.",
   "main": "dist/index.js",
   "scripts": {
@@ -11,8 +11,8 @@
     "install-plugin": "node scripts/install-plugin.mjs",
     "install-agents": "node scripts/install-agents.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "lint:luau": "stylua --check plugin kits",
-    "format:luau": "stylua plugin kits"
+    "lint:luau": "stylua --check plugin kits harness",
+    "format:luau": "stylua plugin kits harness"
   },
   "repository": {
     "type": "git",
@@ -50,7 +50,8 @@
     "plugin",
     "scripts",
     ".claude",
-    "kits"
+    "kits",
+    "harness"
   ],
   "engines": {
     "node": ">=20"

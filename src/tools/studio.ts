@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PROTOCOL_VERSION } from "../bridge/protocol.js";
 import { SERVER_VERSION } from "../version.js";
 import type { StudioBridge } from "../bridge/server.js";
+import { loadHarness, wrapChecks } from "../harness.js";
 import { json, safe, text } from "./util.js";
 
 const PATH_HELP =
@@ -352,6 +353,50 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     safe(async (args) =>
       json(await call("start_simulation", args, (args.durationSeconds + 20) * 1000)),
     ),
+  );
+
+  server.registerTool(
+    "studio_run_playtest",
+    {
+      title: "Playtest com jogador",
+      description:
+        "Roda um teste no modo Play (com jogador, personagem, LocalScripts e interface) e devolve os erros e o Output " +
+        "do servidor E do cliente, mais o resultado das verificações. Diferente de studio_start_simulation (modo Run, " +
+        "sem jogador). Verificações são corpos de função Luau que recebem `ctx`:\n" +
+        "- servidor (serverChecks): ctx.player, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), " +
+        "ctx.find(caminho), ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(peça|caminho), ctx.wait(s), ctx.log(...);\n" +
+        "- cliente (clientChecks): ctx.player, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminhoRemoteFunction, ...), " +
+        "ctx.fire(caminhoRemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log.\n" +
+        "Alvos aceitam Vector3, {x,y,z}, uma peça/modelo ou um caminho. Exemplo de serverChecks: " +
+        "'ctx.check(\"tem placar\", ctx.player:FindFirstChild(\"leaderstats\") ~= nil)'. " +
+        "Exemplo de clientChecks: 'local r = ctx.invoke(\"ReplicatedStorage/Loja/Comprar\", \"espada\") ctx.check(\"compra responde\", r ~= nil, r and r.message)'. " +
+        "Requer Studio recente (StudioTestService). Enquanto roda, o Studio fica em modo Play.",
+      inputSchema: {
+        durationSeconds: z
+          .number()
+          .min(2)
+          .max(120)
+          .default(10)
+          .describe("Tempo total observando o jogo (as verificações rodam dentro desse tempo)."),
+        serverChecks: z.string().optional().describe("Corpo Luau das verificações no servidor (usa ctx)."),
+        clientChecks: z.string().optional().describe("Corpo Luau das verificações no cliente (usa ctx)."),
+      },
+    },
+    safe(async ({ durationSeconds, serverChecks, clientChecks }) => {
+      const timeoutSeconds = durationSeconds + 75;
+      const result = await call(
+        "run_playtest",
+        {
+          harness: loadHarness(),
+          durationSeconds,
+          timeoutSeconds,
+          ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
+          ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
+        },
+        (timeoutSeconds + 15) * 1000,
+      );
+      return json(result);
+    }),
   );
 
   server.registerTool(

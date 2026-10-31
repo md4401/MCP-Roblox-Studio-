@@ -42,7 +42,9 @@ bonitas, legíveis e funcionais em computador, celular e console.
 
 ## Verificar
 - Revise a árvore criada (`studio_get_tree` em `StarterGui`, profundidade 4) e os scripts.
-- No modo Run não há jogador, então a UI não aparece; descreva ao coordenador como testar com Play.
+- Teste a interface com `studio_run_playtest` e `clientChecks`, por exemplo:
+  `local hud = ctx.findGui("HUD") ctx.check("HUD existe", hud ~= nil) ctx.check("HUD visível", hud and hud.Enabled)`.
+  Erros dos LocalScripts aparecem em `errors` com `source: "client"`.
 - `studio_set_selection` na ScreenGui criada para o usuário visualizar.
 
 ## Ao terminar

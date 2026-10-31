@@ -51,6 +51,7 @@ describe("servidor MCP", () => {
       "studio_run_luau",
       "studio_start_simulation",
       "studio_edit_script",
+      "studio_run_playtest",
       "studio_search_scripts",
       "studio_install_kit",
       "kit_list",
@@ -170,6 +171,48 @@ describe("servidor MCP", () => {
       caseSensitive: false,
       maxResults: 100,
     });
+  });
+
+  it("studio_run_playtest envia o harness, embrulha as verificações e ajusta o timeout", async () => {
+    let received: Record<string, unknown> = {};
+    plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
+      run_playtest: (p) => {
+        received = p;
+        return { ok: true, errorCount: 0, failedChecks: 0, checks: [{ source: "server", name: "a", passed: true }] };
+      },
+    });
+    await plugin.hello();
+    plugin.start();
+
+    const out = await client.callTool({
+      name: "studio_run_playtest",
+      arguments: { durationSeconds: 5, serverChecks: 'ctx.check("a", true)' },
+    });
+    expect(out.isError).toBeFalsy();
+    expect(JSON.parse(textOf(out))).toMatchObject({ ok: true, failedChecks: 0 });
+    const harness = received.harness as { server: string; client: string };
+    expect(harness.server).toContain("EndTest");
+    expect(harness.client).toContain("FireServer");
+    expect(received.serverChecks).toBe('return function(ctx)\nctx.check("a", true)\nend\n');
+    expect(received).not.toHaveProperty("clientChecks");
+    expect(received.durationSeconds).toBe(5);
+    expect(received.timeoutSeconds).toBe(80);
+
+    const tooLong = await client.callTool({ name: "studio_run_playtest", arguments: { durationSeconds: 999 } });
+    expect(tooLong.isError).toBe(true);
+  });
+
+  it("studio_run_playtest propaga falhas do Studio", async () => {
+    plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
+      run_playtest: () => {
+        throw new Error("o playtest não terminou em 85s. Pare o teste no Studio (botão Stop) antes de continuar.");
+      },
+    });
+    await plugin.hello();
+    plugin.start();
+    const out = await client.callTool({ name: "studio_run_playtest", arguments: {} });
+    expect(out.isError).toBe(true);
+    expect(textOf(out)).toMatch(/botão Stop/);
   });
 
   it("kit_list descreve os kits com opções e contrato", async () => {

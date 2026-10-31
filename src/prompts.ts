@@ -20,8 +20,9 @@ Fluxo de trabalho:
    - mudanças em scripts existentes com studio_edit_script (só os trechos) e studio_search_scripts para achar usos;
    - interfaces com ScreenGui/Frame/TextLabel etc. em StarterGui.
    Use RemoteEvents para comunicação cliente-servidor e nunca confie no cliente para lógica importante.
-5. Testes: rode studio_start_simulation (com durationSeconds); os erros vêm estruturados (script e linha).
-   Use studio_get_output para o restante do Output. Corrija e repita.
+5. Testes: rode studio_run_playtest (modo Play com jogador, cliente e interface) com serverChecks/clientChecks
+   que verifiquem o que foi construído; os erros vêm estruturados (servidor e cliente, script e linha).
+   studio_start_simulation (modo Run, sem jogador) serve para testes rápidos só do servidor. Corrija e repita.
 6. Registro: ao terminar, task_update com status done e uma nota do que foi feito; atualize os documentos.
 7. Mostre progresso ao usuário em mensagens curtas e peça opinião nas decisões de design relevantes.
 
