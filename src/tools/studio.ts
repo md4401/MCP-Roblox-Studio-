@@ -13,8 +13,10 @@ import {
   formatPropertyResults,
   formatRun,
   formatSearch,
+  formatScriptWrite,
   formatTree,
   numberLines,
+  type ScriptWriteResult,
   type BuildResult,
   type LogEntry,
   type PathMatch,
@@ -24,6 +26,7 @@ import {
   type ScriptError,
   type TreeNode,
 } from "./format.js";
+import { formatPerf, type PerfData } from "./perf.js";
 import { json, safe, text } from "./util.js";
 
 // Descrições curtas: o detalhe fica em studio_help (custa tokens só quando usado).
@@ -75,10 +78,15 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_summarize_place",
     {
       title: "Resumo do lugar",
-      description: "Visão geral: instâncias por serviço e scripts agrupados por pasta (tipo e linhas).",
+      description: "Visão geral: instâncias por serviço e scripts por pasta. perf: true acrescenta desempenho e recomendações.",
+      inputSchema: { perf: z.boolean().default(false) },
       annotations: { readOnlyHint: true },
     },
-    safe(async () => text(formatPlace(await call<PlaceSummary>("summarize_place", {}, 60_000)))),
+    safe(async ({ perf }) => {
+      const summary = formatPlace(await call<PlaceSummary>("summarize_place", {}, 60_000));
+      if (!perf) return text(summary);
+      return text(`${summary}\n${formatPerf(await call<PerfData>("perf", {}, 60_000))}`);
+    }),
   );
 
   server.registerTool(
@@ -230,7 +238,7 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
       description: "Define o código inteiro de um script; cria se não existir. Para mudanças pontuais: studio_edit_script.",
       inputSchema: { path, source: z.string(), scriptType: scriptType.default("Script").describe("Só ao criar") },
     },
-    safe(async (args) => json(await call("set_script_source", args))),
+    safe(async (args) => text(formatScriptWrite(await call<ScriptWriteResult>("set_script_source", args)))),
   );
 
   server.registerTool(
@@ -246,7 +254,7 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
           .min(1),
       },
     },
-    safe(async (args) => json(await call("edit_script", args))),
+    safe(async (args) => text(formatScriptWrite(await call<ScriptWriteResult>("edit_script", args)))),
   );
 
   server.registerTool(
@@ -454,9 +462,8 @@ function summarizeOp(op: string, result: unknown): string {
     case "build":
       return formatBuild(r as BuildResult, false).replace(/\n/g, " | ");
     case "script":
-      return `${String(r.path)} (${String(r.lines)} linhas${r.created ? ", criado" : ""})`;
     case "edit":
-      return `${String(r.path)}: ${String(r.replacements)} troca(s)`;
+      return formatScriptWrite(r as unknown as ScriptWriteResult).replace(/\n/g, " | ");
     default:
       return JSON.stringify(result);
   }

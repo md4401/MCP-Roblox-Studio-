@@ -63,7 +63,8 @@ end
 -- Objetivos "ir": peças de destino.
 local touchDebounce: { [Player]: number } = {}
 local function setupObjective(part: Instance)
-	if not part:IsA("BasePart") then
+	-- Só objetos no Workspace (cópias em snapshots/ServerStorage mantêm as tags e devem ser ignoradas).
+	if not part:IsA("BasePart") or not part:IsDescendantOf(workspace) then
 		return
 	end
 	part.Touched:Connect(function(hit)
@@ -97,6 +98,10 @@ local function promptParent(giver: Instance): BasePart?
 end
 
 local function setupGiver(giver: Instance)
+	-- Só objetos no Workspace (cópias em snapshots/ServerStorage mantêm as tags e devem ser ignoradas).
+	if not giver:IsDescendantOf(workspace) then
+		return
+	end
 	local questId = giver:GetAttribute("Missao")
 	local quest = if type(questId) == "string" then Quests.Definition(questId) else nil
 	local part = promptParent(giver)

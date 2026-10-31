@@ -232,8 +232,12 @@ describe("servidor MCP", () => {
 
   it("studio_edit_script e studio_search_scripts repassam parâmetros com padrões", async () => {
     let searchParams: Record<string, unknown> = {};
+    let editParams: Record<string, unknown> = {};
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
-      edit_script: (p) => ({ received: p }),
+      edit_script: (p) => {
+        editParams = p;
+        return { path: p.path, className: "Script", lines: 3, replacements: 1 };
+      },
       search_scripts: (p) => {
         searchParams = p;
         return { count: 1, scriptsScanned: 4, matches: [{ path: "ServerScriptService/Main", line: 3, text: "  remote.OnServerEvent:Connect(f)" }] };
@@ -242,18 +246,17 @@ describe("servidor MCP", () => {
     await plugin.hello();
     plugin.start();
 
-    const edit = JSON.parse(
-      textOf(
-        await client.callTool({
-          name: "studio_edit_script",
-          arguments: { path: "ServerScriptService/Main", edits: [{ old: "local a = 1", new: "local a = 2" }] },
-        }),
-      ),
+    const edit = textOf(
+      await client.callTool({
+        name: "studio_edit_script",
+        arguments: { path: "ServerScriptService/Main", edits: [{ old: "local a = 1", new: "local a = 2" }] },
+      }),
     );
-    expect(edit.received).toEqual({
+    expect(editParams).toEqual({
       path: "ServerScriptService/Main",
       edits: [{ old: "local a = 1", new: "local a = 2", replaceAll: false }],
     });
+    expect(edit).toBe("ServerScriptService/Main (Script, 3 linhas, 1 troca(s)) — sintaxe ok");
 
     const empty = await client.callTool({
       name: "studio_edit_script",

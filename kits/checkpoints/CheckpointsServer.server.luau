@@ -72,7 +72,8 @@ local function onTouched(part: BasePart, hit: BasePart)
 end
 
 local function register(instance: Instance)
-	if not instance:IsA("BasePart") then
+	-- Só objetos no Workspace (cópias em snapshots/ServerStorage mantêm as tags e devem ser ignoradas).
+	if not instance:IsA("BasePart") or not instance:IsDescendantOf(workspace) then
 		return
 	end
 	local order = orderOf(instance)

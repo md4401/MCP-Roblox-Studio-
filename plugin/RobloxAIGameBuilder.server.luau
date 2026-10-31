@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.6.0"
+local VERSION = "0.7.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -997,6 +997,20 @@ handlers.get_script_source = function(p)
 	return { path = pathOf(inst), className = inst.ClassName, source = readSource(inst :: LuaSourceContainer) }
 end
 
+-- Compila (sem executar) para achar erros de sintaxe logo ao gravar. Devolve "linha N: mensagem" ou nil.
+local function syntaxError(source: string): string?
+	if type(loadstring) ~= "function" then
+		return nil
+	end
+	local fn, err = loadstring(source, "=script")
+	if fn then
+		return nil
+	end
+	local message = tostring(err)
+	local line, rest = string.match(message, "^script:(%d+):%s*(.*)$")
+	return if line then ("linha %s: %s"):format(line, rest) else message
+end
+
 local function writeSource(script: LuaSourceContainer, source: string)
 	local ok = pcall(function()
 		ScriptEditorService:UpdateSourceAsync(script, function()
@@ -1035,6 +1049,7 @@ handlers.set_script_source = function(p)
 			className = script.ClassName,
 			created = created,
 			lines = lineCount(p.source),
+			syntaxError = syntaxError(p.source),
 		}
 	end)
 end
@@ -1208,6 +1223,7 @@ handlers.set_sources = function(p)
 					ok = true,
 					created = created or nil,
 					createdFolders = if #folders > 0 then folders else nil,
+					syntaxError = syntaxError(file.source),
 				}
 			end)
 			table.insert(results, if ok then result else { path = file.path, ok = false, error = tostring(result) })
@@ -1288,6 +1304,7 @@ handlers.edit_script = function(p)
 			edits = #p.edits,
 			replacements = replacements,
 			lines = lineCount(source),
+			syntaxError = syntaxError(source),
 		}
 	end)
 end
@@ -1423,6 +1440,17 @@ handlers.build = function(p)
 				error = e.error,
 			})
 		end
+		for _, inst in created do
+			if inst:IsA("LuaSourceContainer") then
+				local problem = syntaxError((inst :: any).Source)
+				if problem then
+					table.insert(
+						errorList,
+						{ path = pathOf(inst), property = "Source", error = "sintaxe: " .. problem }
+					)
+				end
+			end
+		end
 		return {
 			createdCount = #created,
 			roots = (function()
@@ -1436,6 +1464,204 @@ handlers.build = function(p)
 			errors = if #errorList > 0 then errorList else nil,
 		}
 	end)
+end
+
+-- Desfazer/refazer e snapshots (cópias exatas guardadas em ServerStorage, onde scripts não rodam).
+local SNAPSHOT_FOLDER = "__RAGB_Snapshots"
+
+local function snapshotFolder(create: boolean): Folder?
+	local storage = game:GetService("ServerStorage")
+	local folder = storage:FindFirstChild(SNAPSHOT_FOLDER)
+	if not folder and create then
+		folder = Instance.new("Folder")
+		folder.Name = SNAPSHOT_FOLDER
+		folder.Parent = storage
+	end
+	return folder :: Folder?
+end
+
+handlers.history = function(p)
+	local action = p.action
+	if action == "undo" or action == "redo" then
+		assertEditable()
+		local done = {}
+		for _ = 1, math.clamp(p.steps or 1, 1, 50) do
+			local can, name
+			if action == "undo" then
+				can, name = ChangeHistoryService:GetCanUndo()
+			else
+				can, name = ChangeHistoryService:GetCanRedo()
+			end
+			if not can then
+				break
+			end
+			if action == "undo" then
+				ChangeHistoryService:Undo()
+			else
+				ChangeHistoryService:Redo()
+			end
+			table.insert(done, if type(name) == "string" then name else "?")
+		end
+		return { action = action, done = done }
+	elseif action == "snapshot" then
+		assertEditable()
+		local inst = resolve(p.path)
+		if inst == game or inst.Parent == game then
+			error("escolha uma pasta ou modelo, não um serviço inteiro", 0)
+		end
+		return withHistory("snapshot", function()
+			local name = p.name or ("%s_%s"):format(inst.Name, os.date("%H%M%S"))
+			local folder = snapshotFolder(true) :: Folder
+			local old = folder:FindFirstChild(name)
+			if old then
+				old:Destroy()
+			end
+			local copy = inst:Clone()
+			if not copy then
+				error("a instância não pode ser copiada (Archivable = false?)", 0)
+			end
+			local holder = Instance.new("Folder")
+			holder.Name = name
+			holder:SetAttribute("Origem", pathOf(inst))
+			holder:SetAttribute("Criado", os.time())
+			copy.Parent = holder
+			holder.Parent = folder
+			return { name = name, path = pathOf(inst), descendants = #copy:GetDescendants() }
+		end)
+	elseif action == "restore" then
+		assertEditable()
+		local folder = snapshotFolder(false)
+		local holder = folder and folder:FindFirstChild(p.name or "")
+		local copy = holder and holder:GetChildren()[1]
+		if not holder or not copy then
+			error(("snapshot '%s' não existe (use action list)"):format(tostring(p.name)), 0)
+		end
+		local origin = holder:GetAttribute("Origem") :: string
+		local segments = splitPath(origin)
+		table.remove(segments)
+		return withHistory("restaurar snapshot", function()
+			local parent = resolveFrom(game, segments, origin)
+			local current = tryResolve(origin)
+			if current then
+				current:Destroy()
+			end
+			local restored = copy:Clone()
+			restored.Parent = parent
+			return { restored = pathOf(restored), from = holder.Name }
+		end)
+	elseif action == "list" then
+		local items = {}
+		local folder = snapshotFolder(false)
+		for _, holder in (if folder then folder:GetChildren() else {}) do
+			local copy = holder:GetChildren()[1]
+			table.insert(items, {
+				name = holder.Name,
+				origin = holder:GetAttribute("Origem"),
+				created = holder:GetAttribute("Criado"),
+				descendants = if copy then #copy:GetDescendants() else 0,
+			})
+		end
+		return { snapshots = items }
+	elseif action == "delete" then
+		local folder = snapshotFolder(false)
+		local holder = folder and folder:FindFirstChild(p.name or "")
+		if not holder then
+			error(("snapshot '%s' não existe"):format(tostring(p.name)), 0)
+		end
+		return withHistory("apagar snapshot", function()
+			holder:Destroy()
+			return { deleted = p.name }
+		end)
+	end
+	error("ação desconhecida: " .. tostring(action), 0)
+end
+
+-- Números para o relatório de desempenho (as recomendações são calculadas no servidor).
+handlers.perf = function()
+	local stats = {
+		parts = 0,
+		unanchored = 0,
+		smallShadow = 0,
+		meshes = 0,
+		unions = 0,
+		lightsShadow = 0,
+		lights = 0,
+		emitters = 0,
+		emitterRate = 0,
+		soundsPlaying = 0,
+		decals = 0,
+	}
+	for _, d in workspace:GetDescendants() do
+		if d:IsA("BasePart") and not d:IsA("Terrain") then
+			stats.parts += 1
+			if not d.Anchored then
+				local model = d:FindFirstAncestorOfClass("Model")
+				if not (model and model:FindFirstChildOfClass("Humanoid")) then
+					stats.unanchored += 1
+				end
+			end
+			if d.CastShadow and d.Size.Magnitude < 4 then
+				stats.smallShadow += 1
+			end
+			if d:IsA("MeshPart") then
+				stats.meshes += 1
+			elseif d:IsA("UnionOperation") then
+				stats.unions += 1
+			end
+		elseif d:IsA("Light") then
+			stats.lights += 1
+			if (d :: any).Shadows then
+				stats.lightsShadow += 1
+			end
+		elseif d:IsA("ParticleEmitter") then
+			stats.emitters += 1
+			stats.emitterRate += (d :: ParticleEmitter).Rate
+		elseif d:IsA("Sound") and (d :: Sound).Playing then
+			stats.soundsPlaying += 1
+		elseif d:IsA("Decal") then
+			stats.decals += 1
+		end
+	end
+	local heavy = {}
+	for _, child in workspace:GetChildren() do
+		local count = 0
+		for _, d in child:GetDescendants() do
+			if d:IsA("BasePart") then
+				count += 1
+			end
+		end
+		if count > 0 then
+			table.insert(heavy, { path = pathOf(child), parts = count })
+		end
+	end
+	table.sort(heavy, function(a, b)
+		return a.parts > b.parts
+	end)
+	while #heavy > 5 do
+		table.remove(heavy)
+	end
+	local scripts, lines = 0, 0
+	for _, top in topLevelRoots(game) do
+		for _, d in top:GetDescendants() do
+			if d:IsA("LuaSourceContainer") and not isInternal(d) then
+				scripts += 1
+				local ok, source = pcall(readSource, d)
+				if ok then
+					lines += lineCount(source)
+				end
+			end
+		end
+	end
+	local okStreaming, streaming = pcall(function()
+		return workspace.StreamingEnabled
+	end)
+	return {
+		stats = stats,
+		heaviest = heavy,
+		scripts = scripts,
+		scriptLines = lines,
+		streaming = if okStreaming then streaming else nil,
+	}
 end
 
 handlers.run_luau = function(p)

@@ -37,6 +37,7 @@ interface SetSourceResult {
   error?: string;
   created?: boolean;
   createdFolders?: string[];
+  syntaxError?: string;
 }
 
 const LONG = 180_000;
@@ -163,11 +164,13 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
 
       const failed = [];
       const createdFolders: string[] = [];
+      const syntaxErrors: { file: string; error: string }[] = [];
       for (const [i, change] of toSend.entries()) {
         const result = results[i];
         if (result?.ok) {
           manifest.files[change.rel] = { path: change.path, className: change.className, hash: hashSource(change.source) };
           createdFolders.push(...(result.createdFolders ?? []));
+          if (result.syntaxError) syntaxErrors.push({ file: change.rel, error: result.syntaxError });
         } else {
           failed.push({ file: change.rel, error: result?.error ?? "sem resposta" });
         }
@@ -178,6 +181,7 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
         sent: toSend.length - failed.length,
         failed: list(failed),
         createdFolders: list(createdFolders),
+        syntaxErrors: list(syntaxErrors),
       });
     }),
   );
