@@ -8,19 +8,28 @@ export class FakePlugin {
   private abort = new AbortController();
   private loop: Promise<void> | null = null;
   readonly received: BridgeCommand[] = [];
+  sessionId: string | null = null;
+  /** Motivo pelo qual o loop parou sozinho (ex.: "superseded"). */
+  stoppedReason: string | null = null;
 
   constructor(
     private readonly baseUrl: string,
     private readonly handlers: Record<string, FakeHandler> = {},
   ) {}
 
-  async hello(info: Record<string, unknown> = { placeName: "Teste", placeId: 1, pluginVersion: "test" }) {
+  async hello(info: Record<string, unknown> = { placeName: "Teste", placeId: 1, pluginVersion: "test", protocolVersion: 2 }) {
     const res = await fetch(`${this.baseUrl}/hello`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(info),
     });
-    return res.json();
+    const body = (await res.json()) as { sessionId?: string };
+    this.sessionId = body.sessionId ?? null;
+    return body;
+  }
+
+  pollUrl(): string {
+    return `${this.baseUrl}/poll?session=${encodeURIComponent(this.sessionId ?? "")}`;
   }
 
   start(): void {
@@ -38,8 +47,14 @@ export class FakePlugin {
     while (this.running) {
       let res: Response;
       try {
-        res = await fetch(`${this.baseUrl}/poll`, { signal: this.abort.signal });
+        res = await fetch(this.pollUrl(), { signal: this.abort.signal });
       } catch {
+        return;
+      }
+      if (res.status === 409) {
+        const body = (await res.json()) as { reason?: string };
+        this.stoppedReason = body.reason ?? "409";
+        this.running = false;
         return;
       }
       if (res.status !== 200) {

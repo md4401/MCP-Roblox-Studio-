@@ -27,9 +27,23 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run build
       - run: npm test
       - run: npm run smoke
+
+  plugin-luau:
+    # Analisa o plugin com o parser Luau do StyLua: acusa erros de sintaxe e formatação.
+    name: Plugin Luau (sintaxe e formatação)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint:luau
 
   runtime-node20:
     # O servidor declara suporte a Node >= 20; o vitest exige 22+, então em Node 20

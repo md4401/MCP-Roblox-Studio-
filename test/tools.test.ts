@@ -102,6 +102,25 @@ describe("servidor MCP", () => {
     expect(JSON.parse(textOf(build))).toEqual({ createdCount: 1 });
   });
 
+  it("studio_status avisa quando o plugin usa outro protocolo", async () => {
+    plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, { status: () => ({ placeName: "Velho" }) });
+    await plugin.hello({ placeName: "Velho", protocolVersion: 1 });
+    plugin.start();
+    const status = JSON.parse(textOf(await client.callTool({ name: "studio_status", arguments: {} })));
+    expect(status.connected).toBe(true);
+    expect(status.warning).toMatch(/protocolo 1/);
+  });
+
+  it("devolve JSON compacto quando a resposta é grande", async () => {
+    const big = Array.from({ length: 300 }, (_, i) => ({ path: `Workspace/Parte${i}`, class: "Part" }));
+    plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, { find: () => ({ matches: big }) });
+    await plugin.hello();
+    plugin.start();
+    const out = textOf(await client.callTool({ name: "studio_find", arguments: { className: "Part" } }));
+    expect(out).not.toContain("\n");
+    expect(JSON.parse(out).matches).toHaveLength(300);
+  });
+
   it("fluxo de projeto: init, docs, decisões, tarefas e contexto", async () => {
     const init = await client.callTool({
       name: "project_init",

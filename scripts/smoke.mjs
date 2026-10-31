@@ -23,7 +23,12 @@ child.stdout.on("data", (chunk) => {
     const line = buffer.slice(0, idx).trim();
     buffer = buffer.slice(idx + 1);
     if (!line) continue;
-    const msg = JSON.parse(line);
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      fail(`saída não-JSON no stdout (o canal do MCP precisa ser só JSON): ${line}`);
+    }
     pending.get(msg.id)?.(msg);
     pending.delete(msg.id);
   }

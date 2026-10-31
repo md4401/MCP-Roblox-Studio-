@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { PROTOCOL_VERSION } from "../bridge/protocol.js";
 import type { StudioBridge } from "../bridge/server.js";
 import { json, safe, text } from "./util.js";
 
@@ -46,7 +47,12 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
         });
       }
       const studio = await call("status", {}, 10_000).catch((e: Error) => ({ error: e.message }));
-      return json({ ...base, studio });
+      const pluginProtocol = base.session?.protocolVersion;
+      const warning =
+        pluginProtocol !== PROTOCOL_VERSION
+          ? `O plugin usa o protocolo ${pluginProtocol ?? "?"} e o servidor o ${PROTOCOL_VERSION}. Atualize o plugin com npm run install-plugin e reinicie o Studio.`
+          : undefined;
+      return json({ ...base, studio, warning });
     }),
   );
 

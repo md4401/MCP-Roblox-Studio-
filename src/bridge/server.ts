@@ -5,13 +5,17 @@ import {
   PROTOCOL_VERSION,
   isBridgeResult,
   type BridgeCommand,
+  type PollConflictReason,
   type StudioSession,
 } from "./protocol.js";
 
 export interface BridgeOptions {
   port?: number;
   host?: string;
-  /** Quanto tempo um GET /poll fica aberto esperando comando. */
+  /**
+   * Quanto tempo um GET /poll fica aberto esperando comando. Fica abaixo do timeout
+   * das requisições HTTP do Studio para que o servidor sempre responda primeiro.
+   */
   pollTimeoutMs?: number;
   /** Sem poll por esse tempo => plugin considerado desconectado. */
   sessionTimeoutMs?: number;
@@ -32,6 +36,7 @@ interface Pending {
 
 interface PollWaiter {
   res: ServerResponse;
+  sessionId: string;
   timer: NodeJS.Timeout;
 }
 
@@ -41,6 +46,9 @@ export class BridgeError extends Error {
     this.name = "BridgeError";
   }
 }
+
+/** Erro causado por uma requisição inválida do cliente (HTTP 400). */
+class ClientError extends BridgeError {}
 
 /**
  * Ponte HTTP local entre o servidor MCP e o plugin do Roblox Studio.
@@ -67,7 +75,7 @@ export class StudioBridge {
   constructor(opts: BridgeOptions = {}) {
     this.host = opts.host ?? "127.0.0.1";
     this._port = opts.port ?? DEFAULT_PORT;
-    this.pollTimeoutMs = opts.pollTimeoutMs ?? 20_000;
+    this.pollTimeoutMs = opts.pollTimeoutMs ?? 15_000;
     this.sessionTimeoutMs = opts.sessionTimeoutMs ?? 45_000;
     this.defaultCallTimeoutMs = opts.defaultCallTimeoutMs ?? 30_000;
     this.maxBodyBytes = opts.maxBodyBytes ?? 20 * 1024 * 1024;
@@ -85,42 +93,54 @@ export class StudioBridge {
   isConnected(): boolean {
     if (!this._session) return false;
     // Um poll aberto, ou um comando sendo executado pelo plugin, conta como presença.
-    if (this.waiters.length > 0) return true;
+    if (this.waiters.some((w) => w.sessionId === this._session?.sessionId)) return true;
     for (const p of this.pending.values()) if (p.delivered) return true;
     return Date.now() - this.lastSeen < this.sessionTimeoutMs;
   }
 
   start(): Promise<number> {
     return new Promise((resolve, reject) => {
+      const fail = (message: string) => {
+        this.startError = message;
+        reject(new BridgeError(message));
+      };
       const server = createServer((req, res) => {
-        this.handle(req, res).catch((err) => {
-          this.log(`erro na ponte: ${String(err)}`);
-          if (!res.headersSent) sendJson(res, 500, { error: String(err) });
+        this.handle(req, res).catch((err: unknown) => {
+          const status = err instanceof ClientError ? 400 : 500;
+          if (status === 500) this.log(`erro na ponte: ${String(err)}`);
+          if (!res.headersSent && !res.destroyed) {
+            sendJson(res, status, { error: err instanceof Error ? err.message : String(err) });
+          }
         });
       });
       server.keepAliveTimeout = this.pollTimeoutMs + 10_000;
       server.requestTimeout = 0;
       server.once("error", (err: NodeJS.ErrnoException) => {
-        this.startError =
+        fail(
           err.code === "EADDRINUSE"
             ? `A porta ${this._port} já está em uso. Outra instância do servidor está rodando? Defina RAGB_PORT para usar outra porta (e ajuste no plugin).`
-            : `Falha ao iniciar a ponte: ${err.message}`;
-        reject(new BridgeError(this.startError));
+            : `Falha ao iniciar a ponte: ${err.message}`,
+        );
       });
-      server.listen(this._port, this.host, () => {
-        const addr = server.address();
-        if (addr && typeof addr === "object") this._port = addr.port;
-        this.server = server;
-        this.startError = null;
-        resolve(this._port);
-      });
+      try {
+        server.listen(this._port, this.host, () => {
+          const addr = server.address();
+          if (addr && typeof addr === "object") this._port = addr.port;
+          this.server = server;
+          this.startError = null;
+          resolve(this._port);
+        });
+      } catch (err) {
+        // Ex.: porta fora do intervalo válido (erro síncrono do listen).
+        fail(`Falha ao iniciar a ponte na porta ${String(this._port)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     });
   }
 
   async stop(): Promise<void> {
     for (const w of this.waiters) {
       clearTimeout(w.timer);
-      if (!w.res.writableEnded) w.res.writeHead(204).end();
+      if (!w.res.writableEnded && !w.res.destroyed) w.res.writeHead(204).end();
     }
     this.waiters = [];
     for (const p of this.pending.values()) {
@@ -129,6 +149,7 @@ export class StudioBridge {
     }
     this.pending.clear();
     this.queue = [];
+    this._session = null;
     const server = this.server;
     this.server = null;
     if (server) {
@@ -155,13 +176,16 @@ export class StudioBridge {
         if (!p) return;
         this.pending.delete(command.id);
         this.queue = this.queue.filter((c) => c.id !== command.id);
-        reject(
-          new BridgeError(
-            p.delivered
-              ? `O Studio não respondeu ao comando "${type}" em ${Math.round(timeout / 1000)}s.`
-              : `O comando "${type}" não foi buscado pelo plugin em ${Math.round(timeout / 1000)}s (plugin desconectado?).`,
-          ),
-        );
+        const seconds = Math.round(timeout / 1000);
+        let message: string;
+        if (p.delivered) {
+          message = `O Studio não respondeu ao comando "${type}" em ${seconds}s.`;
+        } else if ([...this.pending.values()].some((other) => other.delivered)) {
+          message = `O comando "${type}" esperou ${seconds}s na fila: o plugin estava ocupado com outros comandos. Tente de novo ou use um timeout maior.`;
+        } else {
+          message = `O comando "${type}" não foi buscado pelo plugin em ${seconds}s (plugin desconectado?).`;
+        }
+        reject(new BridgeError(message));
       }, timeout);
       this.pending.set(command.id, {
         command,
@@ -181,11 +205,36 @@ export class StudioBridge {
       const waiter = this.waiters.shift()!;
       clearTimeout(waiter.timer);
       if (waiter.res.writableEnded || waiter.res.destroyed) continue;
-      const command = this.queue.shift()!;
-      const p = this.pending.get(command.id);
-      if (p) p.delivered = true;
-      sendJson(waiter.res, 200, command);
+      this.deliver(waiter.res, this.queue.shift()!);
     }
+  }
+
+  /**
+   * Envia um comando num poll. Se a conexão cair antes da resposta ser escrita por completo,
+   * o comando volta para o início da fila em vez de se perder.
+   */
+  private deliver(res: ServerResponse, command: BridgeCommand): void {
+    const p = this.pending.get(command.id);
+    if (p) p.delivered = true;
+    res.once("close", () => {
+      if (res.writableFinished) return;
+      const still = this.pending.get(command.id);
+      if (!still) return;
+      still.delivered = false;
+      this.queue.unshift(command);
+      this.flush();
+    });
+    sendJson(res, 200, command);
+  }
+
+  private conflict(res: ServerResponse, reason: PollConflictReason): void {
+    sendJson(res, 409, {
+      reason,
+      error:
+        reason === "superseded"
+          ? "outra janela do Studio assumiu a conexão"
+          : "sessão desconhecida; envie POST /hello",
+    });
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -211,43 +260,68 @@ export class StudioBridge {
         });
 
       case "POST /hello": {
-        const body = (await readJson(req, this.maxBodyBytes)) as Record<string, unknown>;
+        const body = await readJson(req, this.maxBodyBytes);
+        if (typeof body !== "object" || body === null || Array.isArray(body)) {
+          throw new ClientError("o corpo do /hello deve ser um objeto JSON");
+        }
+        const b = body as Record<string, unknown>;
+        const previous = this._session;
         this._session = {
-          placeName: typeof body.placeName === "string" ? body.placeName : undefined,
-          placeId: typeof body.placeId === "number" ? body.placeId : undefined,
-          gameId: typeof body.gameId === "number" ? body.gameId : undefined,
-          pluginVersion: typeof body.pluginVersion === "string" ? body.pluginVersion : undefined,
-          protocolVersion: typeof body.protocolVersion === "number" ? body.protocolVersion : undefined,
+          sessionId: randomUUID(),
+          placeName: typeof b.placeName === "string" ? b.placeName : undefined,
+          placeId: typeof b.placeId === "number" ? b.placeId : undefined,
+          gameId: typeof b.gameId === "number" ? b.gameId : undefined,
+          pluginVersion: typeof b.pluginVersion === "string" ? b.pluginVersion : undefined,
+          protocolVersion: typeof b.protocolVersion === "number" ? b.protocolVersion : undefined,
           connectedAt: new Date().toISOString(),
         };
         this.lastSeen = Date.now();
+        // Polls abertos de uma sessão anterior (outra janela do Studio) são encerrados.
+        if (previous) {
+          for (const w of this.waiters.filter((w) => w.sessionId !== this._session!.sessionId)) {
+            clearTimeout(w.timer);
+            if (!w.res.writableEnded && !w.res.destroyed) this.conflict(w.res, "superseded");
+          }
+          this.waiters = [];
+        }
         this.log(`Studio conectado: ${this._session.placeName ?? "?"}`);
-        return sendJson(res, 200, { ok: true, protocolVersion: PROTOCOL_VERSION });
+        return sendJson(res, 200, {
+          ok: true,
+          sessionId: this._session.sessionId,
+          protocolVersion: PROTOCOL_VERSION,
+        });
       }
 
       case "GET /poll": {
+        const sessionId = url.searchParams.get("session");
+        if (!sessionId) {
+          // Plugin de uma versão antiga do protocolo.
+          return sendJson(res, 426, {
+            error: `plugin desatualizado: atualize o plugin (protocolo ${PROTOCOL_VERSION}) com npm run install-plugin`,
+          });
+        }
+        if (!this._session) return this.conflict(res, "no_session");
+        if (sessionId !== this._session.sessionId) return this.conflict(res, "superseded");
         this.lastSeen = Date.now();
-        if (!this._session) {
-          return sendJson(res, 409, { error: "envie POST /hello primeiro" });
-        }
+
         const next = this.queue.shift();
-        if (next) {
-          const p = this.pending.get(next.id);
-          if (p) p.delivered = true;
-          return sendJson(res, 200, next);
-        }
+        if (next) return this.deliver(res, next);
+
         const waiter: PollWaiter = {
           res,
+          sessionId,
           timer: setTimeout(() => {
             this.waiters = this.waiters.filter((w) => w !== waiter);
             this.lastSeen = Date.now();
-            if (!res.writableEnded) res.writeHead(204).end();
+            if (!res.writableEnded && !res.destroyed) res.writeHead(204).end();
           }, this.pollTimeoutMs),
         };
         res.on("close", () => {
           clearTimeout(waiter.timer);
-          this.waiters = this.waiters.filter((w) => w !== waiter);
-          this.lastSeen = Date.now();
+          if (this.waiters.includes(waiter)) {
+            this.waiters = this.waiters.filter((w) => w !== waiter);
+            this.lastSeen = Date.now();
+          }
         });
         this.waiters.push(waiter);
         return;
@@ -285,22 +359,25 @@ function readJson(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let tooLarge = false;
     req.on("data", (chunk: Buffer) => {
+      if (tooLarge) return;
       size += chunk.length;
       if (size > maxBytes) {
-        reject(new BridgeError("corpo da requisição grande demais"));
-        req.destroy();
+        tooLarge = true;
+        reject(new ClientError("corpo da requisição grande demais"));
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (tooLarge) return;
       const text = Buffer.concat(chunks).toString("utf8");
       if (!text) return resolve({});
       try {
         resolve(JSON.parse(text));
       } catch {
-        reject(new BridgeError("JSON inválido"));
+        reject(new ClientError("JSON inválido"));
       }
     });
     req.on("error", reject);

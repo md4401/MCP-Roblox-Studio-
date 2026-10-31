@@ -27,8 +27,9 @@ describe("StudioBridge", () => {
 
   it("registra a sessão no /hello e expõe no /health", async () => {
     plugin = new FakePlugin(base);
-    const hello = await plugin.hello({ placeName: "Meu Jogo", placeId: 42, pluginVersion: "0.1.0" });
-    expect(hello).toMatchObject({ ok: true, protocolVersion: 1 });
+    const hello = await plugin.hello({ placeName: "Meu Jogo", placeId: 42, pluginVersion: "0.2.0" });
+    expect(hello).toMatchObject({ ok: true, protocolVersion: 2 });
+    expect(hello.sessionId).toEqual(expect.any(String));
     expect(bridge.isConnected()).toBe(true);
     expect(bridge.session).toMatchObject({ placeName: "Meu Jogo", placeId: 42 });
     const health = await (await fetch(`${base}/health`)).json();
@@ -36,12 +37,90 @@ describe("StudioBridge", () => {
   });
 
   it("responde 409 ao poll antes do hello e 204 quando não há comandos", async () => {
-    const before = await fetch(`${base}/poll`);
+    const before = await fetch(`${base}/poll?session=qualquer`);
     expect(before.status).toBe(409);
-    await before.body?.cancel();
-    await new FakePlugin(base).hello();
-    const empty = await fetch(`${base}/poll`);
+    expect(await before.json()).toMatchObject({ reason: "no_session" });
+    const fake = new FakePlugin(base);
+    await fake.hello();
+    const empty = await fetch(fake.pollUrl());
     expect(empty.status).toBe(204);
+  });
+
+  it("pede atualização (426) a plugins antigos que fazem poll sem sessão", async () => {
+    await new FakePlugin(base).hello();
+    const res = await fetch(`${base}/poll`);
+    expect(res.status).toBe(426);
+    expect((await res.json()).error).toMatch(/desatualizado/);
+  });
+
+  it("só uma janela do Studio fica ativa: um novo hello encerra a anterior", async () => {
+    const first = new FakePlugin(base, { quem: () => "primeira" });
+    await first.hello({ placeName: "Janela 1", protocolVersion: 2 });
+    first.start();
+    await new Promise((r) => setTimeout(r, 50)); // o poll da primeira fica aberto
+
+    plugin = new FakePlugin(base, { quem: () => "segunda" });
+    await plugin.hello({ placeName: "Janela 2", protocolVersion: 2 });
+    plugin.start();
+
+    await expect.poll(() => first.stoppedReason).toBe("superseded");
+    expect(bridge.session?.placeName).toBe("Janela 2");
+    // Comandos vão só para a janela ativa, nunca divididos entre as duas.
+    const results = await Promise.all([bridge.call("quem"), bridge.call("quem"), bridge.call("quem")]);
+    expect(results).toEqual(["segunda", "segunda", "segunda"]);
+    expect(first.received).toHaveLength(0);
+    await first.stop();
+  });
+
+  it("um poll abandonado pelo plugin não engole o próximo comando", async () => {
+    const fake = new FakePlugin(base, { ping: () => "pong" });
+    await fake.hello();
+    // Poll que o "plugin" abandona (como um timeout do lado do Studio).
+    const controller = new AbortController();
+    const dropped = fetch(fake.pollUrl(), { signal: controller.signal }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 50));
+    controller.abort();
+    await dropped;
+    await new Promise((r) => setTimeout(r, 50));
+
+    const call = bridge.call("ping");
+    plugin = fake;
+    plugin.start();
+    await expect(call).resolves.toBe("pong");
+  });
+
+  it("responde 400 a JSON inválido e a /hello que não é objeto", async () => {
+    const invalid = await fetch(`${base}/hello`, { method: "POST", body: "{nao é json" });
+    expect(invalid.status).toBe(400);
+    const notObject = await fetch(`${base}/hello`, { method: "POST", body: "null" });
+    expect(notObject.status).toBe(400);
+    const array = await fetch(`${base}/hello`, { method: "POST", body: "[1,2]" });
+    expect(array.status).toBe(400);
+    expect(bridge.isConnected()).toBe(false);
+  });
+
+  it("explica quando o comando esperou na fila porque o plugin estava ocupado", async () => {
+    plugin = new FakePlugin(base, { lento: () => new Promise((r) => setTimeout(() => r("ok"), 500)) });
+    await plugin.hello();
+    plugin.start();
+    const slow = bridge.call("lento", {}, 2000);
+    await new Promise((r) => setTimeout(r, 50));
+    await expect(bridge.call("lento", {}, 200)).rejects.toThrow(/ocupado/);
+    await expect(slow).resolves.toBe("ok");
+  });
+
+  it("encerrar a ponte desconecta a sessão", async () => {
+    await new FakePlugin(base).hello();
+    expect(bridge.isConnected()).toBe(true);
+    await bridge.stop();
+    expect(bridge.isConnected()).toBe(false);
+    expect(bridge.session).toBeNull();
+  });
+
+  it("registra erro claro para porta inválida", async () => {
+    const bad = new StudioBridge({ port: 70000 });
+    await expect(bad.start()).rejects.toThrow(/Falha ao iniciar a ponte/);
+    await expect(bad.call("status")).rejects.toThrow(/Falha ao iniciar a ponte/);
   });
 
   it("entrega comandos e correlaciona os resultados pelo id", async () => {

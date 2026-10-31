@@ -2,13 +2,16 @@
  * Protocolo entre o servidor MCP (Node) e o plugin do Roblox Studio (Luau).
  *
  * O plugin não pode abrir um servidor, então ele faz long-poll:
- *   POST /hello   -> anuncia a sessão do Studio
- *   GET  /poll    -> recebe o próximo comando (200) ou nada (204)
- *   POST /result  -> devolve o resultado de um comando
- *   GET  /health  -> estado da ponte
+ *   POST /hello              -> anuncia a sessão do Studio e recebe um sessionId
+ *   GET  /poll?session=<id>  -> recebe o próximo comando (200) ou nada (204)
+ *   POST /result             -> devolve o resultado de um comando
+ *   GET  /health             -> estado da ponte
+ *
+ * Só uma janela do Studio fica ativa por vez: um /hello novo substitui a sessão anterior,
+ * e os polls da sessão antiga recebem 409 com reason "superseded".
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const DEFAULT_PORT = 44877;
 
 /** Comando enviado ao plugin. */
@@ -25,6 +28,7 @@ export type BridgeResult =
 
 /** Informações enviadas pelo plugin em /hello. */
 export interface StudioSession {
+  sessionId: string;
   placeName?: string;
   placeId?: number;
   gameId?: number;
@@ -32,6 +36,9 @@ export interface StudioSession {
   protocolVersion?: number;
   connectedAt: string;
 }
+
+/** Motivos de um 409 no /poll. */
+export type PollConflictReason = "no_session" | "superseded";
 
 export function isBridgeResult(value: unknown): value is BridgeResult {
   if (typeof value !== "object" || value === null) return false;

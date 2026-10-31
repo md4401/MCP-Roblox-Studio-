@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StudioBridge } from "./bridge/server.js";
-import { DEFAULT_PORT } from "./bridge/protocol.js";
+import { parsePort } from "./config.js";
 import { ProjectStore } from "./project/store.js";
 import { createMcpServer } from "./server.js";
 
@@ -9,7 +9,7 @@ import { createMcpServer } from "./server.js";
 const log = (msg: string) => process.stderr.write(`[roblox-ai-game-builder] ${msg}\n`);
 
 async function main(): Promise<void> {
-  const port = Number(process.env.RAGB_PORT ?? DEFAULT_PORT);
+  const port = parsePort(process.env.RAGB_PORT, log);
   const projectRoot = process.env.RAGB_PROJECT_DIR ?? process.cwd();
 
   const bridge = new StudioBridge({ port, log });
@@ -27,7 +27,10 @@ async function main(): Promise<void> {
   const server = createMcpServer(bridge, store);
   await server.connect(new StdioServerTransport());
 
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     await bridge.stop().catch(() => undefined);
     await server.close().catch(() => undefined);
     process.exit(0);
