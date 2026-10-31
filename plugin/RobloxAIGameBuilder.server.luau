@@ -1664,6 +1664,130 @@ handlers.perf = function()
 	}
 end
 
+-- Câmera e amostragem do mapa (studio_view).
+local savedCamera: { cframe: CFrame, focus: CFrame }? = nil
+
+local function boundsOf(inst: Instance): (Vector3, Vector3)
+	if inst:IsA("Model") then
+		local cf, size = (inst :: Model):GetBoundingBox()
+		return cf.Position, size
+	elseif inst:IsA("BasePart") then
+		return (inst :: BasePart).Position, (inst :: BasePart).Size
+	end
+	local minV, maxV = nil, nil
+	for _, d in inst:GetDescendants() do
+		if d:IsA("BasePart") then
+			local half = (d :: BasePart).Size / 2
+			local p = (d :: BasePart).Position
+			minV = if minV then minV:Min(p - half) else p - half
+			maxV = if maxV then maxV:Max(p + half) else p + half
+		end
+	end
+	if not minV or not maxV then
+		error(("'%s' não tem peças para enquadrar"):format(pathOf(inst)), 0)
+	end
+	return (minV + maxV) / 2, maxV - minV
+end
+
+local VIEW_DIRECTIONS = {
+	iso = Vector3.new(1, 0.8, 1).Unit,
+	top = Vector3.new(0, 1, 0.001).Unit,
+	front = Vector3.new(0, 0.25, 1).Unit,
+}
+
+handlers.view_prepare = function(p)
+	if p.forScreenshot and plugin:GetSetting("RAGB_AllowScreenshots") ~= true then
+		error(
+			"capturas de tela estão bloqueadas: o usuário precisa ligar 'Capturas de tela pela IA' no painel do plugin (botão Painel). Alternativa sem permissão: studio_view mode map",
+			0
+		)
+	end
+	local center, size
+	if p.target then
+		center, size = boundsOf(resolve(p.target))
+	elseif type(p.position) == "table" then
+		center, size = toVector3(p.position), Vector3.new(30, 30, 30)
+	else
+		error("informe target (caminho) ou position ([x,y,z])", 0)
+	end
+	local camera = workspace.CurrentCamera
+	if not savedCamera then
+		savedCamera = { cframe = camera.CFrame, focus = camera.Focus }
+	end
+	local direction = VIEW_DIRECTIONS[p.angle or "iso"] or VIEW_DIRECTIONS.iso
+	local distance = p.distance or math.max(size.Magnitude * 1.1, 25)
+	camera.CFrame = CFrame.lookAt(center + direction * distance, center)
+	camera.Focus = CFrame.new(center)
+	task.wait(0.4) -- deixa o Studio renderizar o novo ângulo
+	return { center = serialize(center), size = serialize(size), distance = round(distance, 1) }
+end
+
+handlers.view_restore = function()
+	if savedCamera then
+		local camera = workspace.CurrentCamera
+		camera.CFrame = savedCamera.cframe
+		camera.Focus = savedCamera.focus
+		savedCamera = nil
+		return { restored = true }
+	end
+	return { restored = false }
+end
+
+-- Raycasts de cima numa grade: altura e material de cada célula (o servidor desenha o mapa em texto).
+handlers.map_sample = function(p)
+	local center = p.center or { 0, 0 }
+	local size = math.clamp(p.size or 200, 8, 4096)
+	local resolution = math.clamp(p.resolution or 32, 4, 64)
+	local top = p.top or 1000
+	local cell = size / resolution
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude = {}
+	for _, player in game:GetService("Players"):GetPlayers() do
+		if player.Character then
+			table.insert(exclude, player.Character)
+		end
+	end
+	params.FilterDescendantsInstances = exclude
+	local names, nameIndex = {}, {}
+	local heights, materials = {}, {}
+	local minH, maxH = math.huge, -math.huge
+	for row = 0, resolution - 1 do
+		for col = 0, resolution - 1 do
+			local x = center[1] - size / 2 + (col + 0.5) * cell
+			local z = center[2] - size / 2 + (row + 0.5) * cell
+			local result = workspace:Raycast(Vector3.new(x, top, z), Vector3.new(0, -top * 2, 0), params)
+			if result then
+				local isTerrain = result.Instance:IsA("Terrain")
+				local name = (if isTerrain then "" else "Part:") .. result.Material.Name
+				if not nameIndex[name] then
+					table.insert(names, name)
+					nameIndex[name] = #names
+				end
+				local h = math.floor(result.Position.Y + 0.5)
+				table.insert(heights, h)
+				table.insert(materials, nameIndex[name])
+				minH = math.min(minH, h)
+				maxH = math.max(maxH, h)
+			else
+				table.insert(heights, 0)
+				table.insert(materials, 0)
+			end
+		end
+	end
+	return {
+		center = center,
+		size = size,
+		resolution = resolution,
+		cell = round(cell, 2),
+		names = names,
+		heights = heights,
+		materials = materials,
+		minHeight = if minH == math.huge then nil else minH,
+		maxHeight = if maxH == -math.huge then nil else maxH,
+	}
+end
+
 handlers.run_luau = function(p)
 	if type(loadstring) ~= "function" then
 		error("loadstring não está disponível neste contexto do Studio; use as outras ferramentas studio_*", 0)
@@ -2310,11 +2434,31 @@ ui.toggle = toggle
 
 ui.activity = label(5, "", 36)
 
+-- Capturas de tela (studio_view screenshot) pegam a tela inteira: o usuário decide se permite.
+local screenshotToggle = Instance.new("TextButton")
+screenshotToggle.LayoutOrder = 6
+screenshotToggle.Size = UDim2.new(1, 0, 0, 26)
+screenshotToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+screenshotToggle.Font = Enum.Font.SourceSans
+screenshotToggle.TextSize = 14
+screenshotToggle.TextWrapped = true
+screenshotToggle.Parent = frame
+screenshotToggle.MouseButton1Click:Connect(function()
+	plugin:SetSetting("RAGB_AllowScreenshots", not plugin:GetSetting("RAGB_AllowScreenshots"))
+	refreshUi()
+end)
+ui.screenshots = screenshotToggle
+
 refreshUi = function()
 	ui.status.Text = "Estado: " .. statusText
 	ui.toggle.Text = if running then "Desconectar" else "Conectar"
 	ui.toggle.BackgroundColor3 = if running then Color3.fromRGB(170, 60, 60) else Color3.fromRGB(0, 120, 215)
 	ui.activity.Text = ("Comandos: %d · último: %s"):format(commandCount, lastActivity)
+	local allowShots = plugin:GetSetting("RAGB_AllowScreenshots") == true
+	ui.screenshots.Text = if allowShots
+		then "Capturas de tela pela IA: PERMITIDAS (clique para bloquear)"
+		else "Capturas de tela pela IA: bloqueadas (clique para permitir)"
+	ui.screenshots.BackgroundColor3 = if allowShots then Color3.fromRGB(60, 120, 60) else Color3.fromRGB(70, 70, 70)
 	connectButton:SetActive(running)
 end
 

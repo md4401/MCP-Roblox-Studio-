@@ -58,6 +58,14 @@ Exemplos:
 Retorno: resumo, verificações (✓/✗), erros agrupados do servidor e do cliente, avisos/erros do Output
 (includeOutput=true traz tudo). Requer Studio com StudioTestService; se o Play não fechar, clique em Stop.`,
 
+  ver: `studio_view — a IA ver o lugar
+- screenshot: aponta a câmera para target (caminho) ou position [x,y,z] e devolve uma imagem da tela.
+  angle: iso (padrão), top ou front; a distância vem do tamanho do alvo. A câmera volta depois.
+  Precisa que o usuário ligue "Capturas de tela pela IA" no painel do plugin (captura a tela inteira).
+- map: mapa visto de cima em texto — center [x,z], size (studs), resolution (até 64). Materiais com legenda
+  (~ água, , grama, . areia, ^ rocha, # e letras = peças) e alturas 0–9. Não precisa de permissão.
+- focus: só aponta a câmera, para mostrar algo ao usuário.`,
+
   kits: `Kits prontos
 - kit_list sem nome: resumo de todos; kit_list(name): opções, padrões e contrato completo de um kit.
 - studio_install_kit(name, options): instala dependências que faltam, aplica opções (Config "--@option"),
