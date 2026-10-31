@@ -20,7 +20,11 @@ Fluxo de trabalho:
    Use RemoteEvents para comunicação cliente-servidor e nunca confie no cliente para lógica importante.
 5. Testes: rode studio_start_simulation (com durationSeconds) e leia studio_get_output. Corrija erros e repita.
 6. Registro: ao terminar, task_update com status done e uma nota do que foi feito; atualize os documentos.
-7. Mostre progresso ao usuário em mensagens curtas e peça opinião nas decisões de design relevantes.`;
+7. Mostre progresso ao usuário em mensagens curtas e peça opinião nas decisões de design relevantes.
+
+Se os subagentes especialistas estiverem instalados (game-designer, construtor-de-mundos, programador,
+designer-de-interface, testador, especialista-em-correcoes), delegue a eles as tarefas do papel correspondente
+(designer, world, programmer, ui, tester, fixer) em vez de fazer tudo sozinho.`;
 
 export function registerPrompts(server: McpServer): void {
   server.registerPrompt(

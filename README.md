@@ -26,7 +26,10 @@ Requisitos: Node.js 20+ e Roblox Studio (Windows ou macOS).
 npm install
 npm run build
 npm run install-plugin     # copia o plugin para a pasta Plugins do Studio
+npm run install-agents     # instala os subagentes especialistas no Claude Code (~/.claude)
 ```
+
+Para instalar os subagentes só em um projeto: `npm run install-agents -- --project <pasta do jogo>`.
 
 Se o seu sistema não for detectado, informe a pasta manualmente:
 `npm run install-plugin -- "<pasta de plugins>"` (no Studio: aba **Plugins → Plugins Folder**).
@@ -36,7 +39,7 @@ Se o seu sistema não for detectado, informe a pasta manualmente:
 Na pasta onde você quer guardar a memória do jogo:
 
 ```bash
-claude mcp add roblox-ai -- node /caminho/para/MCP-Roblox-Studio-/dist/index.js
+claude mcp add roblox-ai-game-builder -- node /caminho/para/MCP-Roblox-Studio-/dist/index.js
 ```
 
 Ou use o arquivo `.mcp.json` deste repositório como modelo. Variáveis de ambiente opcionais:
@@ -58,13 +61,37 @@ A porta padrão é diferente da usada pelo MCP oficial da Roblox, então os dois
 
 ## Como usar
 
-Use o prompt **`novo_jogo`** (no Claude Code: `/mcp__roblox-ai__novo_jogo`) ou simplesmente peça:
+No Claude Code, na pasta do seu jogo:
 
-> "Crie um RPG de anime com um mundo aberto, poderes especiais, NPCs, chefes, missões, inventário,
-> lojas e evolução de personagem."
+```
+/criar-jogo Um RPG de anime com mundo aberto, poderes especiais, NPCs, chefes, missões, inventário, lojas e evolução de personagem
+```
 
-A IA segue o fluxo: carregar contexto → escrever o design → quebrar em tarefas → construir → simular e
-ler o Output → corrigir → registrar o progresso. Para retomar outro dia, use **`continuar_jogo`**.
+Para retomar outro dia: **`/continuar-jogo`** (opcionalmente com novas instruções).
+
+Sem os subagentes instalados, use os prompts do MCP **`novo_jogo`** / **`continuar_jogo`**
+(`/mcp__roblox-ai-game-builder__novo_jogo`) — a IA principal faz tudo sozinha, seguindo o mesmo fluxo.
+
+## A equipe virtual (subagentes)
+
+A IA principal (comandos `/criar-jogo` e `/continuar-jogo`) entende o pedido, organiza o trabalho e delega
+cada tarefa do quadro ao especialista do papel correspondente:
+
+| Subagente | Papel | Responsabilidade |
+| --- | --- | --- |
+| `game-designer` | `designer` | Ideia → design (loop, mecânicas, progressão, economia), contrato de nomes/tags/remotes e plano de tarefas |
+| `construtor-de-mundos` | `world` | Mapas, cenários, terreno, iluminação e objetos de gameplay com tags e atributos |
+| `programador` | `programmer` | Sistemas em Luau (combate, missões, inventário, lojas, NPCs, DataStore) com servidor autoritativo |
+| `designer-de-interface` | `ui` | HUD, menus, inventário, lojas — responsivos para PC, celular e console |
+| `testador` | `tester` | Simulação, Output, revisão de código, conferência do contrato; registra bugs como tarefas |
+| `especialista-em-correcoes` | `fixer` | Reproduz, encontra a causa raiz, corrige e confirma |
+
+Todos começam lendo a memória do projeto (`project_get_context`) e terminam atualizando a tarefa e os
+documentos — é assim que o conhecimento passa de um especialista para outro. O **contrato** nos documentos
+(caminhos, tags do CollectionService, atributos e RemoteEvents) permite que mapa, código e interface
+sejam feitos por especialistas diferentes, às vezes em paralelo.
+
+Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editados à vontade.
 
 ## Ferramentas
 
@@ -135,7 +162,7 @@ A memória fica em `.roblox-ai/` (`project.json` + `docs/*.md`), legível por hu
 
 ```bash
 npm run build      # compila para dist/
-npm test           # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP)
+npm test           # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes)
 ```
 
 Estrutura:
@@ -149,7 +176,9 @@ src/tools/project.ts     ferramentas de projeto/tarefas
 src/project/store.ts     memória persistente
 src/prompts.ts           prompts novo_jogo / continuar_jogo
 plugin/                  plugin do Roblox Studio (Luau, arquivo único)
-scripts/install-plugin.mjs
+.claude/agents/          subagentes especialistas
+.claude/commands/        /criar-jogo e /continuar-jogo (IA principal)
+scripts/                 install-plugin.mjs, install-agents.mjs
 ```
 
 ### Segurança
@@ -161,8 +190,6 @@ scripts/install-plugin.mjs
 
 ## Próximos passos (roadmap)
 
-- Subagentes especialistas do Claude Code (Game Designer, Construtor de Mundos, Programador, UI,
-  Testador, Correções) usando estas ferramentas.
 - Testes de jogo com jogador (Play) e verificações automáticas.
 - Modelos/kits prontos por gênero (RPG, simulador, tycoon, obby, sobrevivência).
 - Inserção de assets da Creator Store e geração de terreno.
