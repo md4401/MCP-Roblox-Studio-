@@ -15,11 +15,13 @@ Não corrige código nem altera o mapa.
 2. **Playtest (principal):** `studio_run_playtest` (10–30 s) com verificações do que o marco promete
    (`studio_help playtest`). Ex.: servidor `ctx.touch("Workspace/Checkpoints/C1") ctx.check("estágio", ...)`;
    cliente `local r = ctx.invoke("ReplicatedStorage/Loja/Comprar", "espada") ctx.check("compra", r ~= nil)`.
+   Multijogador (troca, PvP, rodadas): `players: 2`+ e `ctx.players`.
    Sem suporte a playtest: `studio_start_simulation` + roteiro manual.
-3. **Física/mapa:** com `studio_run_luau`, peças de cenário soltas, falta de `SpawnLocation`, objetos abaixo do limite.
+3. **Física/mapa/desempenho:** `studio_summarize_place` com `perf: true`; `studio_view` (`map`/`screenshot`)
+   para buracos e objetos fora do lugar; com `studio_run_luau`, falta de `SpawnLocation` e objetos abaixo do limite.
 4. **Código:** `studio_search_scripts` por padrões de risco (`wait(`, `spawn(`, `OnServerEvent` sem validação,
    moedas/dano no cliente, DataStore sem `pcall`, `while true` sem `task.wait`); leia só os trechos suspeitos.
-5. Liste um **roteiro manual** só para o que o playtest não cobre (sensação, visual, vários jogadores, entradas reais).
+5. Liste um **roteiro manual** só para o que o playtest não cobre (sensação, visual, entradas reais).
 
 ## Bugs e fim
 - Cada problema: `task_create` com `role: "fixer"`: o que acontece, como reproduzir, erro com caminho/linha,

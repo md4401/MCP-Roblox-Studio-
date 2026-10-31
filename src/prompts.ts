@@ -10,7 +10,8 @@ tarefas pequenas com dependências, núcleo jogável primeiro -> construir -> st
 corrigir -> task_update e documentos. Servidor sempre autoritativo; nunca confie no cliente.
 
 Economia de tokens (sem perder qualidade):
-- Sistema comum? kit_list e studio_install_kit em vez de escrever do zero.
+- Jogo de gênero comum? project_from_template. Sistema comum? kit_list e studio_install_kit, não do zero.
+- Confira o que construiu com studio_view; studio_history snapshot antes de mudanças grandes.
 - Várias mudanças: studio_build ou studio_batch numa chamada, não várias pequenas.
 - Código: studio_search_scripts e leitura por intervalo de linhas; studio_edit_script para mudar trechos;
   trabalho grande: studio_pull_scripts + ferramentas de arquivo + studio_push_scripts.

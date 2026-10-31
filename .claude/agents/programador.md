@@ -19,6 +19,7 @@ Você cria e integra os sistemas do jogo em Luau no Roblox Studio.
 - Compartilhado: `ReplicatedStorage/Shared/<Módulo>`; remotes em `ReplicatedStorage/Remotes` (nomes do contrato).
 - Cliente: `StarterPlayer/StarterPlayerScripts/<Sistema>Client`. UI é do Designer de Interface.
 - Script novo: `studio_set_script_source`; mudança: `studio_edit_script`; estruturas: `studio_build`/`studio_batch`.
+  Erro de sintaxe na resposta → corrija na hora. Refatoração grande: `studio_history` `snapshot` antes.
   Trabalho grande: `studio_pull_scripts` → editar `studio-src/` com as ferramentas de arquivo → `studio_sync_status` → `studio_push_scripts`.
 
 ## Regras de código

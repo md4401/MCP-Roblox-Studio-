@@ -8,7 +8,12 @@ Roblox Studio. Com ele, um agente como o **Claude Code** consegue:
 
 - **construir dentro do Studio**: criar e editar instâncias, montar hierarquias inteiras de uma vez
   (mapas, NPCs, interfaces), escrever scripts, executar Luau;
-- **testar**: iniciar uma simulação, ler a janela Output e corrigir erros;
+- **ver o que construiu**: capturas de tela do Studio (opcional) e mapa em texto vistos de cima;
+- **montar mundos**: terreno procedural, presets de iluminação, objetos prontos (árvores, casas, pontes…) e
+  modelos da Creator Store com remoção de scripts suspeitos;
+- **começar por um template** (obby, simulador, RPG, arena) com kits, mapa, documentos e tarefas;
+- **testar**: playtest com um ou vários jogadores, Output estruturado, sintaxe checada ao gravar, desfazer e
+  snapshots;
 - **lembrar do projeto**: ideia, documentos de design, decisões e um quadro de tarefas por papel
   (Game Designer, Construtor de Mundos, Programador, UI, Testador, Correções), salvos em `.roblox-ai/`.
 
@@ -105,22 +110,27 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | Ferramenta | O que faz |
 | --- | --- |
 | `studio_status` | Estado da conexão, lugar aberto, versões |
-| `studio_summarize_place` | Visão geral: instâncias por serviço, lista de scripts |
+| `studio_summarize_place` | Visão geral: instâncias por serviço, lista de scripts; `perf` traz um relatório de desempenho com recomendações |
 | `studio_get_tree` / `studio_find` | Navegar e procurar instâncias (classe, nome, tag, atributo) |
 | `studio_get_properties` | Propriedades, atributos e tags |
 | `studio_create_instance` / `studio_set_properties` | Criar e alterar instâncias |
 | `studio_delete_instance` / `studio_move_instance` / `studio_clone_instance` | Apagar, mover/renomear, clonar (com repetição e deslocamento) |
-| `studio_get_script_source` / `studio_set_script_source` | Ler (inteiro ou por intervalo de linhas, numerado) e escrever scripts (cria se não existir) |
+| `studio_get_script_source` / `studio_set_script_source` | Ler (inteiro ou por intervalo de linhas, numerado) e escrever scripts (cria se não existir); a sintaxe é checada ao gravar |
 | `studio_edit_script` | Troca só trechos exatos de um script (mais barato e seguro que reenviar o arquivo) |
 | `studio_search_scripts` | Busca texto (ou padrão Lua) em todos os scripts: caminho, linha e trecho |
 | `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível |
 | `studio_batch` | Várias operações (criar, alterar, apagar, mover, clonar, script, editar, construir) numa chamada e num só Ctrl+Z; atômico por padrão |
-| `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, kits, sync |
+| `studio_history` | `undo`/`redo` (N passos) e snapshots: `snapshot` copia uma pasta/modelo, `restore` volta a ele, `list`, `delete` |
+| `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, ver, terreno, prefabs, kits, sync |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
-| `studio_run_playtest` | **Playtest com jogador** (modo Play): erros e Output do servidor e do cliente + verificações Luau |
+| `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes + verificações Luau |
 | `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo no modo Run (sem jogador) para testes rápidos do servidor |
 | `studio_get_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack); `clear` esvazia o buffer |
 | `studio_selection` | Lê a seleção do usuário ou seleciona instâncias para ele ver |
+
+Scripts gravados por `studio_set_script_source`, `studio_edit_script`, `studio_build` e `studio_push_scripts`
+são compilados (sem executar) e um erro de sintaxe volta na resposta com a linha — a IA corrige antes de seguir.
+Snapshots ficam em `ServerStorage/__RAGB_Snapshots` (scripts não rodam lá); apague-os antes de publicar.
 
 Todas as alterações entram no histórico do Studio: **Ctrl+Z desfaz** o que a IA fez. Enquanto uma simulação
 iniciada por `studio_start_simulation` estiver rodando, as ferramentas de edição são recusadas, porque o
@@ -158,6 +168,47 @@ Exemplo de `studio_build`:
 }
 ```
 
+### Ver o que constrói
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`), captura a tela e devolve a **imagem**; `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
+
+A captura de tela é **opcional e desligada por padrão**: ela pega a tela inteira onde o Studio está, então só
+funciona depois que você liga **Capturas de tela pela IA** no painel do plugin. A câmera volta à posição
+anterior depois da captura. Usa `screencapture`/`sips` no macOS, PowerShell no Windows e `import`
+(ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduzida para no máximo 1280 px. O modo `map` não
+precisa de permissão e é bem mais barato em tokens.
+
+### Mundo
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `studio_terrain` | Formas (`block`, `ball`, `cylinder`, `wedge`), `clear`, `paint` (troca material numa região) e `generate`: ilha, montanhas, planície ou lago com ruído por semente, materiais por altura e água |
+| `studio_lighting` | Presets de iluminação: dia, entardecer, noite, nublado, neblina, neon (Lighting, Atmosphere, cor e bloom) |
+| `studio_prefab` | Objetos prontos gerados pelo servidor: árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre; `count` espalha N com variação numa área; sempre assentados no chão |
+| `studio_asset` | Creator Store: `search` por palavra e `insert` por ID |
+
+**Modelos da Creator Store** podem trazer scripts maliciosos (backdoors). Por isso todo modelo inserido é
+varrido: por padrão os scripts são **removidos** e listados, com os suspeitos marcados (`require` por ID,
+`getfenv`, `loadstring`, `HttpService`…). `keepScripts: true` mantém os scripts, com aviso. A busca usa a API
+pública da Creator Store; se ela falhar, a IA pede um ID do site.
+
+### Templates por gênero
+
+`project_from_template` (sem nome: lista) monta um núcleo jogável em uma chamada: cria o projeto (ou
+complementa o atual), instala os kits, gera o terreno, constrói o mapa, espalha os objetos, aplica a
+iluminação, escreve os documentos e cria as tarefas iniciais com papéis e dependências.
+
+| Template | Inclui |
+| --- | --- |
+| `obby` | `checkpoints`, percurso com 3 checkpoints e lava |
+| `simulador` | `moedas`, `inventario`, `loja`, coletáveis e ponto de venda |
+| `rpg` | 8 kits (combate, missões, níveis, habilidades, diálogos, conquistas…), vila, ferreiro com diálogo e goblins |
+| `arena` | `rodadas`, `combate` com PvP e `moedas`, arena com 8 spawns e luz neon |
+
+Depois a IA adapta o design e as tarefas ao seu pedido — o template é o ponto de partida, não o jogo final.
+
 ### Playtest com jogador
 
 `studio_run_playtest` usa o `StudioTestService` do Studio para rodar um teste no modo **Play**, com
@@ -182,6 +233,10 @@ As verificações são corpos de função Luau que recebem `ctx`:
 | --- | --- |
 | Servidor | `player`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)` |
 | Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log` |
+
+Com `players` de 2 a 8, o teste usa `ExecuteMultiplayerTestAsync` (servidor local com vários clientes): o
+servidor espera todos entrarem, `ctx.players` lista os jogadores e as verificações de cliente rodam em cada
+um. O limite de tempo ganha 45 s.
 
 Requer uma versão recente do Studio (com `StudioTestService`). O teste tem um limite de tempo de
 `durationSeconds + 75` s: se o Studio não encerrar o Play sozinho (há relatos de `EndTest` ignorado em
@@ -263,7 +318,8 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 1. **Custo fixo por requisição** — definições das ferramentas e instruções vão em *toda* chamada da conversa
    e de cada subagente. Descrições curtas, referência detalhada só sob demanda (`studio_help`) e campos que o
    modelo não usa (`$schema`, `title`, `execution`) removidos da lista: de ≈ 8.200 para ≈ 4.600 tokens
-   (−44%), mesmo com mais ferramentas. Um teste de orçamento impede que volte a crescer
+   (−44%) e, com as 7 ferramentas da 0.7.0 (ver, mundo, histórico, templates), ≈ 5.150 — ferramentas
+   agrupadas por `action` e listas sob demanda em vez de uma ferramenta por função. Um teste de orçamento impede que volte a crescer
    (`npm run token-report` mostra os números).
 2. **Saídas das ferramentas** — texto denso em vez de JSON com chaves repetidas (árvore indentada, uma linha
    por resultado), mensagens e erros iguais agrupados (`×37`), só avisos e erros do Output por padrão
@@ -300,6 +356,11 @@ src/server.ts            monta o servidor MCP
 src/bridge/              ponte HTTP com o plugin (long-poll)
 src/tools/studio.ts      ferramentas do Studio
 src/tools/project.ts     ferramentas de projeto/tarefas
+src/tools/*.ts           kits, sync, histórico, ver, mundo, assets, templates, help
+src/prefabs.ts           objetos procedurais (studio_prefab)
+src/presets/             presets de iluminação
+src/templates.ts         templates por gênero
+src/screenshot.ts        captura de tela por sistema operacional
 src/project/store.ts     memória persistente
 src/prompts.ts           prompts novo_jogo / continuar_jogo
 plugin/                  plugin do Roblox Studio (Luau, arquivo único)
@@ -314,9 +375,11 @@ scripts/                 install-plugin.mjs, install-agents.mjs
   `Host` diferente de localhost.
 - `studio_run_luau` executa código arbitrário no Studio com permissões de plugin. Revise as ações do
   agente e mantenha o lugar versionado/salvo.
+- Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão).
+- Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).
 
 ## Próximos passos (roadmap)
 
-- Playtest com vários jogadores (`ExecuteMultiplayerTestAsync`).
-- Mais kits (times/PvP, veículos, construção, pets) e modelos completos por gênero.
-- Inserção de assets da Creator Store e geração de terreno.
+- Mais kits (times, veículos, construção, pets) e mais templates (tycoon, corrida, terror).
+- Simulação de entradas no playtest (teclas e cliques) e comparação de capturas antes/depois.
+- Testar no Studio real a captura de tela no Windows/Linux e o playtest multiplayer em várias versões.

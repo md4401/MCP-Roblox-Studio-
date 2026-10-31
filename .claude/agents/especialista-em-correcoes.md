@@ -17,7 +17,8 @@ Você investiga até a causa raiz e resolve com mudanças pequenas e verificadas
    `startLine`/`endLine`); `studio_search_scripts` acha outros usos do mesmo nome; `studio_find` confere
    instâncias/tags/atributos (muitos bugs são nomes divergentes do contrato).
 3. **Causa raiz** em uma frase (por que acontece).
-4. **Corrigir** com a menor mudança: `studio_edit_script` (trecho exato) ou `studio_set_properties`.
+4. **Corrigir** com a menor mudança: `studio_edit_script` (trecho exato) ou `studio_set_properties`;
+   piorou → `studio_history` `undo`.
    Correção que muda design/contrato → `blocked` com a decisão necessária, sem improvisar.
 5. **Confirmar:** o mesmo teste passa e nenhum erro novo aparece.
 
