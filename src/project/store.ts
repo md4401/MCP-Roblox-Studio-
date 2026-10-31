@@ -1,0 +1,299 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+export const DOC_SECTIONS = ["design", "world", "systems", "ui", "notes"] as const;
+export type DocSection = (typeof DOC_SECTIONS)[number];
+
+export const TASK_STATUSES = ["todo", "in_progress", "blocked", "done", "failed"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+/** Papéis da "equipe virtual" descrita na visão do produto. */
+export const ROLES = ["lead", "designer", "world", "programmer", "ui", "tester", "fixer"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const DOC_TITLES: Record<DocSection, string> = {
+  design: "Game Design (mecânicas e experiência do jogador)",
+  world: "Mundo e mapas",
+  systems: "Sistemas e arquitetura de código",
+  ui: "Interface (menus, HUD, telas)",
+  notes: "Notas gerais",
+};
+
+export interface TaskNote {
+  at: string;
+  text: string;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description: string;
+  role: Role;
+  status: TaskStatus;
+  dependsOn: string[];
+  notes: TaskNote[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Decision {
+  at: string;
+  title: string;
+  rationale: string;
+}
+
+export interface ProjectData {
+  version: 1;
+  name: string;
+  pitch: string;
+  genre: string;
+  createdAt: string;
+  updatedAt: string;
+  decisions: Decision[];
+  tasks: Task[];
+  nextTaskNumber: number;
+}
+
+export class ProjectError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProjectError";
+  }
+}
+
+/**
+ * Memória persistente do projeto, guardada em `<raiz>/.roblox-ai/`:
+ *   project.json      metadados, decisões e tarefas
+ *   docs/<seção>.md   documentos de design legíveis por humanos
+ */
+export class ProjectStore {
+  readonly dir: string;
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(rootDir: string) {
+    this.dir = join(rootDir, ".roblox-ai");
+  }
+
+  private get projectFile(): string {
+    return join(this.dir, "project.json");
+  }
+
+  private docFile(section: DocSection): string {
+    return join(this.dir, "docs", `${section}.md`);
+  }
+
+  /** Serializa operações para evitar escritas concorrentes. */
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  async exists(): Promise<boolean> {
+    try {
+      await readFile(this.projectFile, "utf8");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async load(): Promise<ProjectData> {
+    let text: string;
+    try {
+      text = await readFile(this.projectFile, "utf8");
+    } catch {
+      throw new ProjectError(
+        `Nenhum projeto encontrado em ${this.dir}. Use project_init para criar um.`,
+      );
+    }
+    try {
+      return JSON.parse(text) as ProjectData;
+    } catch {
+      throw new ProjectError(`O arquivo ${this.projectFile} está corrompido (JSON inválido).`);
+    }
+  }
+
+  private async save(data: ProjectData): Promise<void> {
+    data.updatedAt = new Date().toISOString();
+    await atomicWrite(this.projectFile, JSON.stringify(data, null, 2) + "\n");
+  }
+
+  init(input: { name: string; pitch: string; genre: string; overwrite?: boolean }): Promise<ProjectData> {
+    return this.serialize(async () => {
+      if (!input.overwrite && (await this.exists())) {
+        throw new ProjectError(
+          `Já existe um projeto em ${this.dir}. Use project_get_context para retomá-lo ou overwrite=true para recomeçar.`,
+        );
+      }
+      const now = new Date().toISOString();
+      const data: ProjectData = {
+        version: 1,
+        name: input.name,
+        pitch: input.pitch,
+        genre: input.genre,
+        createdAt: now,
+        updatedAt: now,
+        decisions: [],
+        tasks: [],
+        nextTaskNumber: 1,
+      };
+      await mkdir(join(this.dir, "docs"), { recursive: true });
+      await this.save(data);
+      await atomicWrite(
+        this.docFile("design"),
+        `# ${input.name}\n\n**Gênero:** ${input.genre}\n\n**Ideia:** ${input.pitch}\n`,
+      );
+      return data;
+    });
+  }
+
+  async readDoc(section: DocSection): Promise<string> {
+    try {
+      return await readFile(this.docFile(section), "utf8");
+    } catch {
+      return "";
+    }
+  }
+
+  updateDoc(section: DocSection, content: string, mode: "replace" | "append"): Promise<string> {
+    return this.serialize(async () => {
+      const data = await this.load();
+      const current = await this.readDoc(section);
+      const next =
+        mode === "append" && current ? `${current.replace(/\s+$/, "")}\n\n${content}\n` : `${content}\n`;
+      await atomicWrite(this.docFile(section), next);
+      await this.save(data);
+      return next;
+    });
+  }
+
+  logDecision(title: string, rationale: string): Promise<Decision> {
+    return this.serialize(async () => {
+      const data = await this.load();
+      const decision: Decision = { at: new Date().toISOString(), title, rationale };
+      data.decisions.push(decision);
+      await this.save(data);
+      return decision;
+    });
+  }
+
+  createTask(input: {
+    title: string;
+    description?: string;
+    role: Role;
+    dependsOn?: string[];
+  }): Promise<Task> {
+    return this.serialize(async () => {
+      const data = await this.load();
+      const deps = input.dependsOn ?? [];
+      const missing = deps.filter((d) => !data.tasks.some((t) => t.id === d));
+      if (missing.length) throw new ProjectError(`Dependências inexistentes: ${missing.join(", ")}`);
+      const now = new Date().toISOString();
+      const task: Task = {
+        id: `T-${String(data.nextTaskNumber).padStart(3, "0")}`,
+        title: input.title,
+        description: input.description ?? "",
+        role: input.role,
+        status: "todo",
+        dependsOn: deps,
+        notes: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      data.nextTaskNumber += 1;
+      data.tasks.push(task);
+      await this.save(data);
+      return task;
+    });
+  }
+
+  updateTask(
+    id: string,
+    changes: { status?: TaskStatus; note?: string; title?: string; description?: string; role?: Role },
+  ): Promise<{ task: Task; warnings: string[] }> {
+    return this.serialize(async () => {
+      const data = await this.load();
+      const task = data.tasks.find((t) => t.id === id);
+      if (!task) throw new ProjectError(`Tarefa ${id} não encontrada.`);
+      const warnings: string[] = [];
+      if (changes.status && (changes.status === "in_progress" || changes.status === "done")) {
+        const open = task.dependsOn.filter((d) => data.tasks.find((t) => t.id === d)?.status !== "done");
+        if (open.length) warnings.push(`Dependências ainda não concluídas: ${open.join(", ")}`);
+      }
+      if (changes.status) task.status = changes.status;
+      if (changes.title) task.title = changes.title;
+      if (changes.description !== undefined) task.description = changes.description;
+      if (changes.role) task.role = changes.role;
+      const now = new Date().toISOString();
+      if (changes.note) task.notes.push({ at: now, text: changes.note });
+      task.updatedAt = now;
+      await this.save(data);
+      return { task, warnings };
+    });
+  }
+
+  async listTasks(filter: { status?: TaskStatus; role?: Role } = {}): Promise<Task[]> {
+    const data = await this.load();
+    return data.tasks.filter(
+      (t) => (!filter.status || t.status === filter.status) && (!filter.role || t.role === filter.role),
+    );
+  }
+
+  /** Tarefas "todo" cujas dependências já estão concluídas. */
+  static readyTasks(data: ProjectData): Task[] {
+    const done = new Set(data.tasks.filter((t) => t.status === "done").map((t) => t.id));
+    return data.tasks.filter((t) => t.status === "todo" && t.dependsOn.every((d) => done.has(d)));
+  }
+
+  /** Resumo em Markdown para a IA retomar o trabalho. */
+  async getContext(opts: { maxDocChars?: number; decisions?: number } = {}): Promise<string> {
+    const maxDocChars = opts.maxDocChars ?? 6000;
+    const nDecisions = opts.decisions ?? 15;
+    const data = await this.load();
+    const lines: string[] = [];
+    lines.push(`# Projeto: ${data.name}`, "");
+    lines.push(`- **Gênero:** ${data.genre}`, `- **Ideia:** ${data.pitch}`, `- **Atualizado em:** ${data.updatedAt}`, "");
+
+    lines.push("## Documentos");
+    for (const section of DOC_SECTIONS) {
+      const doc = (await this.readDoc(section)).trim();
+      lines.push("", `### ${section} — ${DOC_TITLES[section]}`);
+      if (!doc) {
+        lines.push("_(vazio)_");
+      } else if (doc.length > maxDocChars) {
+        lines.push(doc.slice(0, maxDocChars), `\n_(truncado: ${doc.length} caracteres; arquivo ${this.docFile(section)})_`);
+      } else {
+        lines.push(doc);
+      }
+    }
+
+    lines.push("", "## Decisões recentes");
+    const recent = data.decisions.slice(-nDecisions);
+    if (!recent.length) lines.push("_(nenhuma)_");
+    for (const d of recent) lines.push(`- **${d.title}** — ${d.rationale} _(${d.at.slice(0, 10)})_`);
+
+    lines.push("", "## Tarefas");
+    const counts = TASK_STATUSES.map((s) => `${s}: ${data.tasks.filter((t) => t.status === s).length}`);
+    lines.push(counts.join(" · "));
+    const open = data.tasks.filter((t) => t.status !== "done");
+    for (const t of open) lines.push(formatTaskLine(t));
+    const ready = ProjectStore.readyTasks(data);
+    if (ready.length) lines.push("", `**Prontas para começar:** ${ready.map((t) => t.id).join(", ")}`);
+    return lines.join("\n");
+  }
+}
+
+export function formatTaskLine(t: Task): string {
+  const deps = t.dependsOn.length ? ` (depende de ${t.dependsOn.join(", ")})` : "";
+  const last = t.notes.at(-1);
+  const note = last ? ` — última nota: ${last.text}` : "";
+  return `- [${t.status}] ${t.id} (${t.role}) ${t.title}${deps}${note}`;
+}
+
+async function atomicWrite(file: string, content: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmp, content, "utf8");
+  await rename(tmp, file);
+}
