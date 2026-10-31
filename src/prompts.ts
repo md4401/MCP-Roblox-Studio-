@@ -18,6 +18,8 @@ Fluxo de trabalho:
    - sistemas novos com studio_set_script_source (código no servidor em ServerScriptService, código compartilhado
      em ModuleScripts no ReplicatedStorage, código do cliente em StarterPlayerScripts/StarterGui);
    - mudanças em scripts existentes com studio_edit_script (só os trechos) e studio_search_scripts para achar usos;
+   - trabalho grande em código: studio_pull_scripts (scripts viram arquivos .luau em studio-src/), edite os
+     arquivos com as ferramentas de arquivo e envie com studio_push_scripts (studio_sync_status mostra o estado);
    - interfaces com ScreenGui/Frame/TextLabel etc. em StarterGui.
    Use RemoteEvents para comunicação cliente-servidor e nunca confie no cliente para lógica importante.
 5. Testes: rode studio_run_playtest (modo Play com jogador, cliente e interface) com serverChecks/clientChecks

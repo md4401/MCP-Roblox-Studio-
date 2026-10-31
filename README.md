@@ -48,6 +48,7 @@ Ou use o arquivo `.mcp.json` deste repositório como modelo. Variáveis de ambie
 | ------------------ | --------------- | ---------------------------------------------- |
 | `RAGB_PORT`        | `44877`         | Porta da ponte com o Studio                    |
 | `RAGB_PROJECT_DIR` | pasta atual     | Onde a pasta `.roblox-ai/` (memória) é criada  |
+| `RAGB_SCRIPTS_DIR` | `<projeto>/studio-src` | Pasta dos scripts sincronizados com o disco |
 
 ### Conectar o Studio
 
@@ -185,6 +186,30 @@ Requer uma versão recente do Studio (com `StudioTestService`). O teste tem um l
 algumas versões), a ferramenta avisa e é preciso clicar em **Stop**. Por segurança, os parâmetros vão numa
 instância injetada em vez de `GetTestArgs`, que tem relatos de devolver `nil`.
 
+### Scripts no disco
+
+Os scripts do Studio podem virar arquivos `.luau` numa pasta do projeto (padrão `studio-src/`, ou
+`RAGB_SCRIPTS_DIR`), no formato do Rojo:
+
+```
+studio-src/
+  ServerScriptService/Loja/LojaServer.server.luau   (Script)
+  StarterPlayer/StarterPlayerScripts/Hud.client.luau (LocalScript)
+  ReplicatedStorage/Shared/Config.luau               (ModuleScript)
+  .sync.json                                          (manifesto do último sync)
+```
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `studio_pull_scripts` | Studio → disco. Não sobrescreve arquivos editados localmente (conflito) sem `force`; remove arquivos de scripts apagados no Studio se não foram editados |
+| `studio_push_scripts` | Disco → Studio, só o que mudou, numa ação desfazível. Conflito se o script também mudou no Studio; arquivos novos criam scripts e pastas; `dryRun` mostra o plano |
+| `studio_sync_status` | Como um `git status`: mudou no disco, no Studio, nos dois, novos e apagados |
+
+Com os scripts no disco, o Claude Code usa as próprias ferramentas de arquivo (Read, Grep, Edit) no código do
+jogo, e você pode versionar `studio-src/` no git. Apagar um arquivo **não** apaga o script no Studio (só é
+listado). Nomes com caracteres inválidos em arquivos (`: * ? " < > | /`) são escapados como `%XX`; scripts
+com irmãos de mesmo nome são pulados, porque o caminho não os identifica.
+
 ### Kits prontos
 
 Sistemas comuns, escritos uma vez com cuidado (validação no servidor, tentativas no DataStore, limpeza de
@@ -264,5 +289,4 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 
 - Playtest com vários jogadores (`ExecuteMultiplayerTestAsync`).
 - Mais kits (combate, inventário, missões, NPCs inimigos) e modelos completos por gênero.
-- Sincronizar os scripts com arquivos `.luau` no disco (git e ferramentas do Claude Code).
 - Inserção de assets da Creator Store e geração de terreno.

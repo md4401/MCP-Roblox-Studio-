@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { StudioBridge } from "./bridge/server.js";
 import type { ProjectStore } from "./project/store.js";
@@ -5,6 +6,7 @@ import { WORKFLOW, registerPrompts } from "./prompts.js";
 import { registerKitTools } from "./tools/kits.js";
 import { registerProjectTools } from "./tools/project.js";
 import { registerStudioTools } from "./tools/studio.js";
+import { registerSyncTools } from "./tools/sync.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
 export { SERVER_NAME, SERVER_VERSION };
@@ -12,7 +14,7 @@ export { SERVER_NAME, SERVER_VERSION };
 export function createMcpServer(
   bridge: StudioBridge,
   store: ProjectStore,
-  opts: { kitsDir?: string } = {},
+  opts: { kitsDir?: string; scriptsDir?: string } = {},
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -21,6 +23,7 @@ export function createMcpServer(
   registerStudioTools(server, bridge);
   registerProjectTools(server, store);
   registerKitTools(server, bridge, store, opts.kitsDir);
+  registerSyncTools(server, bridge, opts.scriptsDir ?? join(dirname(store.dir), "studio-src"));
   registerPrompts(server);
   return server;
 }

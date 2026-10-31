@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.4.0"
+local VERSION = "0.5.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -1028,6 +1028,183 @@ handlers.set_script_source = function(p)
 			created = created,
 			lines = lineCount(p.source),
 		}
+	end)
+end
+
+-- Sincronização de scripts com o disco (studio_pull_scripts / studio_push_scripts / studio_sync_status).
+
+local function hasSiblingWithSameName(inst: Instance): boolean
+	local parent = inst.Parent
+	if not parent then
+		return false
+	end
+	local count = 0
+	for _, child in parent:GetChildren() do
+		if child.Name == inst.Name then
+			count += 1
+			if count > 1 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function isAmbiguous(inst: Instance): boolean
+	-- O caminho só identifica a instância se nenhum ancestral (nem ela) tiver irmão com o mesmo nome.
+	local current: Instance? = inst
+	while current and current ~= game and current.Parent ~= game do
+		if hasSiblingWithSameName(current) then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
+local function isInternal(inst: Instance): boolean
+	local current: Instance? = inst
+	while current and current ~= game do
+		if string.sub(current.Name, 1, 7) == "__RAGB_" then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
+handlers.list_scripts = function(p)
+	local root = resolve(p.root)
+	local maxScripts = p.maxScripts or 2000
+	local scripts = {}
+	local truncated = false
+	for _, top in topLevelRoots(root) do
+		local candidates = if top:IsA("LuaSourceContainer") then { top } else {}
+		for _, d in top:GetDescendants() do
+			if d:IsA("LuaSourceContainer") then
+				table.insert(candidates, d)
+			end
+		end
+		for _, script in candidates do
+			if not isInternal(script) then
+				if #scripts >= maxScripts then
+					truncated = true
+					break
+				end
+				local okSource, source = pcall(readSource, script)
+				table.insert(scripts, {
+					path = pathOf(script),
+					className = script.ClassName,
+					source = if okSource then source else nil,
+					ambiguous = isAmbiguous(script) or nil,
+				})
+			end
+		end
+		if truncated then
+			break
+		end
+	end
+	return { count = #scripts, truncated = truncated, scripts = scripts }
+end
+
+handlers.get_sources = function(p)
+	local results = {}
+	for _, path in p.paths do
+		local inst = tryResolve(path)
+		if inst and inst:IsA("LuaSourceContainer") then
+			local okSource, source = pcall(readSource, inst)
+			table.insert(results, {
+				path = path,
+				exists = true,
+				className = inst.ClassName,
+				source = if okSource then source else nil,
+			})
+		else
+			table.insert(results, { path = path, exists = false, notScript = inst ~= nil or nil })
+		end
+	end
+	return results
+end
+
+local function ensureParent(segments: { string }, original: string, createFolders: boolean): (Instance, { string })
+	local created = {}
+	local current: Instance = game
+	for i, segment in segments do
+		local child = current:FindFirstChild(segment)
+		if not child and current == game then
+			local ok, service = pcall(game.GetService, game, segment)
+			child = if ok then service else nil
+		end
+		if not child then
+			if not createFolders or current == game then
+				error(
+					("Instância não encontrada: '%s' (não existe '%s' em %s)"):format(
+						original,
+						segment,
+						pathOf(current)
+					),
+					0
+				)
+			end
+			child = Instance.new("Folder")
+			child.Name = segment
+			child.Parent = current
+			table.insert(created, pathOf(child))
+		end
+		current = child
+		if i == #segments then
+			break
+		end
+	end
+	return current, created
+end
+
+handlers.set_sources = function(p)
+	assertEditable()
+	return withHistory("sincronizar scripts", function()
+		local results = {}
+		for _, file in p.files do
+			local ok, result = pcall(function()
+				local inst = tryResolve(file.path)
+				local created = false
+				local folders = {}
+				if inst and not inst:IsA("LuaSourceContainer") then
+					error(("'%s' já existe e não é um script (%s)"):format(file.path, inst.ClassName), 0)
+				end
+				if inst and file.className and inst.ClassName ~= file.className then
+					error(
+						("'%s' é %s no Studio, mas o arquivo indica %s; renomeie o arquivo ou troque no Studio"):format(
+							file.path,
+							inst.ClassName,
+							file.className
+						),
+						0
+					)
+				end
+				if not inst then
+					local segments = splitPath(file.path)
+					local name = table.remove(segments)
+					if not name or #segments == 0 then
+						error("caminho inválido: " .. tostring(file.path), 0)
+					end
+					local parent
+					parent, folders = ensureParent(segments, file.path, p.createFolders == true)
+					inst = Instance.new(file.className or "ModuleScript")
+					inst.Name = name
+					inst.Parent = parent
+					created = true
+				end
+				writeSource(inst :: LuaSourceContainer, file.source)
+				return {
+					path = pathOf(inst),
+					ok = true,
+					created = created or nil,
+					createdFolders = if #folders > 0 then folders else nil,
+				}
+			end)
+			table.insert(results, if ok then result else { path = file.path, ok = false, error = tostring(result) })
+		end
+		return results
 	end)
 end
 
