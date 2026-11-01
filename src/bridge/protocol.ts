@@ -5,6 +5,7 @@
  *   POST /hello              -> anuncia a sessão do Studio e recebe um sessionId
  *   GET  /poll?session=<id>  -> recebe o próximo comando (200) ou nada (204)
  *   POST /result             -> devolve o resultado de um comando
+ *   POST /chat?session=<id>  -> mensagem do painel de chat do Studio (texto ou veredito de permissão)
  *   GET  /health             -> estado da ponte
  *
  * Só uma janela do Studio fica ativa por vez: um /hello novo substitui a sessão anterior,
@@ -47,3 +48,10 @@ export function isBridgeResult(value: unknown): value is BridgeResult {
   if (v.ok === false && typeof v.error !== "string") return false;
   return true;
 }
+
+/** Corpo de POST /chat: o que o painel de chat do Studio envia ao servidor. */
+export type ChatInbound =
+  | { kind: "message"; text: string; selection?: string[] }
+  | { kind: "verdict"; requestId: string; behavior: "allow" | "deny" };
+
+export type ChatHandler = (input: ChatInbound) => Promise<{ ok: boolean; error?: string }>;

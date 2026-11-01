@@ -80,7 +80,7 @@ export function registerAssetTool(server: McpServer, bridge: StudioBridge, get: 
     "studio_asset",
     {
       description:
-        "Creator Store: search (modelos por palavra) ou insert (por ID). Scripts de modelos inseridos são removidos por padrão (keepScripts mantém).",
+        "Creator Store: search (palavra) ou insert (ID). Scripts do modelo são removidos (keepScripts mantém).",
       inputSchema: {
         action: z.enum(["search", "insert"]),
         query: z.string().optional(),

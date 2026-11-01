@@ -58,7 +58,7 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
   server.registerTool(
     "studio_prefab",
     {
-      description: "Objetos prontos ou N espalhados numa área, no chão. Sem name: lista (studio_help prefabs).",
+      description: "Objetos prontos (N espalhados) no chão. Sem name: lista (studio_help prefabs).",
       inputSchema: {
         name: z.string().optional(),
         position: vec3.default([0, 0, 0]),

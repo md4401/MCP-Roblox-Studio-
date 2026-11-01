@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.8.0"
+local VERSION = "0.9.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -55,6 +55,7 @@ local loopToken = 0
 local statusText = "Desconectado"
 local lastActivity = "-"
 local commandCount = 0
+local chatSessionId: string? = nil -- sessão atual da ponte (usada pelo painel de chat)
 
 -- Output e erros de script compartilham o mesmo contador de ids (sinceId vale para os dois).
 local logEntries = {}
@@ -2476,6 +2477,7 @@ local function connectLoop(token: number)
 	local function stopWith(message: string)
 		-- Desliga a conexão sem reconectar automaticamente.
 		if token == loopToken then
+			chatSessionId = nil
 			running = false
 			loopToken += 1
 			plugin:SetSetting("RAGB_AutoConnect", false)
@@ -2495,6 +2497,7 @@ local function connectLoop(token: number)
 			local body = if response and response.Success then decodeBody(response) else {}
 			if type(body.sessionId) == "string" then
 				sessionId = body.sessionId
+				chatSessionId = sessionId
 				backoff = 1
 				if body.protocolVersion ~= PROTOCOL_VERSION then
 					setStatus(
@@ -2531,6 +2534,7 @@ local function connectLoop(token: number)
 		end
 		if not response then
 			sessionId = nil
+			chatSessionId = nil
 			task.wait(1)
 			continue
 		end
@@ -2547,6 +2551,7 @@ local function connectLoop(token: number)
 				break
 			end
 			sessionId = nil
+			chatSessionId = nil
 		elseif response.StatusCode == 426 then
 			stopWith("Desconectado: " .. tostring(decodeBody(response).error or "versão incompatível com o servidor"))
 			break
@@ -2561,6 +2566,9 @@ end
 
 local function setConnected(value: boolean)
 	running = value
+	if not value then
+		chatSessionId = nil
+	end
 	loopToken += 1
 	if value then
 		setStatus("Conectando...")
@@ -2588,6 +2596,12 @@ local panelButton = toolbar:CreateButton(
 	"rbxasset://textures/ui/Settings/MenuBarIcons/GameSettingsTab.png"
 )
 panelButton.ClickableWhenViewportHidden = true
+local chatToolbarButton = toolbar:CreateButton(
+	"Chat",
+	"Abre o chat com o Claude (inicie o Claude Code com npm run chat)",
+	"rbxasset://textures/ui/Chat/ToggleChat.png"
+)
+chatToolbarButton.ClickableWhenViewportHidden = true
 
 local widget = plugin:CreateDockWidgetPluginGui(
 	"RobloxAIGameBuilder",
@@ -2713,6 +2727,324 @@ refreshUi = function()
 	ui.screenshots.BackgroundColor3 = if allowShots then Color3.fromRGB(60, 120, 60) else Color3.fromRGB(70, 70, 70)
 	connectButton:SetActive(running)
 end
+
+---------------------------------------------------------------------------
+-- Chat com o Claude (canal do Claude Code): painel próprio, mensagens vão ao servidor por POST /chat
+---------------------------------------------------------------------------
+
+do
+	local UserInputService = game:GetService("UserInputService")
+
+	local CHAT_MAX_MESSAGES = 200
+	local CHAT_REPLY_HINT_SECONDS = 25
+	local CHAT_COLORS = {
+		user = Color3.fromRGB(0, 90, 160),
+		claude = Color3.fromRGB(62, 62, 62),
+		system = Color3.fromRGB(90, 70, 30),
+		permission = Color3.fromRGB(80, 50, 90),
+	}
+
+	local chatWidget = plugin:CreateDockWidgetPluginGui(
+		"RobloxAIGameBuilderChat",
+		DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 360, 520, 280, 300)
+	)
+	chatWidget.Title = "AI Chat"
+
+	local chatRoot = Instance.new("Frame")
+	chatRoot.Size = UDim2.fromScale(1, 1)
+	chatRoot.BackgroundColor3 = Color3.fromRGB(37, 37, 37)
+	chatRoot.BorderSizePixel = 0
+	chatRoot.Parent = chatWidget
+
+	local chatScroll = Instance.new("ScrollingFrame")
+	chatScroll.Position = UDim2.fromOffset(6, 6)
+	chatScroll.Size = UDim2.new(1, -12, 1, -132)
+	chatScroll.BackgroundTransparency = 1
+	chatScroll.BorderSizePixel = 0
+	chatScroll.ScrollBarThickness = 6
+	chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	chatScroll.CanvasSize = UDim2.new()
+	chatScroll.Parent = chatRoot
+
+	local chatList = Instance.new("UIListLayout")
+	chatList.Padding = UDim.new(0, 6)
+	chatList.SortOrder = Enum.SortOrder.LayoutOrder
+	chatList.Parent = chatScroll
+
+	local chatInput = Instance.new("TextBox")
+	chatInput.AnchorPoint = Vector2.new(0, 1)
+	chatInput.Position = UDim2.new(0, 6, 1, -38)
+	chatInput.Size = UDim2.new(1, -12, 0, 86)
+	chatInput.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+	chatInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+	chatInput.PlaceholderText = "Fale com o Claude... (Enter envia, Shift+Enter quebra a linha)"
+	chatInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+	chatInput.Font = Enum.Font.SourceSans
+	chatInput.TextSize = 16
+	chatInput.TextXAlignment = Enum.TextXAlignment.Left
+	chatInput.TextYAlignment = Enum.TextYAlignment.Top
+	chatInput.TextWrapped = true
+	chatInput.MultiLine = true
+	chatInput.ClearTextOnFocus = false
+	chatInput.Text = ""
+	chatInput.Parent = chatRoot
+
+	local function chatButton(text: string, position: UDim2, width: number): TextButton
+		local b = Instance.new("TextButton")
+		b.AnchorPoint = Vector2.new(0, 1)
+		b.Position = position
+		b.Size = UDim2.fromOffset(width, 28)
+		b.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+		b.TextColor3 = Color3.fromRGB(255, 255, 255)
+		b.Font = Enum.Font.SourceSansBold
+		b.TextSize = 14
+		b.Text = text
+		b.Parent = chatRoot
+		return b
+	end
+
+	local selectionToggle = chatButton("", UDim2.new(0, 6, 1, -6), 150)
+	local clearButton = chatButton("Limpar", UDim2.new(0, 162, 1, -6), 64)
+	local sendButton = chatButton("Enviar", UDim2.new(1, -86, 1, -6), 80)
+	sendButton.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
+
+	local includeSelection = plugin:GetSetting("RAGB_ChatSelection") ~= false
+	local function refreshSelectionToggle()
+		selectionToggle.Text = if includeSelection then "Incluir seleção: SIM" else "Incluir seleção: não"
+		selectionToggle.BackgroundColor3 = if includeSelection
+			then Color3.fromRGB(60, 120, 60)
+			else Color3.fromRGB(70, 70, 70)
+	end
+	refreshSelectionToggle()
+	selectionToggle.MouseButton1Click:Connect(function()
+		includeSelection = not includeSelection
+		plugin:SetSetting("RAGB_ChatSelection", includeSelection)
+		refreshSelectionToggle()
+	end)
+
+	local chatOrder = 0
+	local chatCount = 0
+	local lastClaudeAt = 0
+
+	local function scrollToEnd()
+		task.defer(function()
+			chatScroll.CanvasPosition = Vector2.new(0, math.max(0, chatScroll.AbsoluteCanvasSize.Y))
+		end)
+	end
+
+	local function newBubble(kind: string): (Frame, TextLabel)
+		chatOrder += 1
+		chatCount += 1
+		local bubble = Instance.new("Frame")
+		bubble.LayoutOrder = chatOrder
+		bubble.Size = UDim2.new(1, -8, 0, 0)
+		bubble.AutomaticSize = Enum.AutomaticSize.Y
+		bubble.BackgroundColor3 = CHAT_COLORS[kind] or CHAT_COLORS.system
+		bubble.BorderSizePixel = 0
+		bubble.Parent = chatScroll
+		Instance.new("UICorner").Parent = bubble
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 6)
+		pad.PaddingBottom = UDim.new(0, 6)
+		pad.PaddingLeft = UDim.new(0, 8)
+		pad.PaddingRight = UDim.new(0, 8)
+		pad.Parent = bubble
+		local layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0, 6)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = bubble
+		local text = Instance.new("TextLabel")
+		text.LayoutOrder = 1
+		text.Size = UDim2.new(1, 0, 0, 0)
+		text.AutomaticSize = Enum.AutomaticSize.Y
+		text.BackgroundTransparency = 1
+		text.TextColor3 = Color3.fromRGB(235, 235, 235)
+		text.TextXAlignment = Enum.TextXAlignment.Left
+		text.TextYAlignment = Enum.TextYAlignment.Top
+		text.TextWrapped = true
+		text.RichText = false -- texto do Claude e de pedidos de permissão nunca vira marcação
+		text.Font = Enum.Font.SourceSans
+		text.TextSize = 15
+		text.Parent = bubble
+		-- Mantém só as últimas mensagens.
+		if chatCount > CHAT_MAX_MESSAGES then
+			local oldest, oldestOrder = nil, math.huge
+			for _, child in chatScroll:GetChildren() do
+				if child:IsA("Frame") and child ~= bubble and child.LayoutOrder < oldestOrder then
+					oldest, oldestOrder = child, child.LayoutOrder
+				end
+			end
+			if oldest then
+				oldest:Destroy()
+				chatCount -= 1
+			end
+		end
+		return bubble, text
+	end
+
+	local function addMessage(kind: string, body: string)
+		local _, text = newBubble(kind)
+		local prefix = if kind == "user" then "Você: " elseif kind == "claude" then "Claude: " else ""
+		text.Text = prefix .. string.sub(body, 1, 8000)
+		scrollToEnd()
+	end
+
+	local function postChat(body: any): (boolean, string?)
+		if not chatSessionId then
+			return false, "Sem conexão com o servidor: clique em Conectar no painel principal."
+		end
+		local response, err = request("POST", "/chat?session=" .. HttpService:UrlEncode(chatSessionId), body)
+		if not response then
+			return false, "Falha de rede: " .. tostring(err)
+		end
+		local decoded = decodeBody(response)
+		if response.StatusCode == 200 and decoded.ok == true then
+			return true, nil
+		end
+		if response.StatusCode == 200 then
+			return false, tostring(decoded.error or "o servidor recusou a mensagem")
+		elseif response.StatusCode == 409 then
+			return false, "A sessão do Studio expirou: reconecte no painel principal."
+		elseif response.StatusCode == 503 or response.StatusCode == 404 then
+			return false, "O servidor não tem o chat: atualize o roblox-ai-game-builder (npm run build)."
+		end
+		return false, ("Erro do servidor (HTTP %d): %s"):format(response.StatusCode, tostring(decoded.error or ""))
+	end
+
+	local sendToken = 0
+	local function sendChat()
+		local text = string.gsub(chatInput.Text, "^%s+", "")
+		text = string.gsub(text, "%s+$", "")
+		if text == "" then
+			return
+		end
+		local selection = nil
+		if includeSelection then
+			selection = {}
+			for index, inst in Selection:Get() do
+				if index > 20 then
+					break
+				end
+				table.insert(selection, pathOf(inst))
+			end
+			if #selection == 0 then
+				selection = nil
+			end
+		end
+		chatInput.Text = ""
+		addMessage("user", text)
+		local sentAt = os.clock()
+		sendToken += 1
+		local token = sendToken
+		task.spawn(function()
+			local ok, problem = postChat({ kind = "message", text = text, selection = selection })
+			if not ok then
+				addMessage("system", problem or "Não foi possível enviar.")
+				return
+			end
+			task.wait(CHAT_REPLY_HINT_SECONDS)
+			if token == sendToken and lastClaudeAt < sentAt then
+				addMessage(
+					"system",
+					"Ainda sem resposta. O Claude Code foi aberto com `npm run chat`? Ele precisa ficar aberto no terminal."
+				)
+			end
+		end)
+	end
+
+	sendButton.MouseButton1Click:Connect(sendChat)
+	clearButton.MouseButton1Click:Connect(function()
+		for _, child in chatScroll:GetChildren() do
+			if child:IsA("Frame") then
+				child:Destroy()
+			end
+		end
+		chatCount = 0
+	end)
+
+	-- Enter envia; Shift+Enter quebra a linha (a caixa é multilinha, então o Enter chega como "\n" no texto).
+	chatInput:GetPropertyChangedSignal("Text"):Connect(function()
+		local text = chatInput.Text
+		if
+			string.sub(text, -1) == "\n"
+			and not UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+			and not UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+		then
+			chatInput.Text = string.sub(text, 1, -2)
+			sendChat()
+		end
+	end)
+
+	local function addPermission(p: any)
+		chatWidget.Enabled = true
+		local bubble, text = newBubble("permission")
+		local preview = string.sub(tostring(p.preview or ""), 1, 600)
+		text.Text = ("O Claude quer usar %s:\n%s%s"):format(
+			string.sub(tostring(p.tool or "?"), 1, 80),
+			string.sub(tostring(p.description or ""), 1, 400),
+			if preview ~= "" then "\n" .. preview else ""
+		)
+		local requestId = tostring(p.requestId or "")
+		local row = Instance.new("Frame")
+		row.LayoutOrder = 2
+		row.Size = UDim2.new(1, 0, 0, 28)
+		row.BackgroundTransparency = 1
+		row.Parent = bubble
+		local function decide(behavior: string, label: string)
+			for _, child in row:GetChildren() do
+				if child:IsA("TextButton") then
+					child.Active = false
+					child.AutoButtonColor = false
+				end
+			end
+			task.spawn(function()
+				local ok, problem = postChat({ kind = "verdict", requestId = requestId, behavior = behavior })
+				text.Text ..= if ok
+					then "\n→ " .. label
+					else "\n→ não foi possível responder: " .. tostring(problem)
+			end)
+		end
+		local allow = Instance.new("TextButton")
+		allow.Size = UDim2.new(0.5, -3, 1, 0)
+		allow.BackgroundColor3 = Color3.fromRGB(50, 130, 60)
+		allow.TextColor3 = Color3.new(1, 1, 1)
+		allow.Font = Enum.Font.SourceSansBold
+		allow.TextSize = 15
+		allow.Text = "Permitir"
+		allow.Parent = row
+		allow.MouseButton1Click:Connect(function()
+			decide("allow", "Permitido")
+		end)
+		local deny = allow:Clone()
+		deny.Position = UDim2.new(0.5, 3, 0, 0)
+		deny.BackgroundColor3 = Color3.fromRGB(160, 60, 60)
+		deny.Text = "Negar"
+		deny.Parent = row
+		deny.MouseButton1Click:Connect(function()
+			decide("deny", "Negado")
+		end)
+		scrollToEnd()
+	end
+
+	handlers.chat_append = function(p)
+		if p.kind == "claude" then
+			lastClaudeAt = os.clock()
+			addMessage("claude", tostring(p.text or ""))
+		elseif p.kind == "permission" then
+			lastClaudeAt = os.clock()
+			addPermission(p)
+		else
+			error("chat_append: kind desconhecido")
+		end
+		return { ok = true }
+	end
+
+	addMessage("system", "Chat do AI Game Builder. Abra o Claude Code com `npm run chat` e escreva aqui.")
+
+	chatToolbarButton.Click:Connect(function()
+		chatWidget.Enabled = not chatWidget.Enabled
+	end)
+end -- chat
 
 connectButton.Click:Connect(function()
 	setConnected(not running)

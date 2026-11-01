@@ -2,10 +2,12 @@ import { dirname, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { StudioBridge } from "./bridge/server.js";
 import type { ProjectStore } from "./project/store.js";
+import { CHANNEL_CAPABILITIES, ChatChannel } from "./chat.js";
 import { WORKFLOW, registerPrompts } from "./prompts.js";
 import { slimToolList } from "./slim.js";
 import { registerHelpTool } from "./tools/help.js";
 import { registerHistoryTool } from "./tools/history.js";
+import { registerChatTool } from "./tools/chat.js";
 import { registerKitTools } from "./tools/kits.js";
 import { registerProjectTools } from "./tools/project.js";
 import { registerStudioTools } from "./tools/studio.js";
@@ -30,8 +32,10 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: WORKFLOW },
+    { instructions: WORKFLOW, capabilities: CHANNEL_CAPABILITIES },
   );
+  const chat = new ChatChannel(server, bridge);
+  bridge.onChat = chat.handle;
   registerStudioTools(server, bridge);
   registerProjectTools(server, store);
   registerKitTools(server, bridge, store, opts.kitsDir);
@@ -41,6 +45,7 @@ export function createMcpServer(
   registerWorldTools(server, bridge);
   registerAssetTool(server, bridge, opts.fetchJson);
   registerTemplateTool(server, bridge, store, opts.kitsDir);
+  registerChatTool(server, chat);
   registerHelpTool(server);
   registerPrompts(server);
   slimToolList(server);

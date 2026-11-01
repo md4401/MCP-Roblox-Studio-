@@ -17,7 +17,8 @@ Economia de tokens (sem perder qualidade):
   trabalho grande: studio_pull_scripts + ferramentas de arquivo + studio_push_scripts.
 - Leia só o necessário (project_get_context com sections/role, kit_list(name)); não releia o que já está no contexto.
 - Detalhes de formatos e APIs: studio_help.
-Mensagens ao usuário curtas.`;
+Mensagens ao usuário curtas.
+Chat do Studio: mensagens <channel> vêm do painel de chat; responda sempre com studio_chat_reply, curto.`;
 
 export function registerPrompts(server: McpServer): void {
   server.registerPrompt(
