@@ -356,8 +356,21 @@ Os passos 1 e 4 da [instalação](#instalação-passo-a-passo) precisam estar fe
    **I am using this for local development** (o recurso está em testes, então canais próprios usam
    `--dangerously-load-development-channels`; o script já passa a opção certa).
 2. No Studio, conecte o plugin e abra **Plugins → AI Game Builder → Chat** (painel **AI Chat**).
-3. Escreva e envie (**Enter** envia, **Shift+Enter** quebra a linha). A caixa **Incluir seleção** manda junto
-   as peças que você selecionou — por exemplo, selecione uma torre e escreva *"deixa isso maior"*.
+3. Escreva e envie (**Enter** envia, **Shift+Enter** quebra a linha; **↑** e **↓** repetem as mensagens enviadas).
+   O botão **Seleção** manda junto as peças que você selecionou — por exemplo, selecione uma torre e escreva *"deixa
+   isso maior"*.
+
+**O que o painel mostra:**
+
+- **Barra de status ao vivo:** *Desconectado* · *Aguardando o servidor* · *Claude pensando…* · *Trabalhando: construindo
+  (12 ações)* (o que o Claude está fazendo no Studio, em português) · *Respondeu* · *Pronto*.
+- **Respostas com formatação:** negrito, itálico, `código`, blocos de código, listas e títulos (o texto é escapado:
+  nada vira marcação do Studio). **Copiar** abaixo da resposta troca o balão por um texto selecionável (Ctrl+C).
+- **Atalhos:** *Testar jogo* (teste automático com prints), *Tirar print*, *Ver mapa* e *Desfazer*.
+- **Tema claro/escuro:** as cores seguem o tema do Studio. Balões com nome e hora; a caixa de texto cresce.
+- **Histórico:** as últimas 40 mensagens ficam salvas entre sessões do Studio (**Limpar** apaga).
+- **Aviso com o painel fechado:** o título vira **AI Chat •** e o botão da barra acende quando chega uma resposta;
+  **Abrir ao responder** abre o painel sozinho. Pedidos de permissão sempre abrem o painel.
 
 **Permissões:** quando o Claude Code pede permissão para uma ação (rodar um comando, editar um arquivo), o
 pedido aparece no painel com os botões **Permitir** e **Negar**; responder no terminal também funciona, vale
@@ -368,8 +381,8 @@ a primeira resposta. Só o Studio conectado a este servidor consegue enviar mens
 - O terminal com o Claude Code precisa ficar **aberto** (pode ficar minimizado): é ele que recebe as mensagens.
 - Exige login com conta claude.ai ou chave de API do Console. Em planos Team/Enterprise, um administrador
   precisa ativar os channels; Amazon Bedrock, Google Cloud e Microsoft Foundry não têm channels.
-- O recurso pode mudar enquanto estiver em testes. O histórico do painel fica só na memória (some ao fechar o
-  Studio); o histórico de verdade fica na sessão do Claude Code.
+- O recurso pode mudar enquanto estiver em testes. O painel guarda só as últimas 40 mensagens; o histórico completo
+  fica na sessão do Claude Code.
 - O terminal mostra só "enviado" quando o Claude responde; o texto da resposta aparece no Studio.
 - Mensagens de até 4.000 caracteres, no máximo uma por segundo.
 
@@ -491,13 +504,15 @@ Exemplo de `studio_build`:
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`), captura a tela e devolve a **imagem**; `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
+| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`), captura e devolve a **imagem**; `screen`: captura **como está agora**, sem mexer na câmera (para quando você mesmo está jogando); `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
 
-A captura de tela é **opcional e desligada por padrão**: ela pega a tela inteira onde o Studio está, então só
-funciona depois que você liga **Capturas de tela pela IA** no painel do plugin. A câmera volta à posição
-anterior depois da captura. Usa `screencapture`/`sips` no macOS, PowerShell no Windows e `import`
-(ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduzida para no máximo 1280 px. O modo `map` não
-precisa de permissão e é bem mais barato em tokens.
+A captura de tela é **opcional e desligada por padrão**: só funciona depois que você liga **Capturas de tela pela
+IA** no painel do plugin. Antes de capturar, o servidor **traz o Roblox Studio para a frente** (senão o print sairia do
+terminal que está por cima) e, no **Windows, captura só a janela do Studio** (se não achar a janela, cai para a tela
+principal); no macOS captura a tela principal depois de ativar o Studio. O Studio não pode estar minimizado. A câmera
+volta à posição anterior depois do `screenshot`. Usa PowerShell no Windows, `screencapture`/`sips` + `osascript` no
+macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduzida para no máximo 1280 px e salva em
+`.roblox-ai/screenshots/` (os 60 mais novos). O modo `map` não precisa de permissão e é bem mais barato em tokens.
 
 ### Mundo
 
@@ -553,8 +568,8 @@ As verificações são corpos de função Luau que recebem `ctx`:
 
 | Lado | `ctx` |
 | --- | --- |
-| Servidor | `player`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)` |
-| Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log` |
+| Servidor | `player`, `players`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)`, `mark(nome)`, `timeLeft()`, `errorCount()`, `equip(nome?)`, `prompt(alvo)`, `act(op, dados?)`, `report(chave, valor)` |
+| Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log`, `prompt(alvo)`, `activate()`, `jump()`, `camera(posição, olharPara)` |
 
 Com `players` de 2 a 8, o teste usa `ExecuteMultiplayerTestAsync` (servidor local com vários clientes): o
 servidor espera todos entrarem, `ctx.players` lista os jogadores e as verificações de cliente rodam em cada
@@ -564,6 +579,46 @@ Requer uma versão recente do Studio (com `StudioTestService`). O teste tem um l
 `durationSeconds + 75` s: se o Studio não encerrar o Play sozinho (há relatos de `EndTest` ignorado em
 algumas versões), a ferramenta avisa e é preciso clicar em **Stop**. Por segurança, os parâmetros vão numa
 instância injetada em vez de `GetTestArgs`, que tem relatos de devolver `nil`.
+
+### Testar o jogo e tirar prints
+
+Além das verificações em Luau, o Claude consegue **ver o jogo rodando** e **testá-lo sozinho**:
+
+| Quero… | Como | O que volta |
+| --- | --- | --- |
+| Prints do jogo durante o teste | `studio_run_playtest` com `screenshots: [10, 15, 20]` (segundos desde o envio; o Play leva ~6–12 s para abrir) | até 6 imagens do que o jogador vê, salvas em `.roblox-ai/screenshots/` |
+| Teste automático | `studio_run_playtest` com `explore: true` (duração padrão 45 s) | relatório do que foi visitado e do que mudou + 5 prints |
+| Ver a minha tela agora | `studio_view` com `mode: "screen"` | imagem da janela do Studio como está |
+
+**Teste automático (`explore`):** o jogador nasce, e o teste procura peças com as tags dos kits (`Checkpoint`,
+`ObjetivoMissao`, `PontoDeVenda`, `Coletavel`, `Recurso`, `OvoPet`, `NPCDialogo`, `SpawnRoubo`, `Inimigo`) e todo
+`ProximityPrompt`, visita até 10 (no máximo 2 de cada família, do mais perto ao mais longe), **age em cada um**
+(anda até lá, aperta o prompt, toca o checkpoint, equipa uma Tool e usa) e mostra o que mudou (placar, atributos,
+vida) e os erros novos. As suas `serverChecks` rodam antes. Exemplo do relatório:
+
+```
+Exploração: chegou a 4/5 alvos
+- Checkpoint1 (toque): chegou · placar Estágio 0→1
+- PontoDeVenda (toque): chegou
+- Ovo (prompt): chegou · ação sem efeito · o prompt não disparou (fora de alcance, desabilitado…)
+Prints (a hora do print é cruzada com a linha do tempo do teste):
+- print 1 · ≈ 4 s do Play · indo até Checkpoint1 (toque) — .roblox-ai/screenshots/playtest-1-….png
+```
+
+**Como o print combina com o teste:** o Studio só devolve o resultado no fim do teste, então não há como o plugin
+avisar "o Play começou". Em vez de adivinhar atrasos, o teste grava a hora de cada passo e o servidor grava a hora de
+cada print; no fim os dois são cruzados ("print 2 ≈ 14 s do Play, perto de PontoDeVenda"). Se um print saiu antes do
+jogo abrir, o relatório diz.
+
+**Ações do jogador nas suas verificações (experimental):** servidor — `ctx.mark(nome)`, `ctx.timeLeft()`,
+`ctx.equip(nomeDaTool?)`, `ctx.prompt(alvo)` (segura o ProximityPrompt e confirma pelo `Triggered`),
+`ctx.act("activate" | "jump" | "camera", …)`; cliente — `ctx.prompt`, `ctx.activate()`, `ctx.jump()`, `ctx.camera(posição,
+olharPara)`. **Não dá para clicar botões de interface** (o Roblox bloqueia a entrada simulada): use `ctx.invoke`/`ctx.fire`
+e prints para ver a interface.
+
+**Cuidados:** exige **Capturas de tela pela IA** ligado e o Studio visível (ele vai para a frente a cada print);
+com vários jogadores (`players` > 1) só a janela principal é capturada. As ações do jogador usam APIs do Roblox que
+variam por jogo; o relatório diz o que não funcionou em vez de esconder.
 
 ### Scripts no disco
 
@@ -697,6 +752,9 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 | Mensagem de plugin/protocolo desatualizado | Rode `npm.cmd run build` e `npm.cmd run install-plugin`, depois reinicie o Studio ou reconecte |
 | "Desconectado: outra janela do Studio assumiu" | Só uma janela fica conectada; clique em Conectar na janela que quer usar |
 | Captura de tela falha | Ligue **Capturas de tela pela IA** no Painel; no Linux instale `imagemagick` ou `gnome-screenshot` |
+| O print sai do terminal / de outra janela | Deixe o Studio aberto e **não minimizado**: o servidor o traz para a frente antes de capturar. Se ainda sair errado, atualize o plugin (`npm.cmd run install-plugin`) |
+| O print mostra o jogo ainda carregando | O Play leva 6–12 s para abrir: peça `screenshots` mais tarde (ex.: `[12, 18]`); o relatório diz "antes do jogo abrir" quando isso acontece |
+| `explore` diz "o prompt não disparou" / "ação sem efeito" | Ações de jogador são experimentais: o prompt pode estar fora de alcance, desabilitado ou bloqueado por uma regra do jogo; confira o print e o Output |
 | Chat sem resposta | O Claude Code foi aberto com `npm.cmd run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio))? O terminal está aberto? Em Team/Enterprise, um admin precisa ativar channels |
 | Chat diz "plugin antigo" ou "servidor não tem o chat" | Rode `npm.cmd run build` e `npm.cmd run install-plugin` e reconecte |
 | Pedido de permissão não aparece no painel | Ele sempre aparece no terminal; no painel só se o chat estiver ligado e o Studio conectado |
@@ -749,7 +807,8 @@ scripts/                 install-plugin.mjs, install-agents.mjs
   `Host` diferente de localhost.
 - `studio_run_luau` executa código arbitrário no Studio com permissões de plugin. Revise as ações do
   agente e mantenha o lugar versionado/salvo.
-- Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão).
+- Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão); no Windows capturam só a janela
+  do Studio e ficam em `.roblox-ai/screenshots/` (apague quando quiser).
 - Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).
 - O chat só aceita mensagens da sessão do Studio conectada (identificador aleatório), com limite de tamanho e
   de frequência; um pedido de permissão só é liberado com um identificador que o próprio Claude Code emitiu.
@@ -758,4 +817,4 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 
 - Mais kits (times, veículos, construção, tycoon) e mais templates (corrida, terror).
 - Simulação de entradas no playtest (teclas e cliques) e comparação de capturas antes/depois.
-- Testar no Studio real a captura de tela no Windows/Linux e o playtest multiplayer em várias versões.
+- Testar no Studio real a captura da janela (Windows/macOS), o teste automático e o playtest multiplayer em várias versões.

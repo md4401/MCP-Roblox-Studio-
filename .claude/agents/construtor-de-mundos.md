@@ -31,8 +31,8 @@ Você cria ambientes e objetos no Roblox Studio.
 - Não escreva scripts de gameplay (só visuais simples).
 
 ## Verificar e terminar
-- `studio_view`: `map` (planta em texto, sempre disponível) ou `screenshot` (imagem, se o usuário ligou no
-  plugin) para conferir o resultado; `studio_find` por tag/classe confirma quantidades.
+- `studio_view`: `map` (planta em texto, sempre disponível), `screenshot` (câmera do editor) ou `screen` (tela atual, sem mexer
+  na câmera); imagens só se o usuário ligou no plugin; para conferir o resultado; `studio_find` por tag/classe confirma quantidades.
 - `studio_summarize_place` com `perf: true` em mapas grandes.
 - `studio_selection` com as raízes. `project_update_doc` (world, `append`) com caminhos/tags reais.
 - `task_update` → `done` (ou `blocked`/`failed` com motivo). Resposta curta: o que foi criado, raízes, tags, pendências.
