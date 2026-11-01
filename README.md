@@ -36,7 +36,7 @@ Claude Code ──stdio (MCP)──> servidor Node ──HTTP 127.0.0.1:44877─
 
 ## Início rápido
 
-Já tem Node.js 20+, Git, o [Claude Code](https://code.claude.com/docs/en/quickstart) (com login) e o Roblox Studio?
+Já tem Node.js (22 LTS recomendado; funciona a partir do 20), Git, o [Claude Code](https://code.claude.com/docs/en/quickstart) (com login) e o Roblox Studio?
 
 **Windows (PowerShell)** — um comando por linha, esperando cada um terminar:
 
@@ -79,11 +79,12 @@ Os exemplos usam o **Windows PowerShell**; onde o macOS é diferente, está indi
 
 | Você precisa de | Como conferir | Como instalar no Windows |
 | --- | --- | --- |
-| **Node.js 20+** (para desenvolver o projeto: 22.12+) | `node -v` mostra `v20` ou maior | `winget install OpenJS.NodeJS.LTS` ou o instalador LTS de [nodejs.org](https://nodejs.org) |
+| **Node.js 22 LTS** (recomendado; o servidor funciona a partir do Node 20) | `node -v` mostra `v22` ou maior (`v20` também serve) | `winget install OpenJS.NodeJS.LTS` ou o instalador LTS de [nodejs.org](https://nodejs.org) |
 | **Git** (ou baixe o ZIP, veja o passo 1) | `git --version` | `winget install Git.Git` ou [git-scm.com](https://git-scm.com/downloads/win) |
 | **Claude Code**, com login | `claude --version` | `irm https://claude.ai/install.ps1 \| iex` (PowerShell) ou `winget install Anthropic.ClaudeCode`; depois rode `claude` e faça o login no navegador |
 | **Roblox Studio** | abre e carrega um lugar | [create.roblox.com](https://create.roblox.com) |
 
+- No **Node 20**, o `npm install` mostra um aviso `npm warn EBADENGINE … vitest` (a ferramenta de testes pede o Node 22): pode ignorar, o build e o servidor funcionam normalmente. No Node 22 ou mais novo o aviso não aparece.
 - O Claude Code exige um plano pago (Pro, Max, Team ou Enterprise) ou uma chave de API do Console; o plano grátis do claude.ai não inclui.
 - **Sem terminal?** Em vez do `claude`, dá para usar o **app de desktop** do Claude (aba Code): veja o [passo 4 (alternativa)](#passo-4-alternativa--usar-o-app-claude-code-sem-terminal). O Node.js continua necessário.
 - O Git para Windows é opcional para o Claude Code, mas é o que usamos para baixar este projeto.
@@ -113,8 +114,9 @@ npm.cmd install
 npm.cmd run build
 ```
 
-✅ **Deu certo se** o `npm.cmd install` termina com algo como `added … packages`, o `npm.cmd run build` não mostra
-erros, e este comando responde `True`:
+✅ **Deu certo se** o `npm.cmd install` termina com algo como `added … packages … found 0 vulnerabilities`, o
+`npm.cmd run build` não mostra erros, e este comando responde `True`. São **normais** e podem ser ignorados: o aviso
+`npm notice New major version of npm available` e, no Node 20, o `EBADENGINE` do vitest.
 
 ```powershell
 Test-Path dist\index.js
@@ -176,7 +178,7 @@ Não está na pasta do projeto? Escreva o caminho completo:
 - Para mudar a porta, coloque `-e` **depois** do nome (antes do `--`):
   `claude mcp add --scope user roblox-ai-game-builder -e RAGB_PORT=45000 -- node "…"`. O `-e` logo antes do nome
   faz o Claude Code confundir o nome com uma variável.
-- Alternativa: copie o `.mcp.json` deste repositório para a pasta do seu jogo e ajuste o caminho do `dist/index.js`.
+- Sem o comando `claude mcp add` (por exemplo, no app de desktop): use um arquivo `.mcp.json` na pasta do jogo — veja o [passo 4 (alternativa)](#passo-4-alternativa--usar-o-app-claude-code-sem-terminal). O `.mcp.json` que vem neste repositório é só um modelo (usa caminho relativo e só funciona dentro da pasta do projeto).
 
 Variáveis de ambiente opcionais do servidor:
 
@@ -225,9 +227,9 @@ Prefere o **app de desktop** do Claude (aba **Code**) em vez do terminal? Dá pa
    *"verifique a conexão com o Studio"*.
 
 **Como fica:** a memória do jogo (`.roblox-ai\`) e os scripts (`studio-src\`) são criados na pasta do jogo.
-Alternativa global (vale para todas as pastas): no app, **Settings → Developer → Edit Config** abre o
-`claude_desktop_config.json`; ponha o mesmo bloco `mcpServers` lá (nesse caso defina `RAGB_PROJECT_DIR` em `env`,
-senão a memória não vai para a pasta do jogo).
+O app também lê servidores do `claude_desktop_config.json` (o arquivo de configuração do app de chat do Claude) e do
+`~/.claude.json`, mas o `.mcp.json` na pasta do jogo é o jeito mais simples e o que recomendamos: o servidor sobe
+dentro da pasta do jogo e a memória fica nela.
 
 **Limitações do app:**
 
@@ -254,8 +256,10 @@ senão a memória não vai para a pasta do jogo).
 4. Clique em **Painel** para ver o estado.
 
 ✅ **Deu certo se** o painel mostra **Conectado (porta 44877)** e o botão **Conectar** fica aceso.
-Se aparecer *"requisições HTTP bloqueadas"*, você negou o acesso: em **Plugins → Manage Plugins** (gerenciar
-plugins) libere o acesso HTTP do *AI Game Builder* a `127.0.0.1` (o nome do menu varia com a versão do Studio) e clique em Conectar de novo.
+Se aparecer *"requisições HTTP bloqueadas"*, o acesso a `127.0.0.1` foi negado. Ajuste a permissão do plugin
+*AI Game Builder* nas configurações de plugins do Studio (o lugar e o nome do menu variam conforme a versão do Studio)
+e clique em **Conectar** de novo. Se não encontrar essa opção, reinstale o plugin (`npm.cmd run install-plugin`),
+feche o Studio por completo e abra de novo.
 
 Só **uma janela do Studio** fica conectada por vez: ao conectar outra, a anterior é desconectada (o painel dela
 avisa). A porta padrão é diferente da do MCP oficial da Roblox, então os dois podem rodar juntos.
@@ -689,7 +693,7 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 | O chat diz *"Ainda sem servidor"* ou *"plugin desconectado"* | Mesma causa: Claude Code fechado ou plugin desconectado. Abra o Claude Code e confira se o **Painel** mostra *Conectado* antes de escrever no chat |
 | `studio_status` diz que o Studio não está conectado | No Studio, aba Plugins → **Conectar**; confira a porta no **Painel** (padrão `44877`) |
 | "A porta 44877 já está em uso" | Outra instância do servidor está aberta (outro Claude Code?). Feche-a, ou veja quem usa a porta no PowerShell com `netstat -ano \| findstr 44877` e encerre com `taskkill /PID <número> /F`; outra saída é usar `RAGB_PORT` e ajustar a porta no plugin |
-| O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso HTTP a localhost para o plugin quando o Studio perguntar (o painel mostra "requisições HTTP bloqueadas" se negado) |
+| O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso quando o Studio perguntar. Se negou, ajuste a permissão do plugin nas configurações de plugins do Studio (o painel mostra "requisições HTTP bloqueadas" se negado) |
 | Mensagem de plugin/protocolo desatualizado | Rode `npm.cmd run build` e `npm.cmd run install-plugin`, depois reinicie o Studio ou reconecte |
 | "Desconectado: outra janela do Studio assumiu" | Só uma janela fica conectada; clique em Conectar na janela que quer usar |
 | Captura de tela falha | Ligue **Capturas de tela pela IA** no Painel; no Linux instale `imagemagick` ou `gnome-screenshot` |
