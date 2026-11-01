@@ -2202,6 +2202,9 @@ handlers.run_playtest = function(p)
 		if type(p.serverChecks) == "string" then
 			newScript("ModuleScript", "Checks", p.serverChecks, serverFolder)
 		end
+		if p.explore == true and type(p.harness.explore) == "string" then
+			newScript("ModuleScript", "Explore", p.harness.explore, serverFolder)
+		end
 
 		local sharedFolder = Instance.new("Folder")
 		sharedFolder.Name = PLAYTEST_FOLDER
@@ -2211,11 +2214,16 @@ handlers.run_playtest = function(p)
 			durationSeconds = p.durationSeconds or 10,
 			hasClientChecks = type(p.clientChecks) == "string",
 			players = math.clamp(p.players or 1, 1, 8),
+			explore = p.explore == true,
 		})
 		argsValue.Parent = sharedFolder
 		local reportEvent = Instance.new("RemoteEvent")
 		reportEvent.Name = "Report"
 		reportEvent.Parent = sharedFolder
+		-- Servidor -> cliente: ações do jogador pedidas pelo teste (apertar prompt, usar Tool, pular, câmera).
+		local actEvent = Instance.new("RemoteEvent")
+		actEvent.Name = "Act"
+		actEvent.Parent = sharedFolder
 		if type(p.clientChecks) == "string" then
 			newScript("ModuleScript", "ClientChecks", p.clientChecks, sharedFolder)
 		end
@@ -2274,6 +2282,11 @@ handlers.run_playtest = function(p)
 		error("resultado do playtest ilegível: " .. tostring(result), 0)
 	end
 	return result
+end
+
+-- O servidor pergunta antes de capturar a tela (durante o playtest, em "studio_view screen"...).
+handlers.screenshot_check = function()
+	return { allowed = plugin:GetSetting("RAGB_AllowScreenshots") == true }
 end
 
 handlers.stop_simulation = function()
@@ -2727,7 +2740,7 @@ refreshUi = function()
 	ui.activity.Text = ("Comandos: %d · último: %s"):format(commandCount, lastActivity)
 	local allowShots = plugin:GetSetting("RAGB_AllowScreenshots") == true
 	ui.screenshots.Text = if allowShots
-		then "Capturas de tela pela IA: PERMITIDAS (clique para bloquear)"
+		then "Capturas de tela pela IA: PERMITIDAS — só a janela do Studio (clique para bloquear)"
 		else "Capturas de tela pela IA: bloqueadas (clique para permitir)"
 	ui.screenshots.BackgroundColor3 = if allowShots then Color3.fromRGB(60, 120, 60) else Color3.fromRGB(70, 70, 70)
 	connectButton:SetActive(running)

@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { StudioBridge } from "../bridge/server.js";
-import { takeScreenshot } from "../screenshot.js";
+import { SCREENSHOT_BLOCKED, saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
 import { safe, text } from "./util.js";
 
 export interface MapSample {
@@ -95,17 +95,31 @@ export function renderMap(m: MapSample): string {
   ].join("\n");
 }
 
+/** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
+export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
+  let allowed: boolean;
+  try {
+    allowed = ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/desconhecido/.test(message)) throw new Error("o plugin do Studio é antigo e não tem esta função: rode npm run install-plugin e reabra o Studio");
+    throw err;
+  }
+  if (!allowed) throw new Error(SCREENSHOT_BLOCKED);
+}
+
 export function registerViewTool(
   server: McpServer,
   bridge: StudioBridge,
-  capture: () => Promise<string> = takeScreenshot,
+  capture: CaptureFn = takeScreenshot,
+  shotsDir?: string,
 ): void {
   server.registerTool(
     "studio_view",
     {
-      description: "Ver o lugar: screenshot (imagem), map (mapa de cima em texto) ou focus (câmera). studio_help ver.",
+      description: "Ver o lugar: screenshot (câmera), screen (tela atual), map (texto) ou focus. studio_help ver.",
       inputSchema: {
-        mode: z.enum(["screenshot", "map", "focus"]),
+        mode: z.enum(["screenshot", "screen", "map", "focus"]),
         target: z.string().optional(),
         position: z.array(z.number()).length(3).optional(),
         angle: z.enum(["iso", "top", "front"]).default("iso"),
@@ -124,6 +138,20 @@ export function registerViewTool(
         })) as MapSample;
         return text(renderMap(sample));
       }
+      if (args.mode === "screen") {
+        await ensureScreenshotsAllowed(bridge);
+        const data = await capture({ focus: true });
+        const file = shotsDir ? await saveScreenshot(shotsDir, "tela", data) : undefined;
+        return {
+          content: [
+            { type: "image", data, mimeType: "image/png" },
+            {
+              type: "text",
+              text: `Captura da janela do Studio como está agora (sem mexer na câmera).${file ? ` Arquivo: ${file}` : ""}`,
+            },
+          ],
+        };
+      }
       const framing = { target: args.target, position: args.position, angle: args.angle };
       const prepared = (await bridge.call("view_prepare", {
         ...framing,
@@ -132,11 +160,15 @@ export function registerViewTool(
       const where = `câmera em ${args.target ?? JSON.stringify(args.position)} (${args.angle}, distância ${prepared.distance})`;
       if (args.mode === "focus") return text(`Câmera apontada: ${where}.`);
       try {
-        const data = await capture();
+        const data = await capture({ focus: true });
+        const file = shotsDir ? await saveScreenshot(shotsDir, "vista", data) : undefined;
         return {
           content: [
             { type: "image", data, mimeType: "image/png" },
-            { type: "text", text: `Captura da tela com a ${where}. A câmera voltou à posição anterior.` },
+            {
+              type: "text",
+              text: `Captura da tela com a ${where}. A câmera voltou à posição anterior.${file ? ` Arquivo: ${file}` : ""}`,
+            },
           ],
         };
       } finally {

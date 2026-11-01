@@ -4,6 +4,7 @@ import type { StudioBridge } from "./bridge/server.js";
 import type { ProjectStore } from "./project/store.js";
 import { CHANNEL_CAPABILITIES, ChatChannel } from "./chat.js";
 import { WORKFLOW, registerPrompts } from "./prompts.js";
+import type { CaptureFn } from "./screenshot.js";
 import { slimToolList } from "./slim.js";
 import { registerHelpTool } from "./tools/help.js";
 import { registerHistoryTool } from "./tools/history.js";
@@ -26,7 +27,7 @@ export function createMcpServer(
   opts: {
     kitsDir?: string;
     scriptsDir?: string;
-    captureScreen?: () => Promise<string>;
+    captureScreen?: CaptureFn;
     fetchJson?: (url: string) => Promise<unknown>;
   } = {},
 ): McpServer {
@@ -36,12 +37,12 @@ export function createMcpServer(
   );
   const chat = new ChatChannel(server, bridge);
   bridge.onChat = chat.handle;
-  registerStudioTools(server, bridge);
+  registerStudioTools(server, bridge, opts.captureScreen, join(store.dir, "screenshots"));
   registerProjectTools(server, store);
   registerKitTools(server, bridge, store, opts.kitsDir);
   registerSyncTools(server, bridge, opts.scriptsDir ?? join(dirname(store.dir), "studio-src"));
   registerHistoryTool(server, bridge);
-  registerViewTool(server, bridge, opts.captureScreen);
+  registerViewTool(server, bridge, opts.captureScreen, join(store.dir, "screenshots"));
   registerWorldTools(server, bridge);
   registerAssetTool(server, bridge, opts.fetchJson);
   registerTemplateTool(server, bridge, store, opts.kitsDir);

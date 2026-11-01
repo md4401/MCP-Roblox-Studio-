@@ -1,8 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { PROTOCOL_VERSION } from "../bridge/protocol.js";
 import type { StudioBridge } from "../bridge/server.js";
 import { loadHarness, wrapChecks } from "../harness.js";
+import { ShotScheduler, describeShot, planShotTimes } from "../playtestShots.js";
+import { saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
 import { SERVER_VERSION } from "../version.js";
 import {
   formatBuild,
@@ -28,6 +31,7 @@ import {
 } from "./format.js";
 import { formatPerf, type PerfData } from "./perf.js";
 import { json, safe, text } from "./util.js";
+import { ensureScreenshotsAllowed } from "./view.js";
 
 // Descrições curtas: o detalhe fica em studio_help (custa tokens só quando usado).
 const path = z.string().describe('Caminho "Servico/Pasta/Nome" (studio_help caminhos)');
@@ -37,7 +41,12 @@ const scriptType = z.enum(["Script", "LocalScript", "ModuleScript"]);
 /** Scripts maiores que isto, lidos inteiros, vêm com a sugestão de ler por intervalo. */
 const LONG_SCRIPT_LINES = 300;
 
-export function registerStudioTools(server: McpServer, bridge: StudioBridge): void {
+export function registerStudioTools(
+  server: McpServer,
+  bridge: StudioBridge,
+  capture: CaptureFn = takeScreenshot,
+  shotsDir?: string,
+): void {
   const call = <T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
     bridge.call<T>(type, params, timeoutMs);
 
@@ -393,30 +402,56 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     {
       title: "Playtest com jogador",
       description:
-        "Modo Play com jogador: erros de servidor e cliente + verificações Luau com ctx (studio_help playtest).",
+        "Playtest com jogador: erros, verificações Luau (ctx), prints do jogo (screenshots) e teste automático (explore). studio_help playtest.",
       inputSchema: {
-        durationSeconds: z.number().min(2).max(120).default(10),
+        durationSeconds: z.number().min(2).max(180).optional(),
         players: z.number().int().min(1).max(8).default(1),
         serverChecks: z.string().optional(),
         clientChecks: z.string().optional(),
+        screenshots: z.array(z.number().min(0).max(240)).max(6).optional(),
+        explore: z.boolean().default(false),
         includeOutput: z.boolean().default(false).describe("Inclui prints, não só avisos/erros"),
       },
     },
-    safe(async ({ durationSeconds, players, serverChecks, clientChecks, includeOutput }) => {
-      const timeoutSeconds = durationSeconds + 75 + (players > 1 ? 45 : 0);
-      const result = await call<RunReport>(
-        "run_playtest",
-        {
-          harness: loadHarness(),
-          durationSeconds,
-          timeoutSeconds,
-          players,
-          ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
-          ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
-        },
-        (timeoutSeconds + 15) * 1000,
-      );
-      return text(formatRun(result, { includeOutput, title: "Playtest" }));
+    safe(async ({ durationSeconds, players, serverChecks, clientChecks, screenshots, explore, includeOutput }): Promise<CallToolResult> => {
+      const duration = durationSeconds ?? (explore ? 45 : 10);
+      const timeoutSeconds = duration + 75 + (players > 1 ? 45 : 0);
+      const times = planShotTimes(screenshots, explore, duration);
+      if (times.length) await ensureScreenshotsAllowed(bridge);
+      const scheduler = times.length ? new ShotScheduler(capture) : null;
+      scheduler?.start(times);
+      let result: RunReport;
+      let shots: Awaited<ReturnType<ShotScheduler["stop"]>> = [];
+      try {
+        const harness = loadHarness();
+        result = await call<RunReport>(
+          "run_playtest",
+          {
+            harness: { server: harness.server, client: harness.client, ...(explore ? { explore: harness.explore } : {}) },
+            durationSeconds: duration,
+            timeoutSeconds,
+            players,
+            explore,
+            ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
+            ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
+          },
+          (timeoutSeconds + 15) * 1000,
+        );
+      } finally {
+        shots = scheduler ? await scheduler.stop() : [];
+      }
+      const content: CallToolResult["content"] = [];
+      const lines: string[] = [formatRun(result, { includeOutput, title: "Playtest" })];
+      if (shots.length) {
+        lines.push("Prints (a hora do print é cruzada com a linha do tempo do teste):");
+        for (const shot of shots) {
+          const file =
+            shot.data && shotsDir ? await saveScreenshot(shotsDir, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
+          lines.push(`- ${describeShot(shot, result.startedWall, result.timeline ?? [], result.durationSeconds)}${file ? ` — ${file}` : ""}`);
+          if (shot.data) content.push({ type: "image", data: shot.data, mimeType: "image/png" });
+        }
+      }
+      return { content: [...content, { type: "text", text: lines.join("\n") }] };
     }),
   );
 

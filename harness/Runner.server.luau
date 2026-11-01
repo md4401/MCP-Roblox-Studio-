@@ -40,6 +40,12 @@ local checks = {}
 local notes = {}
 local clientChecksDone = 0
 local expectedPlayers = math.max(1, args.players or 1)
+-- Linha do tempo com hora de parede (ms): o servidor MCP cruza com a hora dos prints tirados do lado de fora.
+local startedWall = DateTime.now().UnixTimestampMillis
+local timeline = {}
+local extra = {}
+local actResults = {}
+local MAX_MARKS = 80
 
 local function elapsed(): number
 	return math.floor((os.clock() - startedAt) * 10 + 0.5) / 10
@@ -117,6 +123,10 @@ report.OnServerEvent:Connect(function(_player, kind, payload)
 		)
 	elseif kind == "check" then
 		addCheck("client", payload.name, payload.passed == true, payload.detail)
+	elseif kind == "act" then
+		if type(payload.id) == "number" then
+			actResults[payload.id] = payload
+		end
 	elseif kind == "checksDone" then
 		clientChecksDone += 1
 	end
@@ -141,6 +151,9 @@ local function finish()
 	end
 	local result = {
 		ok = #errors == 0 and failedChecks == 0,
+		startedWall = startedWall,
+		timeline = timeline,
+		explore = extra.explore,
 		durationSeconds = elapsed(),
 		players = #Players:GetPlayers(),
 		errorCount = #errors,
@@ -224,65 +237,176 @@ local function toPosition(target: any): Vector3
 	error("alvo inválido (use Vector3, {x,y,z}, uma peça/modelo ou um caminho)", 2)
 end
 
+local ctx = {}
+ctx.player = player
+ctx.players = Players:GetPlayers()
+ctx.character = player.Character
+ctx.humanoid = if player.Character then player.Character:FindFirstChildOfClass("Humanoid") else nil
+function ctx.check(name: any, condition: any, detail: any): boolean
+	addCheck("server", name, condition and true or false, detail)
+	return condition and true or false
+end
+function ctx.log(...: any)
+	local parts = {}
+	for i = 1, select("#", ...) do
+		parts[i] = tostring((select(i, ...)))
+	end
+	addOutput("server", "check", table.concat(parts, " "))
+end
+ctx.wait = task.wait
+ctx.find = resolvePath
+function ctx.teleport(target: any)
+	local current = player.Character
+	if current then
+		current:PivotTo(CFrame.new(toPosition(target)))
+	end
+end
+function ctx.moveTo(target: any, timeout: number?): boolean
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return false
+	end
+	local reached = false
+	local done = false
+	local connection = humanoid.MoveToFinished:Connect(function(success)
+		reached = success
+		done = true
+	end)
+	humanoid:MoveTo(toPosition(target))
+	local deadline = os.clock() + (timeout or 8)
+	while not done and os.clock() < deadline do
+		task.wait(0.1)
+	end
+	connection:Disconnect()
+	return reached
+end
+function ctx.touch(target: any)
+	ctx.teleport(target)
+	task.wait(0.5)
+end
+
+-- Marca um momento do teste (aparece na "linha do tempo" e é cruzado com os prints).
+function ctx.mark(label: any)
+	if #timeline < MAX_MARKS then
+		table.insert(timeline, { t = elapsed(), wall = DateTime.now().UnixTimestampMillis, label = tostring(label) })
+	end
+end
+function ctx.timeLeft(): number
+	return math.max(0, (args.durationSeconds or 10) - elapsed() - 1)
+end
+function ctx.errorCount(): number
+	return #errors
+end
+-- Guarda dados para o relatório (ex.: o resumo da exploração).
+function ctx.report(key: string, value: any)
+	extra[key] = value
+end
+
+-- Equipa uma Tool da mochila (a primeira, ou a de nome dado). Devolve false se não houver.
+function ctx.equip(name: string?): boolean
+	local current = player.Character
+	local humanoid = current and current:FindFirstChildOfClass("Humanoid")
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if not current or not humanoid then
+		return false
+	end
+	local tool = nil
+	if name then
+		tool = (backpack and backpack:FindFirstChild(name)) or current:FindFirstChild(name)
+	else
+		tool = (backpack and backpack:FindFirstChildWhichIsA("Tool")) or current:FindFirstChildWhichIsA("Tool")
+	end
+	if not tool or not tool:IsA("Tool") then
+		return false
+	end
+	if tool.Parent ~= current then
+		humanoid:EquipTool(tool)
+	end
+	return true
+end
+
+-- Ações do jogador executadas no cliente (o servidor pede, o Reporter faz): prompt, activate, jump, camera.
+-- Experimental: depende de APIs do cliente; o resultado diz quando algo não funcionou.
+local actEvent = shared:FindFirstChild("Act")
+local actSeq = 0
+function ctx.act(op: string, payload: any?, timeout: number?): (boolean, string?)
+	if not actEvent or not actEvent:IsA("RemoteEvent") then
+		return false, "o plugin é antigo e não criou o RemoteEvent Act: rode npm run install-plugin"
+	end
+	actSeq += 1
+	local id = actSeq
+	actEvent:FireClient(player, id, op, payload)
+	local result = waitFor(function()
+		return actResults[id]
+	end, timeout or 6)
+	if not result then
+		return false, "o cliente não respondeu"
+	end
+	return result.ok == true, if result.detail ~= nil then tostring(result.detail) else nil
+end
+
+local function findPrompt(target: any): ProximityPrompt?
+	local inst = target
+	if type(target) == "string" then
+		inst = resolvePath(target)
+	end
+	if typeof(inst) ~= "Instance" then
+		return nil
+	end
+	if inst:IsA("ProximityPrompt") then
+		return inst
+	end
+	return inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+end
+
+-- Aperta um ProximityPrompt como o jogador (segura o tempo do prompt). Devolve (disparou, motivo).
+function ctx.prompt(target: any): (boolean, string?)
+	local prompt = findPrompt(target)
+	if not prompt then
+		return false, "ProximityPrompt não encontrado"
+	end
+	local triggered = false
+	local connection = prompt.Triggered:Connect(function()
+		triggered = true
+	end)
+	local ok, detail = ctx.act("prompt", prompt, prompt.HoldDuration + 6)
+	if ok then
+		waitFor(function()
+			return if triggered then true else nil
+		end, 1.5)
+	end
+	connection:Disconnect()
+	if not ok then
+		return false, detail
+	end
+	if triggered then
+		return true, nil
+	end
+	return false, "o prompt não disparou (fora de alcance, desabilitado ou bloqueado por uma condição do jogo)"
+end
+
+-- Roda um módulo de verificações/exploração com o ctx; erros viram verificações que falham.
+local function runModule(label: string, moduleScript: Instance)
+	local okRequire, moduleFn = pcall(require, moduleScript)
+	if not okRequire then
+		addCheck("server", ("(erro ao carregar %s)"):format(label), false, moduleFn)
+		return
+	end
+	local okRun, err = pcall(moduleFn, ctx)
+	if not okRun then
+		addCheck("server", ("(erro em %s)"):format(label), false, err)
+	end
+end
+
 local serverChecks = script.Parent:FindFirstChild("Checks")
 if serverChecks then
-	local ctx = {}
-	ctx.player = player
-	ctx.players = Players:GetPlayers()
-	ctx.character = player.Character
-	ctx.humanoid = if player.Character then player.Character:FindFirstChildOfClass("Humanoid") else nil
-	function ctx.check(name: any, condition: any, detail: any): boolean
-		addCheck("server", name, condition and true or false, detail)
-		return condition and true or false
-	end
-	function ctx.log(...: any)
-		local parts = {}
-		for i = 1, select("#", ...) do
-			parts[i] = tostring((select(i, ...)))
-		end
-		addOutput("server", "check", table.concat(parts, " "))
-	end
-	ctx.wait = task.wait
-	ctx.find = resolvePath
-	function ctx.teleport(target: any)
-		local current = player.Character
-		if current then
-			current:PivotTo(CFrame.new(toPosition(target)))
-		end
-	end
-	function ctx.moveTo(target: any, timeout: number?): boolean
-		local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if not humanoid then
-			return false
-		end
-		local reached = false
-		local done = false
-		local connection = humanoid.MoveToFinished:Connect(function(success)
-			reached = success
-			done = true
-		end)
-		humanoid:MoveTo(toPosition(target))
-		local deadline = os.clock() + (timeout or 8)
-		while not done and os.clock() < deadline do
-			task.wait(0.1)
-		end
-		connection:Disconnect()
-		return reached
-	end
-	function ctx.touch(target: any)
-		ctx.teleport(target)
-		task.wait(0.5)
-	end
-
-	local okRequire, checkFn = pcall(require, serverChecks)
-	if not okRequire then
-		addCheck("server", "(erro ao carregar as verificações do servidor)", false, checkFn)
-	else
-		local okRun, err = pcall(checkFn, ctx)
-		if not okRun then
-			addCheck("server", "(erro nas verificações do servidor)", false, err)
-		end
-	end
+	runModule("verificações do servidor", serverChecks)
+end
+local explorer = if args.explore then script.Parent:FindFirstChild("Explore") else nil
+if explorer then
+	ctx.mark("início da exploração")
+	runModule("exploração automática", explorer)
+	ctx.mark("fim da exploração")
 end
 
 -- Observa o jogo pelo tempo restante.
