@@ -85,6 +85,7 @@ Os exemplos usam o **Windows PowerShell**; onde o macOS é diferente, está indi
 | **Roblox Studio** | abre e carrega um lugar | [create.roblox.com](https://create.roblox.com) |
 
 - O Claude Code exige um plano pago (Pro, Max, Team ou Enterprise) ou uma chave de API do Console; o plano grátis do claude.ai não inclui.
+- **Sem terminal?** Em vez do `claude`, dá para usar o **app de desktop** do Claude (aba Code): veja o [passo 4 (alternativa)](#passo-4-alternativa--usar-o-app-claude-code-sem-terminal). O Node.js continua necessário.
 - O Git para Windows é opcional para o Claude Code, mas é o que usamos para baixar este projeto.
 - No macOS: `brew install node git` e `brew install --cask claude-code` (ou `curl -fsSL https://claude.ai/install.sh | bash`).
 - O plugin só existe para **Windows e macOS** (é o que o Roblox Studio suporta). No Linux dá para desenvolver e
@@ -189,14 +190,64 @@ Variáveis de ambiente opcionais do servidor:
 `Failed to connect`, o caminho está errado ou faltou o `npm.cmd run build`. Para registrar de novo, rode
 `claude mcp remove roblox-ai-game-builder --scope user` e repita o comando.
 
+### Passo 4 (alternativa) — usar o app Claude Code, sem terminal
+
+Prefere o **app de desktop** do Claude (aba **Code**) em vez do terminal? Dá para usar. O app **não precisa do
+`claude` no PowerShell** nem do `claude mcp add`: ele lê o mesmo tipo de configuração de MCP do terminal
+(`.mcp.json`), e o Node.js que você já instalou basta para o nosso servidor.
+
+1. Instale o app: [Windows (x64)](https://claude.ai/api/desktop/win32/x64/setup/latest/redirect) (ARM64: baixe pela
+   [página de download](https://claude.com/download)) ou macOS, e entre com a sua conta. A aba **Code** exige plano pago (Pro, Max, Team ou Enterprise).
+2. Crie a **pasta do jogo** (por exemplo `C:\Users\você\Documents\meu-jogo`).
+3. Dentro dela, crie um arquivo chamado `.mcp.json` (com o ponto no começo) com o caminho **completo** do
+   `dist/index.js`, **com barras normais** (`/`, assim não precisa dobrar as barras invertidas). No PowerShell, dentro da pasta do jogo:
+
+   ```powershell
+   cd "C:\Users\você\Documents\meu-jogo"
+   $json = @'
+   {
+     "mcpServers": {
+       "roblox-ai-game-builder": {
+         "command": "node",
+         "args": ["C:/Users/você/Documents/mcp-roblox-studio-/dist/index.js"]
+       }
+     }
+   }
+   '@
+   [System.IO.File]::WriteAllText("$PWD\.mcp.json", $json, (New-Object System.Text.UTF8Encoding $false))
+   ```
+
+   (Ou crie o arquivo no Bloco de Notas: em *Salvar como*, escolha **Todos os arquivos** e o nome `.mcp.json`,
+   senão ele vira `.mcp.json.txt`.) Para mudar a porta, acrescente `"env": { "RAGB_PORT": "45000" }` ao lado de `args`.
+4. No app, abra a aba **Code**, escolha **Local** e **Open folder…** → a pasta do jogo e inicie uma sessão.
+   Na primeira vez, o app pede para **aprovar o servidor MCP do projeto**: aprove.
+5. Pronto: o servidor sobe com a sessão. Siga para o [passo 5](#passo-5--conectar-o-studio) e, para conferir, peça
+   *"verifique a conexão com o Studio"*.
+
+**Como fica:** a memória do jogo (`.roblox-ai\`) e os scripts (`studio-src\`) são criados na pasta do jogo.
+Alternativa global (vale para todas as pastas): no app, **Settings → Developer → Edit Config** abre o
+`claude_desktop_config.json`; ponha o mesmo bloco `mcpServers` lá (nesse caso defina `RAGB_PROJECT_DIR` em `env`,
+senão a memória não vai para a pasta do jogo).
+
+**Limitações do app:**
+
+- O **[chat dentro do Studio](#chat-dentro-do-studio)** depende de uma opção do terminal (`--dangerously-load-development-channels`)
+  que a documentação do app não lista. Para usar o chat, abra o Claude Code **pelo terminal** (`npm.cmd run chat`).
+  Todo o resto (construir, kits, templates, playtest…) funciona pelo app.
+- Os subagentes e o `/criar-jogo` vêm do passo 3 (`npm.cmd run install-agents`); digite `/` no app para ver se aparecem.
+  Se não aparecerem, descreva o jogo normalmente: a IA principal faz o fluxo sozinha.
+- Se o Node.js foi instalado com o app aberto, **feche e abra o app** para ele enxergar o `node`. Se ainda assim não achar, troque `"node"` pelo caminho
+  completo, como `"C:/Program Files/nodejs/node.exe"`.
+- Os dois (app e terminal) usam a mesma porta: não deixe os dois conectados ao Studio ao mesmo tempo.
+
 ### Passo 5 — Conectar o Studio
 
 > **Importante:** o servidor MCP **só existe enquanto o Claude Code está aberto** — é o Claude Code que o inicia.
-> Por isso, **abra o Claude Code antes** (`claude`, em qualquer pasta, e deixe a janela aberta). Sem ele, o painel do
+> Por isso, **abra o Claude Code antes** (`claude` no terminal, em qualquer pasta, ou uma sessão local no app, e deixe a janela aberta). Sem ele, o painel do
 > plugin mostra *"Aguardando servidor na porta 44877… (HttpError: ConnectFail)"*. É normal: assim que o Claude
 > Code abrir, o plugin conecta sozinho em até uns 10 segundos.
 
-1. Abra o Claude Code (`claude`) e deixe a janela aberta.
+1. Abra o Claude Code (`claude` no terminal, ou uma sessão local na pasta do jogo no app) e deixe a janela aberta.
 2. Abra o Roblox Studio e um lugar (um *Baseplate* serve para testar). Tem que ser a janela de **edição**, não um teste Play.
 3. Na aba **Plugins**, clique em **Conectar** (grupo *AI Game Builder*). Na primeira vez o Studio pergunta se o
    plugin pode acessar `127.0.0.1` (o seu próprio computador) — **permita**.
