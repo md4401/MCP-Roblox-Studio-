@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Abre o Claude Code com o servidor deste repositório carregado como canal, para você conversar
 // com o Claude pelo painel "Chat" do plugin no Roblox Studio. Uso: npm run chat [-- argumentos do claude]
+// O Claude Code abre na pasta de onde você chamou o npm (INIT_CWD), não na do repositório: para usar a
+// pasta do seu jogo, rode dentro dela:  npm run chat --prefix /caminho/para/MCP-Roblox-Studio-
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,7 +24,7 @@ if (probe.error || probe.status !== 0) {
 
 console.error(
   [
-    "Abrindo o Claude Code com o chat do Studio ligado.",
+    `Abrindo o Claude Code com o chat do Studio ligado, na pasta ${process.env.INIT_CWD ?? process.cwd()}`,
     "  1. Na primeira vez, o Claude Code mostra um aviso de canal em desenvolvimento: escolha",
     '     "I am using this for local development".',
     '  2. No Studio, abra o painel "Chat" (aba Plugins > AI Game Builder) e converse por lá.',
@@ -32,7 +34,7 @@ console.error(
 );
 
 const child = spawn("claude", ["--dangerously-load-development-channels", `server:${SERVER}`, ...process.argv.slice(2)], {
-  cwd: process.cwd(),
+  cwd: process.env.INIT_CWD ?? process.cwd(),
   stdio: "inherit",
   shell: process.platform === "win32",
 });
