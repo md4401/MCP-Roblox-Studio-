@@ -1,0 +1,75 @@
+{
+  "name": "limpeza",
+  "title": "Limpeza por zonas",
+  "summary": "limpar sujeira por zonas que liberam a próxima",
+  "description": "Manchas de sujeira que somem aos poucos enquanto o jogador segura o clique com o esfregão (validado no servidor), dão moedas pela parte que cada um limpou e voltam com o tempo; limpar manchas numa zona libera a próxima (salvo), com barreiras que só quem liberou atravessa e HUD de progresso.",
+  "requires": [],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Limpeza",
+          "children": [
+            { "className": "RemoteEvent", "name": "Limpar" },
+            { "className": "RemoteEvent", "name": "Aviso" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Limpeza",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "ManchaLimpa" },
+            { "className": "BindableEvent", "name": "ZonaLiberada" },
+            { "className": "Script", "name": "LimpezaServer", "sourceFile": "LimpezaServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Limpeza",
+          "children": [{ "className": "LocalScript", "name": "LimpezaClient", "sourceFile": "LimpezaClient.client.luau" }]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPack",
+      "nodes": [
+        {
+          "className": "Tool",
+          "name": "Esfregao",
+          "properties": { "CanBeDropped": false, "ToolTip": "Segure o clique sobre a sujeira", "@FerramentaLimpeza": true },
+          "children": [
+            {
+              "className": "Part",
+              "name": "Handle",
+              "properties": { "Size": [0.3, 4, 0.3], "Position": [0, 0, 0], "Color": "#c8a165", "Material": "Wood", "CanCollide": false }
+            },
+            {
+              "className": "Part",
+              "name": "Cabeca",
+              "properties": { "Size": [1.6, 0.4, 0.8], "Position": [0, -2.1, 0], "Color": "#3d8bfd", "Material": "Fabric", "CanCollide": false, "Massless": true }
+            },
+            {
+              "className": "WeldConstraint",
+              "name": "SoldaCabeca",
+              "properties": { "Part0": "StarterPack/Esfregao/Handle", "Part1": "StarterPack/Esfregao/Cabeca" }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Sujeira:** `BasePart` com tag `DIRT_TAG` (padrão `Sujeira`), opcionais `@Zona` (número; senão, `@Ordem` da zona ancestral, senão 1), `@Sujeira` (quantidade, padrão `DEFAULT_DIRT`) e `@Moedas` (recompensa ao limpar tudo). Use peças finas sem colisão (ou com Decal) sobre o chão/paredes.\n- **Zonas:** `Model`/`Folder` com tag `ZONE_TAG` (padrão `ZonaLimpeza`) e `@Ordem` (1, 2, 3…), opcional `@Meta` (manchas para liberar a próxima; padrão `UNLOCK_SPOTS`). A zona 1 começa liberada.\n- **Barreiras:** `BasePart` com tag `BARRIER_TAG` (padrão `BarreiraZona`) e `@Zona` N: sólida para quem ainda não liberou a zona N.\n- **Ferramentas:** `Tool` com `@FerramentaLimpeza = true` (o kit instala `StarterPack/Esfregao`); `@Poder` na Tool multiplica a limpeza. Força/alcance: melhorias `forca`/`alcance` do kit Melhorias.\n- **Recompensa:** moedas (`Currency.AddBoosted`) proporcionais ao que cada jogador limpou de cada mancha.\n- **Eventos (servidor):** `ServerScriptService/Limpeza/ManchaLimpa` `(jogador, mancha)` e `ZonaLiberada` `(jogador, zona)`.\n- **Cliente:** atributos `ZonaLiberada`, `ZonaProgresso`, `ZonaMeta` no Player; remotes `ReplicatedStorage/Limpeza/Limpar` (alvo) e `Aviso`."
+}
