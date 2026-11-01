@@ -27,71 +27,173 @@ Claude Code ──stdio (MCP)──> servidor Node ──HTTP 127.0.0.1:44877─
 
 ## Índice
 
-- [Início rápido](#início-rápido) · [Instalação](#instalação) · [Chat dentro do Studio](#chat-dentro-do-studio)
-- [Como usar](#como-usar) · [A equipe virtual](#a-equipe-virtual-subagentes) · [Ferramentas](#ferramentas)
+- [Início rápido](#início-rápido) · [Instalação passo a passo](#instalação-passo-a-passo) ·
+  [Atualizar](#atualizar) · [Desinstalar](#desinstalar)
+- [Chat dentro do Studio](#chat-dentro-do-studio) · [Como usar](#como-usar) ·
+  [A equipe virtual](#a-equipe-virtual-subagentes) · [Ferramentas](#ferramentas)
 - [Economia de tokens](#economia-de-tokens) · [Solução de problemas](#solução-de-problemas) ·
   [Desenvolvimento](#desenvolvimento) · [Segurança](#segurança) · [Roadmap](#próximos-passos-roadmap)
 
 ## Início rápido
 
-Requisitos: Node.js 20+, [Claude Code](https://code.claude.com/docs/en/quickstart) e Roblox Studio.
+Já tem Node.js 20+, Git, o [Claude Code](https://code.claude.com/docs/en/quickstart) e o Roblox Studio? Em 4 comandos
+(macOS/Linux; no Windows veja o [passo 4](#passo-4--registrar-o-servidor-no-claude-code)):
 
 ```bash
 git clone https://github.com/md4401/mcp-roblox-studio-.git && cd mcp-roblox-studio-
-npm install && npm run build
-npm run install-plugin && npm run install-agents       # plugin do Studio + subagentes do Claude Code
-claude mcp add roblox-ai-game-builder -- node "$PWD/dist/index.js"
+npm install && npm run build && npm run install-plugin && npm run install-agents
+claude mcp add --scope user roblox-ai-game-builder -- node "$PWD/dist/index.js"
+# Reinicie o Studio, clique em Plugins → Conectar e, no Claude Code, rode: /criar-jogo <seu jogo>
 ```
 
-1. Abra o Studio, aba **Plugins → Conectar** (permita o acesso a `127.0.0.1` na primeira vez).
-2. No Claude Code, na pasta do seu jogo, peça: `/criar-jogo Um simulador de cortar árvores com pets` —
-   ou, para conversar pelo Studio, rode `npm run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio)).
+Primeira vez? Siga o [passo a passo completo](#instalação-passo-a-passo) — cada passo diz como saber que deu certo.
 
-## Instalação
+## Instalação passo a passo
 
-Requisitos: Node.js 20+ (para desenvolver, 22.12+) e Roblox Studio (Windows ou macOS).
+Leva uns 10 minutos. Os passos 1–4 são feitos **uma vez**; depois só o passo 5 (conectar o Studio) a cada sessão.
+
+### Antes de começar
+
+| Você precisa de | Como conferir | Onde conseguir |
+| --- | --- | --- |
+| **Node.js 20+** (para desenvolver o projeto: 22.12+) | `node -v` mostra `v20` ou maior | [nodejs.org](https://nodejs.org) (versão LTS) |
+| **Git** (ou baixe o ZIP do repositório e extraia) | `git --version` | [git-scm.com](https://git-scm.com) |
+| **Claude Code**, já com login | `claude --version` | [guia de instalação](https://code.claude.com/docs/en/quickstart) |
+| **Roblox Studio** (Windows ou macOS) | abre e carrega um lugar | [create.roblox.com](https://create.roblox.com) |
+
+> O plugin do Studio só existe para Windows e macOS (é o que o Roblox Studio suporta). No Linux dá para
+> desenvolver e testar o servidor, mas não para usar o Studio.
+
+### Passo 1 — Baixar e compilar
 
 ```bash
+git clone https://github.com/md4401/mcp-roblox-studio-.git
+cd mcp-roblox-studio-
 npm install
 npm run build
-npm run install-plugin     # copia o plugin para a pasta Plugins do Studio
-npm run install-agents     # instala os subagentes especialistas no Claude Code (~/.claude)
 ```
 
-Para instalar os subagentes só em um projeto: `npm run install-agents -- --project <pasta do jogo>`.
+✅ **Deu certo se** o `npm run build` termina sem erros e o arquivo `dist/index.js` existe.
+Sem o `build` o Claude Code não consegue iniciar o servidor (veja [Solução de problemas](#solução-de-problemas)).
 
-Se o seu sistema não for detectado, informe a pasta manualmente:
-`npm run install-plugin -- "<pasta de plugins>"` (no Studio: aba **Plugins → Plugins Folder**).
-
-### Conectar ao Claude Code
-
-Na pasta onde você quer guardar a memória do jogo:
+### Passo 2 — Instalar o plugin no Studio
 
 ```bash
-claude mcp add roblox-ai-game-builder -- node /caminho/para/MCP-Roblox-Studio-/dist/index.js
+npm run install-plugin
 ```
 
-Ou use o arquivo `.mcp.json` deste repositório como modelo. Variáveis de ambiente opcionais:
+O comando copia o plugin para a pasta de plugins locais do Studio:
+
+| Sistema | Pasta padrão |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Roblox\Plugins` |
+| macOS | `~/Documents/Roblox/Plugins` |
+| Outra / não detectada | informe a pasta: `npm run install-plugin -- "<pasta>"` (no Studio: aba **Plugins → Plugins Folder**) |
+
+✅ **Deu certo se** aparece `Plugin instalado em …/RobloxAIGameBuilder.lua`. **Feche e abra o Studio de novo** para ele
+carregar o plugin; na aba **Plugins** devem surgir os botões **Conectar**, **Painel** e **Chat** (grupo *AI Game Builder*).
+
+### Passo 3 — Instalar a equipe de especialistas (recomendado)
+
+```bash
+npm run install-agents                                  # em todos os projetos (~/.claude)
+npm run install-agents -- --project "<pasta do jogo>"   # ou só em um projeto
+```
+
+Instala 6 subagentes (game designer, construtor de mundos, programador, designer de interface, testador e
+especialista em correções) e os comandos `/criar-jogo` e `/continuar-jogo`.
+✅ **Deu certo se** a saída termina com `8 arquivos instalados em …`. Sem isso o servidor funciona do mesmo
+jeito, mas a IA principal faz tudo sozinha (veja [Como usar](#como-usar)).
+
+### Passo 4 — Registrar o servidor no Claude Code
+
+Isso diz ao Claude Code como iniciar o servidor MCP. Use o **caminho completo** até o `dist/index.js` que o
+passo 1 gerou. Rode o comando de dentro da pasta `mcp-roblox-studio-`:
+
+| Terminal | Comando |
+| --- | --- |
+| macOS / Linux | `claude mcp add --scope user roblox-ai-game-builder -- node "$PWD/dist/index.js"` |
+| Windows PowerShell | `claude mcp add --scope user roblox-ai-game-builder -- node "$PWD\dist\index.js"` |
+| Windows cmd | `claude mcp add --scope user roblox-ai-game-builder -- node "%CD%\dist\index.js"` |
+
+- **`--scope user`** deixa o servidor disponível em **qualquer pasta** de jogo. Sem ele, o Claude Code registra
+  só para a pasta onde você rodou o comando e o servidor "some" nas outras.
+- A memória do jogo (`.roblox-ai/`) e os scripts (`studio-src/`) ficam na pasta **onde você abre o `claude`**.
+- Para mudar a porta, coloque `-e` **depois** do nome (antes do `--`):
+  `claude mcp add --scope user roblox-ai-game-builder -e RAGB_PORT=45000 -- node "…"`. O `-e` logo antes do nome
+  faz o Claude Code confundir o nome com uma variável.
+- Alternativa: copie o `.mcp.json` deste repositório para a pasta do seu jogo e ajuste o caminho do `dist/index.js`.
+
+Variáveis de ambiente opcionais do servidor:
 
 | Variável           | Padrão          | Uso                                            |
 | ------------------ | --------------- | ---------------------------------------------- |
-| `RAGB_PORT`        | `44877`         | Porta da ponte com o Studio                    |
+| `RAGB_PORT`        | `44877`         | Porta da ponte com o Studio (mude também no Painel do plugin) |
 | `RAGB_PROJECT_DIR` | pasta atual     | Onde a pasta `.roblox-ai/` (memória) é criada  |
 | `RAGB_SCRIPTS_DIR` | `<projeto>/studio-src` | Pasta dos scripts sincronizados com o disco |
 
-### Conectar o Studio
+✅ **Deu certo se** `claude mcp list` mostra a linha `roblox-ai-game-builder … Connected` (✓). Se mostrar
+`Failed to connect`, o caminho está errado ou faltou o `npm run build`. Para registrar de novo, rode
+`claude mcp remove roblox-ai-game-builder --scope user` e repita o comando.
 
-1. Abra o Roblox Studio com o seu lugar.
-2. Na aba **Plugins**, clique em **Conectar** (grupo *AI Game Builder*). O botão **Painel** mostra o
-   estado da conexão e permite trocar a porta.
-3. Na primeira vez, o Studio pede permissão para o plugin acessar `127.0.0.1` — permita.
-4. No Claude Code, peça: *"verifique a conexão com o Studio"* (ferramenta `studio_status`).
+### Passo 5 — Conectar o Studio
 
-A porta padrão é diferente da usada pelo MCP oficial da Roblox, então os dois podem rodar juntos.
+1. Abra o Roblox Studio com o seu lugar (precisa ser a janela de edição, não um teste).
+2. Na aba **Plugins**, clique em **Conectar** (grupo *AI Game Builder*). Na primeira vez o Studio pergunta se o
+   plugin pode acessar `127.0.0.1` — **permita**.
+3. Clique em **Painel** para ver o estado.
 
-Só **uma janela do Studio** fica conectada por vez: ao clicar em Conectar em outra janela, a anterior é
-desconectada (o painel dela avisa). Depois de atualizar este repositório, rode `npm run install-plugin` de
-novo — `studio_status` avisa quando plugin e servidor estão em versões diferentes.
+✅ **Deu certo se** o painel mostra **Conectado (porta 44877)** e o botão **Conectar** fica aceso.
+Só **uma janela do Studio** fica conectada por vez: ao conectar outra, a anterior é desconectada (o painel dela
+avisa). A porta padrão é diferente da do MCP oficial da Roblox, então os dois podem rodar juntos.
+
+### Passo 6 — Conferir tudo junto
+
+Abra o Claude Code (`claude`) em qualquer pasta e peça: *"verifique a conexão com o Studio"*.
+
+✅ **Deu certo se** a resposta (da ferramenta `studio_status`) traz o nome do seu lugar e a versão do plugin.
+Se disser que o Studio não está conectado, volte ao passo 5. Dentro do Claude Code, `/mcp` lista os servidores
+e mostra se o `roblox-ai-game-builder` está conectado. Para testar só o servidor, sem Studio: `npm run build && npm run smoke`.
+
+### Passo 7 — Criar o primeiro jogo
+
+Crie uma pasta para o jogo, abra o Claude Code nela e use o comando:
+
+```bash
+mkdir meu-jogo && cd meu-jogo
+claude
+```
+
+```
+/criar-jogo Um simulador de cortar árvores com pets, melhorias e renascimento
+```
+
+Prefere conversar pelo próprio Studio? Veja [Chat dentro do Studio](#chat-dentro-do-studio).
+
+### Atualizar
+
+Depois de baixar uma versão nova do repositório, refaça os passos que mudam arquivos e reabra os programas:
+
+```bash
+cd mcp-roblox-studio-
+git pull
+npm install && npm run build
+npm run install-plugin && npm run install-agents
+```
+
+Depois **feche e abra o Studio** e **reabra o Claude Code**. O servidor continua registrado (não precisa do
+passo 4 de novo). `studio_status` avisa quando plugin e servidor estão em versões diferentes.
+
+### Desinstalar
+
+```bash
+claude mcp remove roblox-ai-game-builder --scope user
+```
+
+Depois apague `RobloxAIGameBuilder.lua` da pasta de plugins do Studio (tabela do passo 2) e, se instalou os
+especialistas, os arquivos em `~/.claude/agents/` (`construtor-de-mundos`, `designer-de-interface`,
+`especialista-em-correcoes`, `game-designer`, `programador`, `testador`) e em `~/.claude/commands/`
+(`criar-jogo`, `continuar-jogo`), todos `.md`. A memória dos jogos (`.roblox-ai/`) fica nas pastas dos jogos.
 
 ## Chat dentro do Studio
 
@@ -100,9 +202,12 @@ Dá para falar com o Claude **sem sair do Roblox Studio**. O servidor funciona c
 painel entram na sua sessão do Claude Code, e as respostas voltam para o painel.
 
 ```bash
-npm run build         # uma vez, e depois de atualizar o repositório
-npm run chat          # abre o Claude Code já com o canal ligado
+cd meu-jogo                                                 # a pasta do seu jogo
+npm run chat --prefix /caminho/para/mcp-roblox-studio-      # abre o Claude Code já com o canal ligado
 ```
+
+(Dentro da pasta do repositório basta `npm run chat`. O Claude Code abre na pasta de onde você chamou o comando.
+Os passos 1 e 4 da [instalação](#instalação-passo-a-passo) precisam estar feitos.)
 
 1. Na primeira vez, o Claude Code mostra um aviso de canal em desenvolvimento: escolha
    **I am using this for local development** (o recurso está em testes, então canais próprios usam
@@ -417,6 +522,22 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
    triviais ela mesma (cada subagente começa com um contexto novo).
 
 ## Solução de problemas
+
+**Instalação**
+
+| Sintoma | O que fazer |
+| --- | --- |
+| `node` ou `claude` "não é reconhecido" / "command not found" | Instale o programa (veja [Antes de começar](#antes-de-começar)) e abra um terminal novo |
+| `node -v` mostra uma versão menor que 20 | Instale a versão LTS do Node.js e rode `npm install && npm run build` de novo |
+| `npm run build` dá erro de tipos/módulos | Rode `npm install` primeiro; confira que está na pasta `mcp-roblox-studio-` |
+| `claude mcp list` mostra `Failed to connect` | O caminho do `dist/index.js` está errado ou faltou `npm run build`: `claude mcp remove roblox-ai-game-builder --scope user` e refaça o [passo 4](#passo-4--registrar-o-servidor-no-claude-code) |
+| `MCP server … already exists` ao registrar | Já está registrado: remova com `claude mcp remove roblox-ai-game-builder --scope user` e adicione de novo |
+| O servidor aparece em uma pasta e em outra não | Foi registrado sem `--scope user` (vale só para a pasta do comando): remova e registre com `--scope user` |
+| Windows: `$PWD` não funciona | No PowerShell use `"$PWD\dist\index.js"`; no cmd, `"%CD%\dist\index.js"` (ou escreva o caminho completo entre aspas) |
+| Os botões do plugin não aparecem no Studio | Rode `npm run install-plugin`, feche o Studio **por completo** e abra de novo; confira a pasta em Plugins → Plugins Folder |
+| `/criar-jogo` não existe no Claude Code | Rode `npm run install-agents` e reabra o Claude Code (ou use o prompt `novo_jogo`, veja [Como usar](#como-usar)) |
+
+**Conexão e uso**
 
 | Sintoma | O que fazer |
 | --- | --- |
