@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.9.0"
+local VERSION = "0.10.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -64,6 +64,7 @@ local nextLogId = 1
 
 local ui = {} -- preenchido mais abaixo
 local function refreshUi() end -- substituída quando a UI é criada
+local chatNote: (string) -> () = function(_commandType: string) end -- substituída quando o painel de chat é criado
 
 local function setStatus(text: string)
 	statusText = text
@@ -2202,6 +2203,9 @@ handlers.run_playtest = function(p)
 		if type(p.serverChecks) == "string" then
 			newScript("ModuleScript", "Checks", p.serverChecks, serverFolder)
 		end
+		if p.explore == true and type(p.harness.explore) == "string" then
+			newScript("ModuleScript", "Explore", p.harness.explore, serverFolder)
+		end
 
 		local sharedFolder = Instance.new("Folder")
 		sharedFolder.Name = PLAYTEST_FOLDER
@@ -2211,11 +2215,16 @@ handlers.run_playtest = function(p)
 			durationSeconds = p.durationSeconds or 10,
 			hasClientChecks = type(p.clientChecks) == "string",
 			players = math.clamp(p.players or 1, 1, 8),
+			explore = p.explore == true,
 		})
 		argsValue.Parent = sharedFolder
 		local reportEvent = Instance.new("RemoteEvent")
 		reportEvent.Name = "Report"
 		reportEvent.Parent = sharedFolder
+		-- Servidor -> cliente: ações do jogador pedidas pelo teste (apertar prompt, usar Tool, pular, câmera).
+		local actEvent = Instance.new("RemoteEvent")
+		actEvent.Name = "Act"
+		actEvent.Parent = sharedFolder
 		if type(p.clientChecks) == "string" then
 			newScript("ModuleScript", "ClientChecks", p.clientChecks, sharedFolder)
 		end
@@ -2274,6 +2283,11 @@ handlers.run_playtest = function(p)
 		error("resultado do playtest ilegível: " .. tostring(result), 0)
 	end
 	return result
+end
+
+-- O servidor pergunta antes de capturar a tela (durante o playtest, em "studio_view screen"...).
+handlers.screenshot_check = function()
+	return { allowed = plugin:GetSetting("RAGB_AllowScreenshots") == true }
 end
 
 handlers.stop_simulation = function()
@@ -2435,6 +2449,7 @@ end
 
 local function handleCommand(command: any)
 	commandCount += 1
+	chatNote(tostring(command.type))
 	lastActivity = ("%s (%s)"):format(tostring(command.type), os.date("%H:%M:%S"))
 	refreshUi()
 	local handler = handlers[command.type]
@@ -2516,6 +2531,11 @@ local function connectLoop(token: number)
 					reason = "requisições HTTP bloqueadas — permita o acesso a localhost para este plugin"
 				elseif response and response.Success then
 					reason = "servidor desatualizado (sem sessionId): atualize o roblox-ai-game-builder"
+				elseif
+					not response
+					and (string.find(reason, "ConnectFail", 1, true) or string.find(reason, "Timedout", 1, true))
+				then
+					reason = "ninguém respondeu: abra o Claude Code — o servidor só roda enquanto ele está aberto"
 				end
 				setStatus(("Aguardando servidor na porta %d... (%s)"):format(port, reason))
 				task.wait(backoff)
@@ -2643,7 +2663,7 @@ end
 
 ui.title = label(1, "Roblox AI Game Builder v" .. VERSION)
 ui.title.Font = Enum.Font.SourceSansBold
-ui.status = label(2, "", 36)
+ui.status = label(2, "", 78)
 
 local portRow = Instance.new("Frame")
 portRow.LayoutOrder = 3
@@ -2722,7 +2742,7 @@ refreshUi = function()
 	ui.activity.Text = ("Comandos: %d · último: %s"):format(commandCount, lastActivity)
 	local allowShots = plugin:GetSetting("RAGB_AllowScreenshots") == true
 	ui.screenshots.Text = if allowShots
-		then "Capturas de tela pela IA: PERMITIDAS (clique para bloquear)"
+		then "Capturas de tela pela IA: PERMITIDAS — só a janela do Studio (clique para bloquear)"
 		else "Capturas de tela pela IA: bloqueadas (clique para permitir)"
 	ui.screenshots.BackgroundColor3 = if allowShots then Color3.fromRGB(60, 120, 60) else Color3.fromRGB(70, 70, 70)
 	connectButton:SetActive(running)
@@ -2734,97 +2754,361 @@ end
 
 do
 	local UserInputService = game:GetService("UserInputService")
+	local studioSettings = settings().Studio
 
 	local CHAT_MAX_MESSAGES = 200
+	local CHAT_HISTORY_KEEP = 40
+	local CHAT_HISTORY_CHARS = 3000
 	local CHAT_REPLY_HINT_SECONDS = 25
-	local CHAT_COLORS = {
-		user = Color3.fromRGB(0, 90, 160),
-		claude = Color3.fromRGB(62, 62, 62),
-		system = Color3.fromRGB(90, 70, 30),
-		permission = Color3.fromRGB(80, 50, 90),
+	local THINKING_TIMEOUT = 180
+	local WORK_WINDOW = 6
+
+	---------------------------------------------------------------------
+	-- Tema: as cores seguem o tema claro/escuro do Studio
+	---------------------------------------------------------------------
+	local FALLBACK = {
+		MainBackground = Color3.fromRGB(46, 46, 46),
+		Titlebar = Color3.fromRGB(53, 53, 53),
+		InputFieldBackground = Color3.fromRGB(37, 37, 37),
+		InputFieldBorder = Color3.fromRGB(26, 26, 26),
+		Border = Color3.fromRGB(34, 34, 34),
+		MainText = Color3.fromRGB(204, 204, 204),
+		SubText = Color3.fromRGB(150, 150, 150),
+		Button = Color3.fromRGB(60, 60, 60),
+		ButtonText = Color3.fromRGB(204, 204, 204),
+		DialogMainButton = Color3.fromRGB(0, 162, 255),
+		DialogMainButtonText = Color3.fromRGB(255, 255, 255),
+		WarningText = Color3.fromRGB(255, 160, 0),
+		ScrollBar = Color3.fromRGB(85, 85, 85),
 	}
 
+	local function themeColor(name: string): Color3
+		local ok, color = pcall(function()
+			local guide = (Enum.StudioStyleGuideColor :: any)[name]
+			return (studioSettings :: any).Theme:GetColor(guide, Enum.StudioStyleGuideModifier.Default)
+		end)
+		if ok and typeof(color) == "Color3" then
+			return color
+		end
+		return FALLBACK[name] or Color3.fromRGB(128, 128, 128)
+	end
+
+	local bindings: { { instance: Instance, property: string, color: string } } = {}
+
+	local function bind(instance: Instance, property: string, color: string)
+		table.insert(bindings, { instance = instance, property = property, color = color })
+		local target: any = instance
+		target[property] = themeColor(color)
+	end
+
+	-- Cores fixas (ex.: Permitir verde / Negar vermelho) não devem voltar ao tema ao trocá-lo.
+	local function unbind(instance: Instance, property: string)
+		local kept = {}
+		for _, binding in bindings do
+			if not (binding.instance == instance and binding.property == property) then
+				table.insert(kept, binding)
+			end
+		end
+		bindings = kept
+	end
+
+	local function applyTheme()
+		local alive = {}
+		for _, binding in bindings do
+			if binding.instance.Parent ~= nil then
+				local target: any = binding.instance
+				target[binding.property] = themeColor(binding.color)
+				table.insert(alive, binding)
+			end
+		end
+		bindings = alive
+	end
+
+	pcall(function()
+		(studioSettings :: any).ThemeChanged:Connect(applyTheme)
+	end)
+
+	local STATUS_COLORS = {
+		ready = Color3.fromRGB(80, 175, 90),
+		working = Color3.fromRGB(70, 140, 235),
+		thinking = Color3.fromRGB(235, 165, 50),
+		offline = Color3.fromRGB(205, 70, 70),
+	}
+
+	local COMMAND_LABELS = {
+		status = "consultando o Studio",
+		get_tree = "lendo a estrutura",
+		find = "procurando objetos",
+		get_properties = "lendo propriedades",
+		create_instance = "criando objetos",
+		set_properties = "alterando propriedades",
+		delete_instance = "apagando objetos",
+		move_instance = "movendo objetos",
+		clone_instance = "clonando objetos",
+		get_script_source = "lendo um script",
+		set_script_source = "escrevendo um script",
+		list_scripts = "listando scripts",
+		get_sources = "lendo scripts",
+		set_sources = "gravando scripts",
+		edit_script = "editando um script",
+		search_scripts = "buscando nos scripts",
+		build = "construindo",
+		history = "desfazer / snapshot",
+		perf = "analisando o desempenho",
+		view_prepare = "preparando a câmera",
+		view_restore = "restaurando a câmera",
+		map_sample = "desenhando o mapa",
+		terrain = "gerando terreno",
+		snap_to_ground = "assentando objetos no chão",
+		insert_asset = "inserindo um modelo",
+		run_luau = "rodando Luau",
+		get_output = "lendo o Output",
+		clear_output = "limpando o Output",
+		start_simulation = "rodando a simulação",
+		run_playtest = "testando o jogo",
+		stop_simulation = "parando a simulação",
+		get_selection = "lendo a seleção",
+		set_selection = "selecionando objetos",
+		summarize_place = "resumindo o lugar",
+		batch = "várias alterações",
+	}
+
+	local chatState = {
+		sentAt = 0,
+		thinkingSince = nil :: number?,
+		lastCommandAt = 0,
+		lastLabel = "",
+		commands = 0,
+		lastReplyAt = 0,
+	}
+
+	---------------------------------------------------------------------
+	-- Janela
+	---------------------------------------------------------------------
 	local chatWidget = plugin:CreateDockWidgetPluginGui(
 		"RobloxAIGameBuilderChat",
-		DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 360, 520, 280, 300)
+		DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 380, 560, 280, 320)
 	)
 	chatWidget.Title = "AI Chat"
 
 	local chatRoot = Instance.new("Frame")
 	chatRoot.Size = UDim2.fromScale(1, 1)
-	chatRoot.BackgroundColor3 = Color3.fromRGB(37, 37, 37)
 	chatRoot.BorderSizePixel = 0
 	chatRoot.Parent = chatWidget
+	bind(chatRoot, "BackgroundColor3", "MainBackground")
 
+	-- Barra de status
+	local statusBar = Instance.new("Frame")
+	statusBar.Size = UDim2.new(1, 0, 0, 26)
+	statusBar.BorderSizePixel = 0
+	statusBar.Parent = chatRoot
+	bind(statusBar, "BackgroundColor3", "Titlebar")
+
+	local statusDot = Instance.new("Frame")
+	statusDot.AnchorPoint = Vector2.new(0, 0.5)
+	statusDot.Position = UDim2.new(0, 10, 0.5, 0)
+	statusDot.Size = UDim2.fromOffset(10, 10)
+	statusDot.BorderSizePixel = 0
+	statusDot.BackgroundColor3 = STATUS_COLORS.offline
+	statusDot.Parent = statusBar
+	local dotCorner = Instance.new("UICorner")
+	dotCorner.CornerRadius = UDim.new(1, 0)
+	dotCorner.Parent = statusDot
+
+	local statusLabel = Instance.new("TextLabel")
+	statusLabel.Position = UDim2.fromOffset(28, 0)
+	statusLabel.Size = UDim2.new(1, -34, 1, 0)
+	statusLabel.BackgroundTransparency = 1
+	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+	statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	statusLabel.Font = Enum.Font.SourceSansSemibold
+	statusLabel.TextSize = 14
+	statusLabel.Text = "Desconectado"
+	statusLabel.Parent = statusBar
+	bind(statusLabel, "TextColor3", "MainText")
+
+	-- Lista de mensagens
 	local chatScroll = Instance.new("ScrollingFrame")
-	chatScroll.Position = UDim2.fromOffset(6, 6)
-	chatScroll.Size = UDim2.new(1, -12, 1, -132)
+	chatScroll.Position = UDim2.fromOffset(6, 32)
+	chatScroll.Size = UDim2.new(1, -12, 1, -200)
 	chatScroll.BackgroundTransparency = 1
 	chatScroll.BorderSizePixel = 0
 	chatScroll.ScrollBarThickness = 6
 	chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	chatScroll.CanvasSize = UDim2.new()
 	chatScroll.Parent = chatRoot
+	bind(chatScroll, "ScrollBarImageColor3", "ScrollBar")
+	local scrollList = Instance.new("UIListLayout")
+	scrollList.Padding = UDim.new(0, 8)
+	scrollList.SortOrder = Enum.SortOrder.LayoutOrder
+	scrollList.Parent = chatScroll
 
-	local chatList = Instance.new("UIListLayout")
-	chatList.Padding = UDim.new(0, 6)
-	chatList.SortOrder = Enum.SortOrder.LayoutOrder
-	chatList.Parent = chatScroll
+	-- Parte de baixo: atalhos, caixa de texto e botões (cresce com o conteúdo)
+	local bottom = Instance.new("Frame")
+	bottom.AnchorPoint = Vector2.new(0, 1)
+	bottom.Position = UDim2.new(0, 6, 1, -6)
+	bottom.Size = UDim2.new(1, -12, 0, 0)
+	bottom.AutomaticSize = Enum.AutomaticSize.Y
+	bottom.BackgroundTransparency = 1
+	bottom.Parent = chatRoot
+	local bottomList = Instance.new("UIListLayout")
+	bottomList.Padding = UDim.new(0, 5)
+	bottomList.SortOrder = Enum.SortOrder.LayoutOrder
+	bottomList.Parent = bottom
+
+	local function layoutScroll()
+		chatScroll.Size = UDim2.new(1, -12, 1, -(32 + bottom.AbsoluteSize.Y + 12))
+	end
+	bottom:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutScroll)
+	chatRoot:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutScroll)
+
+	local function makeButton(parent: Instance, order: number, text: string, textSize: number): TextButton
+		local b = Instance.new("TextButton")
+		b.LayoutOrder = order
+		b.AutoButtonColor = true
+		b.BorderSizePixel = 0
+		b.Font = Enum.Font.SourceSansSemibold
+		b.TextSize = textSize
+		b.TextTruncate = Enum.TextTruncate.AtEnd
+		b.Text = text
+		b.Parent = parent
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 5)
+		corner.Parent = b
+		bind(b, "BackgroundColor3", "Button")
+		bind(b, "TextColor3", "ButtonText")
+		return b
+	end
+
+	-- Atalhos (enviam frases prontas)
+	local chipsRow = Instance.new("Frame")
+	chipsRow.LayoutOrder = 1
+	chipsRow.Size = UDim2.new(1, 0, 0, 0)
+	chipsRow.AutomaticSize = Enum.AutomaticSize.Y
+	chipsRow.BackgroundTransparency = 1
+	chipsRow.Parent = bottom
+	local chipsLayout = Instance.new("UIListLayout")
+	chipsLayout.FillDirection = Enum.FillDirection.Horizontal
+	chipsLayout.Padding = UDim.new(0, 4)
+	chipsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	pcall(function()
+		(chipsLayout :: any).Wraps = true
+	end)
+	chipsLayout.Parent = chipsRow
+
+	-- Caixa de texto + Enviar
+	local inputRow = Instance.new("Frame")
+	inputRow.LayoutOrder = 2
+	inputRow.Size = UDim2.new(1, 0, 0, 44)
+	inputRow.BackgroundTransparency = 1
+	inputRow.Parent = bottom
 
 	local chatInput = Instance.new("TextBox")
-	chatInput.AnchorPoint = Vector2.new(0, 1)
-	chatInput.Position = UDim2.new(0, 6, 1, -38)
-	chatInput.Size = UDim2.new(1, -12, 0, 86)
-	chatInput.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
-	chatInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-	chatInput.PlaceholderText = "Fale com o Claude... (Enter envia, Shift+Enter quebra a linha)"
-	chatInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+	chatInput.Size = UDim2.new(1, -70, 1, 0)
+	chatInput.BorderSizePixel = 0
+	chatInput.PlaceholderText = "Fale com o Claude… (Enter envia, Shift+Enter quebra a linha, ↑ repete)"
 	chatInput.Font = Enum.Font.SourceSans
-	chatInput.TextSize = 16
+	chatInput.TextSize = 15
 	chatInput.TextXAlignment = Enum.TextXAlignment.Left
 	chatInput.TextYAlignment = Enum.TextYAlignment.Top
 	chatInput.TextWrapped = true
 	chatInput.MultiLine = true
 	chatInput.ClearTextOnFocus = false
 	chatInput.Text = ""
-	chatInput.Parent = chatRoot
+	chatInput.Parent = inputRow
+	bind(chatInput, "BackgroundColor3", "InputFieldBackground")
+	bind(chatInput, "TextColor3", "MainText")
+	bind(chatInput, "PlaceholderColor3", "SubText")
+	local inputPad = Instance.new("UIPadding")
+	inputPad.PaddingTop = UDim.new(0, 6)
+	inputPad.PaddingBottom = UDim.new(0, 6)
+	inputPad.PaddingLeft = UDim.new(0, 8)
+	inputPad.PaddingRight = UDim.new(0, 8)
+	inputPad.Parent = chatInput
+	local inputCorner = Instance.new("UICorner")
+	inputCorner.CornerRadius = UDim.new(0, 5)
+	inputCorner.Parent = chatInput
+	local inputStroke = Instance.new("UIStroke")
+	inputStroke.Thickness = 1
+	inputStroke.Parent = chatInput
+	bind(inputStroke, "Color", "InputFieldBorder")
 
-	local function chatButton(text: string, position: UDim2, width: number): TextButton
-		local b = Instance.new("TextButton")
-		b.AnchorPoint = Vector2.new(0, 1)
-		b.Position = position
-		b.Size = UDim2.fromOffset(width, 28)
-		b.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
-		b.TextColor3 = Color3.fromRGB(255, 255, 255)
-		b.Font = Enum.Font.SourceSansBold
-		b.TextSize = 14
-		b.Text = text
-		b.Parent = chatRoot
+	local sendButton = makeButton(inputRow, 1, "Enviar", 15)
+	sendButton.AnchorPoint = Vector2.new(1, 0)
+	sendButton.Position = UDim2.new(1, 0, 0, 0)
+	sendButton.Size = UDim2.new(0, 64, 1, 0)
+	bind(sendButton, "BackgroundColor3", "DialogMainButton")
+	bind(sendButton, "TextColor3", "DialogMainButtonText")
+
+	-- A caixa cresce com o texto (até ~6 linhas).
+	chatInput:GetPropertyChangedSignal("TextBounds"):Connect(function()
+		local height = math.clamp(chatInput.TextBounds.Y + 16, 44, 124)
+		inputRow.Size = UDim2.new(1, 0, 0, height)
+	end)
+
+	-- Botões de opções
+	local optionsRow = Instance.new("Frame")
+	optionsRow.LayoutOrder = 3
+	optionsRow.Size = UDim2.new(1, 0, 0, 26)
+	optionsRow.BackgroundTransparency = 1
+	optionsRow.Parent = bottom
+	local optionsLayout = Instance.new("UIListLayout")
+	optionsLayout.FillDirection = Enum.FillDirection.Horizontal
+	optionsLayout.Padding = UDim.new(0, 6)
+	optionsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	optionsLayout.Parent = optionsRow
+
+	local function optionButton(order: number, widthScale: number): TextButton
+		local b = makeButton(optionsRow, order, "", 13)
+		b.Size = UDim2.new(widthScale, -4, 1, 0) -- 3 botões + 2 espaços de 6 px cabem exatamente na linha
 		return b
 	end
-
-	local selectionToggle = chatButton("", UDim2.new(0, 6, 1, -6), 150)
-	local clearButton = chatButton("Limpar", UDim2.new(0, 162, 1, -6), 64)
-	local sendButton = chatButton("Enviar", UDim2.new(1, -86, 1, -6), 80)
-	sendButton.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
+	local selectionToggle = optionButton(1, 0.3)
+	local clearButton = optionButton(2, 0.2)
+	clearButton.Text = "Limpar"
+	local autoOpenToggle = optionButton(3, 0.5)
 
 	local includeSelection = plugin:GetSetting("RAGB_ChatSelection") ~= false
-	local function refreshSelectionToggle()
-		selectionToggle.Text = if includeSelection then "Incluir seleção: SIM" else "Incluir seleção: não"
-		selectionToggle.BackgroundColor3 = if includeSelection
-			then Color3.fromRGB(60, 120, 60)
-			else Color3.fromRGB(70, 70, 70)
+	local autoOpen = plugin:GetSetting("RAGB_ChatAutoOpen") == true
+	local function refreshOptions()
+		selectionToggle.Text = if includeSelection then "Seleção: SIM" else "Seleção: não"
+		autoOpenToggle.Text = if autoOpen then "Abrir ao responder: SIM" else "Abrir ao responder: não"
 	end
-	refreshSelectionToggle()
+	refreshOptions()
 	selectionToggle.MouseButton1Click:Connect(function()
 		includeSelection = not includeSelection
 		plugin:SetSetting("RAGB_ChatSelection", includeSelection)
-		refreshSelectionToggle()
+		refreshOptions()
+	end)
+	autoOpenToggle.MouseButton1Click:Connect(function()
+		autoOpen = not autoOpen
+		plugin:SetSetting("RAGB_ChatAutoOpen", autoOpen)
+		refreshOptions()
 	end)
 
+	---------------------------------------------------------------------
+	-- Mensagens
+	---------------------------------------------------------------------
+	local history = {}
+	local sentHistory: { string } = {}
+	local sentCursor = 1
 	local chatOrder = 0
 	local chatCount = 0
-	local lastClaudeAt = 0
+	local sizeConstraints: { UISizeConstraint } = {}
+
+	local function bubbleMaxWidth(): number
+		return math.max(140, chatScroll.AbsoluteSize.X - 44)
+	end
+	chatScroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		local alive = {}
+		for _, constraint in sizeConstraints do
+			if constraint.Parent ~= nil then
+				constraint.MaxSize = Vector2.new(bubbleMaxWidth(), math.huge)
+				table.insert(alive, constraint)
+			end
+		end
+		sizeConstraints = alive
+	end)
 
 	local function scrollToEnd()
 		task.defer(function()
@@ -2832,45 +3116,109 @@ do
 		end)
 	end
 
-	local function newBubble(kind: string): (Frame, TextLabel)
+	local function saveHistory()
+		while #history > CHAT_HISTORY_KEEP do
+			table.remove(history, 1)
+		end
+		pcall(function()
+			plugin:SetSetting("RAGB_ChatHistory", HttpService:JSONEncode(history))
+		end)
+	end
+
+	-- Cria a linha de uma mensagem. Devolve a linha, o balão (para acrescentar botões) e o texto.
+	local function buildRow(kind: string, text: string, rich: string?, time: string?): (Frame, Frame?, TextLabel)
 		chatOrder += 1
 		chatCount += 1
-		local bubble = Instance.new("Frame")
-		bubble.LayoutOrder = chatOrder
-		bubble.Size = UDim2.new(1, -8, 0, 0)
-		bubble.AutomaticSize = Enum.AutomaticSize.Y
-		bubble.BackgroundColor3 = CHAT_COLORS[kind] or CHAT_COLORS.system
-		bubble.BorderSizePixel = 0
-		bubble.Parent = chatScroll
-		Instance.new("UICorner").Parent = bubble
-		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0, 6)
-		pad.PaddingBottom = UDim.new(0, 6)
-		pad.PaddingLeft = UDim.new(0, 8)
-		pad.PaddingRight = UDim.new(0, 8)
-		pad.Parent = bubble
-		local layout = Instance.new("UIListLayout")
-		layout.Padding = UDim.new(0, 6)
-		layout.SortOrder = Enum.SortOrder.LayoutOrder
-		layout.Parent = bubble
-		local text = Instance.new("TextLabel")
-		text.LayoutOrder = 1
-		text.Size = UDim2.new(1, 0, 0, 0)
-		text.AutomaticSize = Enum.AutomaticSize.Y
-		text.BackgroundTransparency = 1
-		text.TextColor3 = Color3.fromRGB(235, 235, 235)
-		text.TextXAlignment = Enum.TextXAlignment.Left
-		text.TextYAlignment = Enum.TextYAlignment.Top
-		text.TextWrapped = true
-		text.RichText = false -- texto do Claude e de pedidos de permissão nunca vira marcação
-		text.Font = Enum.Font.SourceSans
-		text.TextSize = 15
-		text.Parent = bubble
+		local row = Instance.new("Frame")
+		row.LayoutOrder = chatOrder
+		row.Size = UDim2.new(1, -8, 0, 0)
+		row.AutomaticSize = Enum.AutomaticSize.Y
+		row.BackgroundTransparency = 1
+		row.Parent = chatScroll
+		local rowLayout = Instance.new("UIListLayout")
+		rowLayout.Padding = UDim.new(0, 2)
+		rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		rowLayout.HorizontalAlignment = if kind == "user"
+			then Enum.HorizontalAlignment.Right
+			elseif kind == "system" then Enum.HorizontalAlignment.Center
+			else Enum.HorizontalAlignment.Left
+		rowLayout.Parent = row
+
+		if kind ~= "system" then
+			local header = Instance.new("TextLabel")
+			header.LayoutOrder = 1
+			header.Size = UDim2.new(0, 0, 0, 14)
+			header.AutomaticSize = Enum.AutomaticSize.X
+			header.BackgroundTransparency = 1
+			header.Font = Enum.Font.SourceSans
+			header.TextSize = 12
+			header.Text = (if kind == "user" then "Você" else "Claude") .. (if time then " · " .. time else "")
+			header.Parent = row
+			bind(header, "TextColor3", "SubText")
+		end
+
+		local bubble: Frame? = nil
+		local parent: Instance = row
+		if kind ~= "system" then
+			local b = Instance.new("Frame")
+			b.LayoutOrder = 2
+			b.Size = UDim2.new(0, 0, 0, 0)
+			b.AutomaticSize = Enum.AutomaticSize.XY
+			b.BorderSizePixel = 0
+			b.Parent = row
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 8)
+			corner.Parent = b
+			local pad = Instance.new("UIPadding")
+			pad.PaddingTop = UDim.new(0, 6)
+			pad.PaddingBottom = UDim.new(0, 6)
+			pad.PaddingLeft = UDim.new(0, 9)
+			pad.PaddingRight = UDim.new(0, 9)
+			pad.Parent = b
+			local inner = Instance.new("UIListLayout")
+			inner.Padding = UDim.new(0, 4)
+			inner.SortOrder = Enum.SortOrder.LayoutOrder
+			inner.Parent = b
+			bind(b, "BackgroundColor3", if kind == "user" then "DialogMainButton" else "InputFieldBackground")
+			if kind == "permission" then
+				local stroke = Instance.new("UIStroke")
+				stroke.Thickness = 1.5
+				stroke.Parent = b
+				bind(stroke, "Color", "WarningText")
+			end
+			bubble = b
+			parent = b
+		end
+
+		local label = Instance.new("TextLabel")
+		label.LayoutOrder = 1
+		label.Size = UDim2.new(0, 0, 0, 0)
+		label.AutomaticSize = Enum.AutomaticSize.XY
+		label.BackgroundTransparency = 1
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextYAlignment = Enum.TextYAlignment.Top
+		label.TextWrapped = true
+		label.Font = Enum.Font.SourceSans
+		label.TextSize = if kind == "system" then 13 else 15
+		-- Só o texto do Claude vira RichText (o servidor já escapou tudo); o resto é sempre texto puro.
+		label.RichText = kind == "claude" and rich ~= nil
+		label.Text = if label.RichText then rich :: string else string.sub(text, 1, 8000)
+		label.Parent = parent
+		bind(
+			label,
+			"TextColor3",
+			if kind == "user" then "DialogMainButtonText" elseif kind == "system" then "SubText" else "MainText"
+		)
+		local constraint = Instance.new("UISizeConstraint")
+		constraint.MaxSize = Vector2.new(bubbleMaxWidth(), math.huge)
+		constraint.Parent = label
+		table.insert(sizeConstraints, constraint)
+
 		-- Mantém só as últimas mensagens.
 		if chatCount > CHAT_MAX_MESSAGES then
 			local oldest, oldestOrder = nil, math.huge
 			for _, child in chatScroll:GetChildren() do
-				if child:IsA("Frame") and child ~= bubble and child.LayoutOrder < oldestOrder then
+				if child:IsA("Frame") and child ~= row and child.LayoutOrder < oldestOrder then
 					oldest, oldestOrder = child, child.LayoutOrder
 				end
 			end
@@ -2879,19 +3227,138 @@ do
 				chatCount -= 1
 			end
 		end
-		return bubble, text
+		return row, bubble, label
 	end
 
-	local function addMessage(kind: string, body: string)
-		local _, text = newBubble(kind)
-		local prefix = if kind == "user" then "Você: " elseif kind == "claude" then "Claude: " else ""
-		text.Text = prefix .. string.sub(body, 1, 8000)
+	-- "Copiar": troca o balão por uma caixa de texto selecionável (o Studio não deixa plugins usarem a área de transferência).
+	local function attachCopy(bubble: Frame, label: TextLabel, raw: string)
+		local copy = Instance.new("TextButton")
+		copy.LayoutOrder = 9
+		copy.Size = UDim2.new(0, 0, 0, 16)
+		copy.AutomaticSize = Enum.AutomaticSize.X
+		copy.BackgroundTransparency = 1
+		copy.BorderSizePixel = 0
+		copy.Font = Enum.Font.SourceSans
+		copy.TextSize = 12
+		copy.Text = "Copiar"
+		copy.Parent = bubble
+		bind(copy, "TextColor3", "SubText")
+		local box: TextBox? = nil
+		copy.MouseButton1Click:Connect(function()
+			if box then
+				box:Destroy()
+				box = nil
+				label.Visible = true
+				copy.Text = "Copiar"
+				return
+			end
+			local selectable = Instance.new("TextBox")
+			selectable.LayoutOrder = 1
+			selectable.Size = UDim2.new(0, math.max(120, label.AbsoluteSize.X), 0, 0)
+			selectable.AutomaticSize = Enum.AutomaticSize.Y
+			selectable.BackgroundTransparency = 1
+			selectable.BorderSizePixel = 0
+			selectable.MultiLine = true
+			selectable.TextWrapped = true
+			selectable.TextEditable = false
+			selectable.ClearTextOnFocus = false
+			selectable.TextXAlignment = Enum.TextXAlignment.Left
+			selectable.TextYAlignment = Enum.TextYAlignment.Top
+			selectable.Font = Enum.Font.SourceSans
+			selectable.TextSize = 15
+			selectable.Text = string.sub(raw, 1, 8000)
+			selectable.Parent = bubble
+			bind(selectable, "TextColor3", "MainText")
+			box = selectable
+			label.Visible = false
+			copy.Text = "Voltar"
+			selectable:CaptureFocus()
+			selectable.CursorPosition = #selectable.Text + 1
+			selectable.SelectionStart = 1
+		end)
+	end
+
+	local function addMessage(kind: string, text: string, rich: string?, time: string?, skipSave: boolean?)
+		local stamp = time or os.date("%H:%M")
+		local _, bubble, label = buildRow(kind, text, rich, stamp)
+		if kind == "claude" and bubble then
+			attachCopy(bubble, label, text)
+		end
+		if (kind == "user" or kind == "claude") and not skipSave then
+			table.insert(history, {
+				kind = kind,
+				text = string.sub(text, 1, CHAT_HISTORY_CHARS),
+				rich = if rich and #rich <= CHAT_HISTORY_CHARS then rich else nil,
+				time = stamp,
+			})
+			saveHistory()
+		end
 		scrollToEnd()
 	end
 
+	local function addSystem(text: string)
+		addMessage("system", text, nil, nil, true)
+	end
+
+	---------------------------------------------------------------------
+	-- Status ao vivo
+	---------------------------------------------------------------------
+	local chatAlive = true
+	plugin.Unloading:Connect(function()
+		chatAlive = false
+	end)
+
+	local function refreshStatus()
+		local now = os.clock()
+		local text, color
+		if chatState.thinkingSince and now - chatState.thinkingSince > THINKING_TIMEOUT then
+			chatState.thinkingSince = nil
+		end
+		if not running then
+			text, color = "Desconectado — clique em Conectar no painel AI Game Builder", STATUS_COLORS.offline
+		elseif not chatSessionId then
+			text, color = "Aguardando o servidor — abra o Claude Code (npm.cmd run chat)", STATUS_COLORS.thinking
+		elseif now - chatState.lastCommandAt < WORK_WINDOW and chatState.lastCommandAt > 0 then
+			text = ("Trabalhando: %s (%d ações)"):format(chatState.lastLabel, chatState.commands)
+			color = STATUS_COLORS.working
+		elseif chatState.thinkingSince then
+			text = "Claude pensando" .. string.rep(".", 1 + math.floor(now * 2) % 3)
+			color = STATUS_COLORS.thinking
+		elseif chatState.lastReplyAt > 0 and now - chatState.lastReplyAt < 4 then
+			text, color = "Respondeu", STATUS_COLORS.ready
+		else
+			text, color = "Pronto", STATUS_COLORS.ready
+		end
+		statusLabel.Text = text
+		statusDot.BackgroundColor3 = color
+	end
+
+	chatNote = function(commandType: string)
+		if commandType == "chat_append" or commandType == "screenshot_check" then
+			return
+		end
+		chatState.lastCommandAt = os.clock()
+		chatState.lastLabel = COMMAND_LABELS[commandType] or ("executando " .. commandType)
+		chatState.commands += 1
+	end
+
+	task.spawn(function()
+		while chatAlive do
+			task.wait(0.5)
+			refreshStatus()
+		end
+	end)
+
+	---------------------------------------------------------------------
+	-- Envio
+	---------------------------------------------------------------------
 	local function postChat(body: any): (boolean, string?)
 		if not chatSessionId then
-			return false, "Sem conexão com o servidor: clique em Conectar no painel principal."
+			if not running then
+				return false, "O plugin está desconectado: clique em Conectar no painel AI Game Builder."
+			end
+			return false,
+				"Ainda sem servidor: abra o Claude Code (npm.cmd run chat) e espere o painel AI Game Builder mostrar Conectado."
 		end
 		local response, err = request("POST", "/chat?session=" .. HttpService:UrlEncode(chatSessionId), body)
 		if not response then
@@ -2911,9 +3378,8 @@ do
 		return false, ("Erro do servidor (HTTP %d): %s"):format(response.StatusCode, tostring(decoded.error or ""))
 	end
 
-	local sendToken = 0
-	local function sendChat()
-		local text = string.gsub(chatInput.Text, "^%s+", "")
+	local function sendMessage(raw: string)
+		local text = string.gsub(raw, "^%s+", "")
 		text = string.gsub(text, "%s+$", "")
 		if text == "" then
 			return
@@ -2931,28 +3397,38 @@ do
 				selection = nil
 			end
 		end
-		chatInput.Text = ""
 		addMessage("user", text)
+		table.insert(sentHistory, text)
+		sentCursor = #sentHistory + 1
 		local sentAt = os.clock()
-		sendToken += 1
-		local token = sendToken
+		chatState.sentAt = sentAt
+		chatState.commands = 0
+		chatState.thinkingSince = sentAt
+		refreshStatus()
 		task.spawn(function()
 			local ok, problem = postChat({ kind = "message", text = text, selection = selection })
 			if not ok then
-				addMessage("system", problem or "Não foi possível enviar.")
+				chatState.thinkingSince = nil
+				addSystem(problem or "Não foi possível enviar.")
+				refreshStatus()
 				return
 			end
 			task.wait(CHAT_REPLY_HINT_SECONDS)
-			if token == sendToken and lastClaudeAt < sentAt then
-				addMessage(
-					"system",
-					"Ainda sem resposta. O Claude Code foi aberto com `npm run chat`? Ele precisa ficar aberto no terminal."
+			if chatState.sentAt == sentAt and chatState.lastReplyAt < sentAt and chatState.commands == 0 then
+				addSystem(
+					"Ainda sem resposta. O Claude Code foi aberto com `npm.cmd run chat`? Ele precisa ficar aberto no terminal."
 				)
 			end
 		end)
 	end
 
-	sendButton.MouseButton1Click:Connect(sendChat)
+	local function sendInput()
+		local text = chatInput.Text
+		chatInput.Text = ""
+		sendMessage(text)
+	end
+
+	sendButton.MouseButton1Click:Connect(sendInput)
 	clearButton.MouseButton1Click:Connect(function()
 		for _, child in chatScroll:GetChildren() do
 			if child:IsA("Frame") then
@@ -2960,6 +3436,8 @@ do
 			end
 		end
 		chatCount = 0
+		history = {}
+		saveHistory()
 	end)
 
 	-- Enter envia; Shift+Enter quebra a linha (a caixa é multilinha, então o Enter chega como "\n" no texto).
@@ -2971,25 +3449,99 @@ do
 			and not UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
 		then
 			chatInput.Text = string.sub(text, 1, -2)
-			sendChat()
+			sendInput()
 		end
 	end)
 
+	-- ↑ / ↓ percorrem as mensagens enviadas.
+	UserInputService.InputBegan:Connect(function(input)
+		if not chatInput:IsFocused() or #sentHistory == 0 then
+			return
+		end
+		local navigating = chatInput.Text == "" or chatInput.Text == sentHistory[sentCursor]
+		if not navigating then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.Up then
+			sentCursor = math.max(1, sentCursor - 1)
+			chatInput.Text = sentHistory[sentCursor]
+			chatInput.CursorPosition = #chatInput.Text + 1
+		elseif input.KeyCode == Enum.KeyCode.Down then
+			sentCursor = math.min(#sentHistory + 1, sentCursor + 1)
+			chatInput.Text = sentHistory[sentCursor] or ""
+			chatInput.CursorPosition = #chatInput.Text + 1
+		end
+	end)
+
+	-- Atalhos
+	local QUICK = {
+		{
+			"Testar jogo",
+			"Teste o jogo: rode studio_run_playtest com explore true, me mostre os prints e diga o que funcionou e o que deu errado.",
+		},
+		{ "Tirar print", "Tire um print da minha tela agora (studio_view mode screen) e descreva o que você vê." },
+		{ "Ver mapa", "Mostre o mapa de cima do meu lugar (studio_view mode map) e descreva o que existe." },
+		{ "Desfazer", "Desfaça a última alteração que você fez (studio_history undo)." },
+	}
+	for index, entry in QUICK do
+		local chip = makeButton(chipsRow, index, entry[1], 13)
+		chip.Size = UDim2.new(0, 0, 0, 24)
+		chip.AutomaticSize = Enum.AutomaticSize.X
+		local chipPad = Instance.new("UIPadding")
+		chipPad.PaddingLeft = UDim.new(0, 9)
+		chipPad.PaddingRight = UDim.new(0, 9)
+		chipPad.Parent = chip
+		chip.MouseButton1Click:Connect(function()
+			sendMessage(entry[2])
+		end)
+	end
+
+	---------------------------------------------------------------------
+	-- Avisos com o painel fechado
+	---------------------------------------------------------------------
+	local function notifyArrival()
+		if chatWidget.Enabled then
+			return
+		end
+		if autoOpen then
+			chatWidget.Enabled = true
+			return
+		end
+		chatWidget.Title = "AI Chat •"
+		chatToolbarButton:SetActive(true)
+	end
+	chatWidget:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if chatWidget.Enabled then
+			chatWidget.Title = "AI Chat"
+		end
+		chatToolbarButton:SetActive(chatWidget.Enabled)
+	end)
+
+	---------------------------------------------------------------------
+	-- Pedido de permissão (Permitir / Negar)
+	---------------------------------------------------------------------
 	local function addPermission(p: any)
 		chatWidget.Enabled = true
-		local bubble, text = newBubble("permission")
 		local preview = string.sub(tostring(p.preview or ""), 1, 600)
-		text.Text = ("O Claude quer usar %s:\n%s%s"):format(
+		local body = ("O Claude quer usar %s:\n%s%s"):format(
 			string.sub(tostring(p.tool or "?"), 1, 80),
 			string.sub(tostring(p.description or ""), 1, 400),
 			if preview ~= "" then "\n" .. preview else ""
 		)
+		local _, bubble, text = buildRow("permission", body, nil, os.date("%H:%M"))
+		if not bubble then
+			return
+		end
 		local requestId = tostring(p.requestId or "")
 		local row = Instance.new("Frame")
 		row.LayoutOrder = 2
 		row.Size = UDim2.new(1, 0, 0, 28)
 		row.BackgroundTransparency = 1
 		row.Parent = bubble
+		-- A largura do balão vem do texto; a linha de botões precisa de um mínimo.
+		local minWidth = Instance.new("UISizeConstraint")
+		minWidth.MinSize = Vector2.new(190, 0)
+		minWidth.Parent = bubble
 		local function decide(behavior: string, label: string)
 			for _, child in row:GetChildren() do
 				if child:IsA("TextButton") then
@@ -3004,22 +3556,22 @@ do
 					else "\n→ não foi possível responder: " .. tostring(problem)
 			end)
 		end
-		local allow = Instance.new("TextButton")
+		local allow = makeButton(row, 1, "Permitir", 15)
 		allow.Size = UDim2.new(0.5, -3, 1, 0)
+		unbind(allow, "BackgroundColor3")
+		unbind(allow, "TextColor3")
 		allow.BackgroundColor3 = Color3.fromRGB(50, 130, 60)
 		allow.TextColor3 = Color3.new(1, 1, 1)
-		allow.Font = Enum.Font.SourceSansBold
-		allow.TextSize = 15
-		allow.Text = "Permitir"
-		allow.Parent = row
 		allow.MouseButton1Click:Connect(function()
 			decide("allow", "Permitido")
 		end)
-		local deny = allow:Clone()
+		local deny = makeButton(row, 2, "Negar", 15)
 		deny.Position = UDim2.new(0.5, 3, 0, 0)
+		deny.Size = UDim2.new(0.5, -3, 1, 0)
+		unbind(deny, "BackgroundColor3")
+		unbind(deny, "TextColor3")
 		deny.BackgroundColor3 = Color3.fromRGB(160, 60, 60)
-		deny.Text = "Negar"
-		deny.Parent = row
+		deny.TextColor3 = Color3.new(1, 1, 1)
 		deny.MouseButton1Click:Connect(function()
 			decide("deny", "Negado")
 		end)
@@ -3028,10 +3580,13 @@ do
 
 	handlers.chat_append = function(p)
 		if p.kind == "claude" then
-			lastClaudeAt = os.clock()
-			addMessage("claude", tostring(p.text or ""))
+			chatState.lastReplyAt = os.clock()
+			chatState.thinkingSince = nil
+			addMessage("claude", tostring(p.text or ""), if type(p.rich) == "string" then p.rich else nil)
+			notifyArrival()
+			refreshStatus()
 		elseif p.kind == "permission" then
-			lastClaudeAt = os.clock()
+			chatState.lastReplyAt = os.clock()
 			addPermission(p)
 		else
 			error("chat_append: kind desconhecido")
@@ -3039,7 +3594,40 @@ do
 		return { ok = true }
 	end
 
-	addMessage("system", "Chat do AI Game Builder. Abra o Claude Code com `npm run chat` e escreva aqui.")
+	---------------------------------------------------------------------
+	-- Histórico salvo e boas-vindas
+	---------------------------------------------------------------------
+	local okHistory, saved = pcall(function()
+		local raw = plugin:GetSetting("RAGB_ChatHistory")
+		return if type(raw) == "string" then HttpService:JSONDecode(raw) else nil
+	end)
+	if okHistory and type(saved) == "table" then
+		for _, entry in saved do
+			if
+				type(entry) == "table"
+				and (entry.kind == "user" or entry.kind == "claude")
+				and type(entry.text) == "string"
+			then
+				table.insert(history, entry)
+				addMessage(
+					entry.kind,
+					entry.text,
+					if type(entry.rich) == "string" then entry.rich else nil,
+					entry.time,
+					true
+				)
+				if entry.kind == "user" then
+					table.insert(sentHistory, entry.text)
+				end
+			end
+		end
+		sentCursor = #sentHistory + 1
+	end
+	if #history == 0 then
+		addSystem("Chat do AI Game Builder. Abra o Claude Code com `npm.cmd run chat` e escreva aqui.")
+	end
+	layoutScroll()
+	refreshStatus()
 
 	chatToolbarButton.Click:Connect(function()
 		chatWidget.Enabled = not chatWidget.Enabled

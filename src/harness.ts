@@ -8,12 +8,15 @@ export const HARNESS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "
 export interface PlaytestHarness {
   server: string;
   client: string;
+  /** Módulo do teste automático (`explore`); o plugin só o cria quando o teste pede. */
+  explore: string;
 }
 
 export function loadHarness(dir: string = HARNESS_DIR): PlaytestHarness {
   return {
     server: readFileSync(join(dir, "Runner.server.luau"), "utf8"),
     client: readFileSync(join(dir, "Reporter.client.luau"), "utf8"),
+    explore: readFileSync(join(dir, "Explore.luau"), "utf8"),
   };
 }
 

@@ -122,8 +122,22 @@ export interface CheckResult {
   detail?: string;
 }
 
+export interface ExploreTarget {
+  name: string;
+  kind: string;
+  reached?: boolean;
+  /** true = a ação teve efeito confirmado; false = sem efeito; ausente = não houve ação. */
+  acted?: boolean;
+  changes?: string[];
+  note?: string;
+}
+
 export interface RunReport {
   ok?: boolean;
+  /** Hora (ms) em que o harness começou e marcas da linha do tempo (a mesma hora de parede dos prints). */
+  startedWall?: number;
+  timeline?: { t: number; wall: number; label: string }[];
+  explore?: { visited?: number; total?: number; targets?: ExploreTarget[] };
   durationSeconds?: number;
   ran?: number;
   players?: number;
@@ -150,6 +164,21 @@ export function formatRun(report: RunReport, opts: { includeOutput?: boolean; ti
   if (checks.length) {
     out.push("Verificações:");
     for (const c of checks) out.push(`${c.passed ? "✓" : "✗"} [${c.source}] ${c.name}${c.detail ? ` — ${clip(c.detail, 200)}` : ""}`);
+  }
+  if (report.explore?.targets?.length) {
+    const e = report.explore;
+    out.push(`Exploração: chegou a ${e.visited ?? e.targets!.filter((t) => t.reached).length}/${e.total ?? e.targets!.length} alvos`);
+    for (const t of e.targets!) {
+      const bits = [
+        t.reached === undefined ? null : t.reached ? "chegou" : "não chegou",
+        t.acted === undefined ? null : t.acted ? "ação ok" : "ação sem efeito",
+        t.changes?.length ? t.changes.join(", ") : null,
+        t.note ? clip(t.note, 120) : null,
+      ].filter(Boolean);
+      out.push(`- ${t.name} (${t.kind}): ${bits.join(" · ")}`);
+    }
+  } else if (report.timeline?.length) {
+    out.push("Linha do tempo:", ...report.timeline.slice(0, 25).map((m) => `- ${m.t} s · ${m.label}`));
   }
   if (errors.length) out.push("Erros:", ...formatErrors(errors));
   if (report.notes?.length) out.push("Notas:", ...report.notes.map((n) => `- ${n}`));

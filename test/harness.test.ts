@@ -54,6 +54,42 @@ describe("harness do playtest", () => {
     expect(describedMembers("cliente").length).toBeGreaterThan(6);
   });
 
+  it("linha do tempo, ações do jogador e exploração usam os mesmos nomes no plugin, no servidor e no harness", () => {
+    // O servidor MCP lê estes campos do resultado do playtest (startedWall e timeline cruzam com a hora dos prints).
+    for (const field of ["startedWall = startedWall", "timeline = timeline", "explore = extra.explore"]) expect(harness.server).toContain(field);
+    expect(harness.server).toContain("DateTime.now().UnixTimestampMillis");
+    // RemoteEvent Act: o plugin cria, o servidor dispara, o cliente escuta e responde pelo canal Report.
+    expect(plugin).toContain('actEvent.Name = "Act"');
+    expect(harness.server).toContain('shared:FindFirstChild("Act")');
+    expect(harness.client).toContain('shared:FindFirstChild("Act")');
+    expect(harness.server).toContain('kind == "act"');
+    expect(harness.client).toContain('send("act"');
+    // O tratador de ações existe mesmo sem ClientChecks (vem antes do return antecipado).
+    expect(harness.client.indexOf("actEvent.OnClientEvent")).toBeGreaterThan(-1);
+    expect(harness.client.indexOf("actEvent.OnClientEvent")).toBeLessThan(harness.client.indexOf("if not clientChecks then"));
+    // Toda ação pedida pelo servidor existe no cliente.
+    const asked = new Set(
+      [...(harness.server + harness.explore).matchAll(/ctx\.act\("([a-z]+)"/g)].map((m) => m[1]),
+    );
+    for (const op of ["prompt", "camera", "activate"]) asked.add(op);
+    for (const op of asked) expect(harness.client, `ação ${op}`).toMatch(new RegExp(`function actions\\.${op}\\(`));
+    // Módulo Explore: o plugin cria só quando o teste pede; o servidor carrega pelo mesmo nome.
+    expect(plugin).toContain('newScript("ModuleScript", "Explore"');
+    expect(harness.server).toContain('script.Parent:FindFirstChild("Explore")');
+    expect(harness.explore).toContain("return function(ctx)");
+  });
+
+  it("o módulo Explore só usa ctx.* que existem no servidor do playtest", () => {
+    const server = ctxMembers(harness.server);
+    const used = [...new Set([...harness.explore.matchAll(/\bctx\.([a-zA-Z]+)/g)].map((m) => m[1]))];
+    expect(used.length).toBeGreaterThan(8);
+    for (const name of used) expect(server, `Explore usa ctx.${name}`).toContain(name);
+    // Tags que a exploração procura = tags que os kits e templates realmente usam.
+    for (const tag of ["Checkpoint", "ObjetivoMissao", "PontoDeVenda", "Coletavel", "Recurso", "OvoPet", "NPCDialogo", "SpawnRoubo", "Inimigo"]) {
+      expect(harness.explore, tag).toContain(tag);
+    }
+  });
+
   it("embrulha as verificações como módulo que devolve function(ctx)", () => {
     expect(wrapChecks('ctx.check("a", true)')).toBe('return function(ctx)\nctx.check("a", true)\nend\n');
   });

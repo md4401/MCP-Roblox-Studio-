@@ -142,7 +142,7 @@ describe("chat do Studio (canal do Claude Code)", () => {
     await connectPlugin();
     const r = await client.callTool({ name: "studio_chat_reply", arguments: { text: "Pronto, torre maior!" } });
     expect(r.isError).toBeFalsy();
-    expect(appended).toEqual([{ kind: "claude", text: "Pronto, torre maior!" }]);
+    expect(appended).toEqual([{ kind: "claude", text: "Pronto, torre maior!", rich: "Pronto, torre maior!" }]);
   });
 
   it("studio_chat_reply explica quando o Studio está desconectado ou o plugin é antigo", async () => {
@@ -223,6 +223,50 @@ describe("chat do Studio (canal do Claude Code)", () => {
     for (const kind of ['kind = "message"', 'kind = "verdict"', 'p.kind == "claude"', 'p.kind == "permission"']) {
       expect(plugin, kind).toContain(kind);
     }
-    expect(plugin).toContain("RichText = false");
+    // Só o texto do Claude vira RichText (o servidor já escapa tudo); o resto fica sempre em texto puro.
+    expect(plugin).toContain('label.RichText = kind == "claude" and rich ~= nil');
+    expect(plugin).toContain("type(p.rich) == \"string\"");
+  });
+
+  it("o status ao vivo do chat tem um rótulo em português para cada comando do plugin", () => {
+    const plugin = readFileSync(join(import.meta.dirname, "..", "plugin", "RobloxAIGameBuilder.server.luau"), "utf8");
+    expect(plugin).toContain("chatNote(tostring(command.type))");
+    const labels = new Set([...plugin.matchAll(/^\t\t([a-z_]+) = "[^"\n]+",$/gm)].map((m) => m[1]));
+    const handlers = [...plugin.matchAll(/^handlers\.([a-z_]+) = /gm)].map((m) => m[1]);
+    expect(handlers.length).toBeGreaterThan(25);
+    for (const name of handlers) {
+      if (["chat_append", "screenshot_check"].includes(name)) continue;
+      expect(labels.has(name), `falta rótulo de status para o comando ${name}`).toBe(true);
+    }
+  });
+
+  it("os atalhos do chat citam ferramentas que existem", async () => {
+    const plugin = readFileSync(join(import.meta.dirname, "..", "plugin", "RobloxAIGameBuilder.server.luau"), "utf8");
+    const quick = plugin.slice(plugin.indexOf("local QUICK = {"), plugin.indexOf("for index, entry in QUICK do"));
+    const cited = [...new Set([...quick.matchAll(/studio_[a-z_]+/g)].map((m) => m[0]))];
+    expect(cited.length).toBeGreaterThanOrEqual(3);
+    const names = new Set((await client.listTools()).tools.map((t) => t.name));
+    for (const tool of cited) expect(names.has(tool), tool).toBe(true);
+    // e os modos/parâmetros citados existem no esquema
+    const view = (await client.listTools()).tools.find((t) => t.name === "studio_view")!;
+    expect(JSON.stringify(view.inputSchema)).toContain('"screen"');
+    expect(JSON.stringify(view.inputSchema)).toContain('"map"');
+    const playtest = (await client.listTools()).tools.find((t) => t.name === "studio_run_playtest")!;
+    expect(JSON.stringify(playtest.inputSchema)).toContain("explore");
+  });
+
+  it("o chat guarda o histórico, avisa com o painel fechado e segue o tema do Studio", () => {
+    const plugin = readFileSync(join(import.meta.dirname, "..", "plugin", "RobloxAIGameBuilder.server.luau"), "utf8");
+    for (const needle of [
+      "RAGB_ChatHistory",
+      "RAGB_ChatAutoOpen",
+      "ThemeChanged",
+      "StudioStyleGuideColor",
+      'chatWidget.Title = "AI Chat •"',
+      "chatToolbarButton:SetActive(",
+      "Enum.KeyCode.Up",
+    ]) {
+      expect(plugin, needle).toContain(needle);
+    }
   });
 });

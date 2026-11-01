@@ -18,9 +18,10 @@ import { HELP_TOPICS } from "../src/tools/help.js";
 const estimate = (text: string) => Math.round(text.length / 3.5);
 
 // definitions: 4.500 até a v0.6.0; 5.200 a partir da v0.7.0 (7 ferramentas novas: ver, terreno, luz, prefabs,
-// assets, histórico, templates). Ao subir, justifique aqui.
+// assets, histórico, templates); 5.300 a partir da v0.10.0 (studio_run_playtest ganha screenshots/explore e
+// studio_view ganha o modo screen: +47 tokens; o detalhe fica em studio_help). Ao subir, justifique aqui.
 const BUDGET = {
-  definitions: 5200,
+  definitions: 5300,
   perTool: 200,
   instructions: 450,
   kitSummary: 900,

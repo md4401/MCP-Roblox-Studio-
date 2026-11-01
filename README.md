@@ -36,7 +36,7 @@ Claude Code ──stdio (MCP)──> servidor Node ──HTTP 127.0.0.1:44877─
 
 ## Início rápido
 
-Já tem Node.js 20+, Git, o [Claude Code](https://code.claude.com/docs/en/quickstart) (com login) e o Roblox Studio?
+Já tem Node.js (22 LTS recomendado; funciona a partir do 20), Git, o [Claude Code](https://code.claude.com/docs/en/quickstart) (com login) e o Roblox Studio?
 
 **Windows (PowerShell)** — um comando por linha, esperando cada um terminar:
 
@@ -79,12 +79,14 @@ Os exemplos usam o **Windows PowerShell**; onde o macOS é diferente, está indi
 
 | Você precisa de | Como conferir | Como instalar no Windows |
 | --- | --- | --- |
-| **Node.js 20+** (para desenvolver o projeto: 22.12+) | `node -v` mostra `v20` ou maior | `winget install OpenJS.NodeJS.LTS` ou o instalador LTS de [nodejs.org](https://nodejs.org) |
+| **Node.js 22 LTS** (recomendado; o servidor funciona a partir do Node 20) | `node -v` mostra `v22` ou maior (`v20` também serve) | `winget install OpenJS.NodeJS.LTS` ou o instalador LTS de [nodejs.org](https://nodejs.org) |
 | **Git** (ou baixe o ZIP, veja o passo 1) | `git --version` | `winget install Git.Git` ou [git-scm.com](https://git-scm.com/downloads/win) |
 | **Claude Code**, com login | `claude --version` | `irm https://claude.ai/install.ps1 \| iex` (PowerShell) ou `winget install Anthropic.ClaudeCode`; depois rode `claude` e faça o login no navegador |
 | **Roblox Studio** | abre e carrega um lugar | [create.roblox.com](https://create.roblox.com) |
 
+- No **Node 20**, o `npm install` mostra um aviso `npm warn EBADENGINE … vitest` (a ferramenta de testes pede o Node 22): pode ignorar, o build e o servidor funcionam normalmente. No Node 22 ou mais novo o aviso não aparece.
 - O Claude Code exige um plano pago (Pro, Max, Team ou Enterprise) ou uma chave de API do Console; o plano grátis do claude.ai não inclui.
+- **Sem terminal?** Em vez do `claude`, dá para usar o **app de desktop** do Claude (aba Code): veja o [passo 4 (alternativa)](#passo-4-alternativa--usar-o-app-claude-code-sem-terminal). O Node.js continua necessário.
 - O Git para Windows é opcional para o Claude Code, mas é o que usamos para baixar este projeto.
 - No macOS: `brew install node git` e `brew install --cask claude-code` (ou `curl -fsSL https://claude.ai/install.sh | bash`).
 - O plugin só existe para **Windows e macOS** (é o que o Roblox Studio suporta). No Linux dá para desenvolver e
@@ -112,8 +114,9 @@ npm.cmd install
 npm.cmd run build
 ```
 
-✅ **Deu certo se** o `npm.cmd install` termina com algo como `added … packages`, o `npm.cmd run build` não mostra
-erros, e este comando responde `True`:
+✅ **Deu certo se** o `npm.cmd install` termina com algo como `added … packages … found 0 vulnerabilities`, o
+`npm.cmd run build` não mostra erros, e este comando responde `True`. São **normais** e podem ser ignorados: o aviso
+`npm notice New major version of npm available` e, no Node 20, o `EBADENGINE` do vitest.
 
 ```powershell
 Test-Path dist\index.js
@@ -175,7 +178,7 @@ Não está na pasta do projeto? Escreva o caminho completo:
 - Para mudar a porta, coloque `-e` **depois** do nome (antes do `--`):
   `claude mcp add --scope user roblox-ai-game-builder -e RAGB_PORT=45000 -- node "…"`. O `-e` logo antes do nome
   faz o Claude Code confundir o nome com uma variável.
-- Alternativa: copie o `.mcp.json` deste repositório para a pasta do seu jogo e ajuste o caminho do `dist/index.js`.
+- Sem o comando `claude mcp add` (por exemplo, no app de desktop): use um arquivo `.mcp.json` na pasta do jogo — veja o [passo 4 (alternativa)](#passo-4-alternativa--usar-o-app-claude-code-sem-terminal). O `.mcp.json` que vem neste repositório é só um modelo (usa caminho relativo e só funciona dentro da pasta do projeto).
 
 Variáveis de ambiente opcionais do servidor:
 
@@ -189,16 +192,74 @@ Variáveis de ambiente opcionais do servidor:
 `Failed to connect`, o caminho está errado ou faltou o `npm.cmd run build`. Para registrar de novo, rode
 `claude mcp remove roblox-ai-game-builder --scope user` e repita o comando.
 
+### Passo 4 (alternativa) — usar o app Claude Code, sem terminal
+
+Prefere o **app de desktop** do Claude (aba **Code**) em vez do terminal? Dá para usar. O app **não precisa do
+`claude` no PowerShell** nem do `claude mcp add`: ele lê o mesmo tipo de configuração de MCP do terminal
+(`.mcp.json`), e o Node.js que você já instalou basta para o nosso servidor.
+
+1. Instale o app: [Windows (x64)](https://claude.ai/api/desktop/win32/x64/setup/latest/redirect) (ARM64: baixe pela
+   [página de download](https://claude.com/download)) ou macOS, e entre com a sua conta. A aba **Code** exige plano pago (Pro, Max, Team ou Enterprise).
+2. Crie a **pasta do jogo** (por exemplo `C:\Users\você\Documents\meu-jogo`).
+3. Dentro dela, crie um arquivo chamado `.mcp.json` (com o ponto no começo) com o caminho **completo** do
+   `dist/index.js`, **com barras normais** (`/`, assim não precisa dobrar as barras invertidas). No PowerShell, dentro da pasta do jogo:
+
+   ```powershell
+   cd "C:\Users\você\Documents\meu-jogo"
+   $json = @'
+   {
+     "mcpServers": {
+       "roblox-ai-game-builder": {
+         "command": "node",
+         "args": ["C:/Users/você/Documents/mcp-roblox-studio-/dist/index.js"]
+       }
+     }
+   }
+   '@
+   [System.IO.File]::WriteAllText("$PWD\.mcp.json", $json, (New-Object System.Text.UTF8Encoding $false))
+   ```
+
+   (Ou crie o arquivo no Bloco de Notas: em *Salvar como*, escolha **Todos os arquivos** e o nome `.mcp.json`,
+   senão ele vira `.mcp.json.txt`.) Para mudar a porta, acrescente `"env": { "RAGB_PORT": "45000" }` ao lado de `args`.
+4. No app, abra a aba **Code**, escolha **Local** e **Open folder…** → a pasta do jogo e inicie uma sessão.
+   Na primeira vez, o app pede para **aprovar o servidor MCP do projeto**: aprove.
+5. Pronto: o servidor sobe com a sessão. Siga para o [passo 5](#passo-5--conectar-o-studio) e, para conferir, peça
+   *"verifique a conexão com o Studio"*.
+
+**Como fica:** a memória do jogo (`.roblox-ai\`) e os scripts (`studio-src\`) são criados na pasta do jogo.
+O app também lê servidores do `claude_desktop_config.json` (o arquivo de configuração do app de chat do Claude) e do
+`~/.claude.json`, mas o `.mcp.json` na pasta do jogo é o jeito mais simples e o que recomendamos: o servidor sobe
+dentro da pasta do jogo e a memória fica nela.
+
+**Limitações do app:**
+
+- O **[chat dentro do Studio](#chat-dentro-do-studio)** depende de uma opção do terminal (`--dangerously-load-development-channels`)
+  que a documentação do app não lista. Para usar o chat, abra o Claude Code **pelo terminal** (`npm.cmd run chat`).
+  Todo o resto (construir, kits, templates, playtest…) funciona pelo app.
+- Os subagentes e o `/criar-jogo` vêm do passo 3 (`npm.cmd run install-agents`); digite `/` no app para ver se aparecem.
+  Se não aparecerem, descreva o jogo normalmente: a IA principal faz o fluxo sozinha.
+- Se o Node.js foi instalado com o app aberto, **feche e abra o app** para ele enxergar o `node`. Se ainda assim não achar, troque `"node"` pelo caminho
+  completo, como `"C:/Program Files/nodejs/node.exe"`.
+- Os dois (app e terminal) usam a mesma porta: não deixe os dois conectados ao Studio ao mesmo tempo.
+
 ### Passo 5 — Conectar o Studio
 
-1. Abra o Roblox Studio e um lugar (um *Baseplate* serve para testar). Tem que ser a janela de **edição**, não um teste Play.
-2. Na aba **Plugins**, clique em **Conectar** (grupo *AI Game Builder*). Na primeira vez o Studio pergunta se o
+> **Importante:** o servidor MCP **só existe enquanto o Claude Code está aberto** — é o Claude Code que o inicia.
+> Por isso, **abra o Claude Code antes** (`claude` no terminal, em qualquer pasta, ou uma sessão local no app, e deixe a janela aberta). Sem ele, o painel do
+> plugin mostra *"Aguardando servidor na porta 44877… (HttpError: ConnectFail)"*. É normal: assim que o Claude
+> Code abrir, o plugin conecta sozinho em até uns 10 segundos.
+
+1. Abra o Claude Code (`claude` no terminal, ou uma sessão local na pasta do jogo no app) e deixe a janela aberta.
+2. Abra o Roblox Studio e um lugar (um *Baseplate* serve para testar). Tem que ser a janela de **edição**, não um teste Play.
+3. Na aba **Plugins**, clique em **Conectar** (grupo *AI Game Builder*). Na primeira vez o Studio pergunta se o
    plugin pode acessar `127.0.0.1` (o seu próprio computador) — **permita**.
-3. Clique em **Painel** para ver o estado.
+4. Clique em **Painel** para ver o estado.
 
 ✅ **Deu certo se** o painel mostra **Conectado (porta 44877)** e o botão **Conectar** fica aceso.
-Se aparecer *"requisições HTTP bloqueadas"*, você negou o acesso: em **Plugins → Manage Plugins** (gerenciar
-plugins) libere o acesso HTTP do *AI Game Builder* a `127.0.0.1` (o nome do menu varia com a versão do Studio) e clique em Conectar de novo.
+Se aparecer *"requisições HTTP bloqueadas"*, o acesso a `127.0.0.1` foi negado. Ajuste a permissão do plugin
+*AI Game Builder* nas configurações de plugins do Studio (o lugar e o nome do menu variam conforme a versão do Studio)
+e clique em **Conectar** de novo. Se não encontrar essa opção, reinstale o plugin (`npm.cmd run install-plugin`),
+feche o Studio por completo e abra de novo.
 
 Só **uma janela do Studio** fica conectada por vez: ao conectar outra, a anterior é desconectada (o painel dela
 avisa). A porta padrão é diferente da do MCP oficial da Roblox, então os dois podem rodar juntos.
@@ -295,8 +356,21 @@ Os passos 1 e 4 da [instalação](#instalação-passo-a-passo) precisam estar fe
    **I am using this for local development** (o recurso está em testes, então canais próprios usam
    `--dangerously-load-development-channels`; o script já passa a opção certa).
 2. No Studio, conecte o plugin e abra **Plugins → AI Game Builder → Chat** (painel **AI Chat**).
-3. Escreva e envie (**Enter** envia, **Shift+Enter** quebra a linha). A caixa **Incluir seleção** manda junto
-   as peças que você selecionou — por exemplo, selecione uma torre e escreva *"deixa isso maior"*.
+3. Escreva e envie (**Enter** envia, **Shift+Enter** quebra a linha; **↑** e **↓** repetem as mensagens enviadas).
+   O botão **Seleção** manda junto as peças que você selecionou — por exemplo, selecione uma torre e escreva *"deixa
+   isso maior"*.
+
+**O que o painel mostra:**
+
+- **Barra de status ao vivo:** *Desconectado* · *Aguardando o servidor* · *Claude pensando…* · *Trabalhando: construindo
+  (12 ações)* (o que o Claude está fazendo no Studio, em português) · *Respondeu* · *Pronto*.
+- **Respostas com formatação:** negrito, itálico, `código`, blocos de código, listas e títulos (o texto é escapado:
+  nada vira marcação do Studio). **Copiar** abaixo da resposta troca o balão por um texto selecionável (Ctrl+C).
+- **Atalhos:** *Testar jogo* (teste automático com prints), *Tirar print*, *Ver mapa* e *Desfazer*.
+- **Tema claro/escuro:** as cores seguem o tema do Studio. Balões com nome e hora; a caixa de texto cresce.
+- **Histórico:** as últimas 40 mensagens ficam salvas entre sessões do Studio (**Limpar** apaga).
+- **Aviso com o painel fechado:** o título vira **AI Chat •** e o botão da barra acende quando chega uma resposta;
+  **Abrir ao responder** abre o painel sozinho. Pedidos de permissão sempre abrem o painel.
 
 **Permissões:** quando o Claude Code pede permissão para uma ação (rodar um comando, editar um arquivo), o
 pedido aparece no painel com os botões **Permitir** e **Negar**; responder no terminal também funciona, vale
@@ -307,8 +381,8 @@ a primeira resposta. Só o Studio conectado a este servidor consegue enviar mens
 - O terminal com o Claude Code precisa ficar **aberto** (pode ficar minimizado): é ele que recebe as mensagens.
 - Exige login com conta claude.ai ou chave de API do Console. Em planos Team/Enterprise, um administrador
   precisa ativar os channels; Amazon Bedrock, Google Cloud e Microsoft Foundry não têm channels.
-- O recurso pode mudar enquanto estiver em testes. O histórico do painel fica só na memória (some ao fechar o
-  Studio); o histórico de verdade fica na sessão do Claude Code.
+- O recurso pode mudar enquanto estiver em testes. O painel guarda só as últimas 40 mensagens; o histórico completo
+  fica na sessão do Claude Code.
 - O terminal mostra só "enviado" quando o Claude responde; o texto da resposta aparece no Studio.
 - Mensagens de até 4.000 caracteres, no máximo uma por segundo.
 
@@ -430,13 +504,15 @@ Exemplo de `studio_build`:
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`), captura a tela e devolve a **imagem**; `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
+| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`), captura e devolve a **imagem**; `screen`: captura **como está agora**, sem mexer na câmera (para quando você mesmo está jogando); `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
 
-A captura de tela é **opcional e desligada por padrão**: ela pega a tela inteira onde o Studio está, então só
-funciona depois que você liga **Capturas de tela pela IA** no painel do plugin. A câmera volta à posição
-anterior depois da captura. Usa `screencapture`/`sips` no macOS, PowerShell no Windows e `import`
-(ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduzida para no máximo 1280 px. O modo `map` não
-precisa de permissão e é bem mais barato em tokens.
+A captura de tela é **opcional e desligada por padrão**: só funciona depois que você liga **Capturas de tela pela
+IA** no painel do plugin. Antes de capturar, o servidor **traz o Roblox Studio para a frente** (senão o print sairia do
+terminal que está por cima) e, no **Windows, captura só a janela do Studio** (se não achar a janela, cai para a tela
+principal); no macOS captura a tela principal depois de ativar o Studio. O Studio não pode estar minimizado. A câmera
+volta à posição anterior depois do `screenshot`. Usa PowerShell no Windows, `screencapture`/`sips` + `osascript` no
+macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduzida para no máximo 1280 px e salva em
+`.roblox-ai/screenshots/` (os 60 mais novos). O modo `map` não precisa de permissão e é bem mais barato em tokens.
 
 ### Mundo
 
@@ -492,8 +568,8 @@ As verificações são corpos de função Luau que recebem `ctx`:
 
 | Lado | `ctx` |
 | --- | --- |
-| Servidor | `player`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)` |
-| Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log` |
+| Servidor | `player`, `players`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)`, `mark(nome)`, `timeLeft()`, `errorCount()`, `equip(nome?)`, `prompt(alvo)`, `act(op, dados?)`, `report(chave, valor)` |
+| Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log`, `prompt(alvo)`, `activate()`, `jump()`, `camera(posição, olharPara)` |
 
 Com `players` de 2 a 8, o teste usa `ExecuteMultiplayerTestAsync` (servidor local com vários clientes): o
 servidor espera todos entrarem, `ctx.players` lista os jogadores e as verificações de cliente rodam em cada
@@ -503,6 +579,46 @@ Requer uma versão recente do Studio (com `StudioTestService`). O teste tem um l
 `durationSeconds + 75` s: se o Studio não encerrar o Play sozinho (há relatos de `EndTest` ignorado em
 algumas versões), a ferramenta avisa e é preciso clicar em **Stop**. Por segurança, os parâmetros vão numa
 instância injetada em vez de `GetTestArgs`, que tem relatos de devolver `nil`.
+
+### Testar o jogo e tirar prints
+
+Além das verificações em Luau, o Claude consegue **ver o jogo rodando** e **testá-lo sozinho**:
+
+| Quero… | Como | O que volta |
+| --- | --- | --- |
+| Prints do jogo durante o teste | `studio_run_playtest` com `screenshots: [10, 15, 20]` (segundos desde o envio; o Play leva ~6–12 s para abrir) | até 6 imagens do que o jogador vê, salvas em `.roblox-ai/screenshots/` |
+| Teste automático | `studio_run_playtest` com `explore: true` (duração padrão 45 s) | relatório do que foi visitado e do que mudou + 5 prints |
+| Ver a minha tela agora | `studio_view` com `mode: "screen"` | imagem da janela do Studio como está |
+
+**Teste automático (`explore`):** o jogador nasce, e o teste procura peças com as tags dos kits (`Checkpoint`,
+`ObjetivoMissao`, `PontoDeVenda`, `Coletavel`, `Recurso`, `OvoPet`, `NPCDialogo`, `SpawnRoubo`, `Inimigo`) e todo
+`ProximityPrompt`, visita até 10 (no máximo 2 de cada família, do mais perto ao mais longe), **age em cada um**
+(anda até lá, aperta o prompt, toca o checkpoint, equipa uma Tool e usa) e mostra o que mudou (placar, atributos,
+vida) e os erros novos. As suas `serverChecks` rodam antes. Exemplo do relatório:
+
+```
+Exploração: chegou a 4/5 alvos
+- Checkpoint1 (toque): chegou · placar Estágio 0→1
+- PontoDeVenda (toque): chegou
+- Ovo (prompt): chegou · ação sem efeito · o prompt não disparou (fora de alcance, desabilitado…)
+Prints (a hora do print é cruzada com a linha do tempo do teste):
+- print 1 · ≈ 4 s do Play · indo até Checkpoint1 (toque) — .roblox-ai/screenshots/playtest-1-….png
+```
+
+**Como o print combina com o teste:** o Studio só devolve o resultado no fim do teste, então não há como o plugin
+avisar "o Play começou". Em vez de adivinhar atrasos, o teste grava a hora de cada passo e o servidor grava a hora de
+cada print; no fim os dois são cruzados ("print 2 ≈ 14 s do Play, perto de PontoDeVenda"). Se um print saiu antes do
+jogo abrir, o relatório diz.
+
+**Ações do jogador nas suas verificações (experimental):** servidor — `ctx.mark(nome)`, `ctx.timeLeft()`,
+`ctx.equip(nomeDaTool?)`, `ctx.prompt(alvo)` (segura o ProximityPrompt e confirma pelo `Triggered`),
+`ctx.act("activate" | "jump" | "camera", …)`; cliente — `ctx.prompt`, `ctx.activate()`, `ctx.jump()`, `ctx.camera(posição,
+olharPara)`. **Não dá para clicar botões de interface** (o Roblox bloqueia a entrada simulada): use `ctx.invoke`/`ctx.fire`
+e prints para ver a interface.
+
+**Cuidados:** exige **Capturas de tela pela IA** ligado e o Studio visível (ele vai para a frente a cada print);
+com vários jogadores (`players` > 1) só a janela principal é capturada. As ações do jogador usam APIs do Roblox que
+variam por jogo; o relatório diz o que não funcionou em vez de esconder.
 
 ### Scripts no disco
 
@@ -612,7 +728,8 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 | *"O token '&&' não é um separador de instruções válido"* | Você está no Windows PowerShell 5.1: rode **um comando por linha** (sem `&&`) |
 | *"a execução de scripts foi desabilitada neste sistema"* (`npm.ps1`) | Use `npm.cmd` no lugar de `npm` (`npm.cmd install`) ou rode uma vez `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` e responda `S` |
 | `cd` diz *"Não é possível localizar o caminho … porque ele não existe"* | Você já está dentro da pasta ou escreveu o nome errado. Veja onde está com `Get-Location` e liste com `dir`; use o caminho completo entre aspas ou `cd ..` para subir |
-| `git`, `node`, `npm` ou `claude` "não é reconhecido" / "command not found" | Instale o programa ([Programas necessários](#programas-necessários)) e **abra um PowerShell novo**. Sem Git, baixe o ZIP (passo 1) |
+| `git`, `node` ou `npm` "não é reconhecido" / "command not found" | Instale o programa ([Programas necessários](#programas-necessários)) e **abra um PowerShell novo**. Sem Git, baixe o ZIP (passo 1) |
+| `claude` "não é reconhecido" | Ou o Claude Code não está instalado, ou a pasta dele não está no PATH. No PowerShell: `Test-Path "$env:USERPROFILE\.local\bin\claude.exe"`. **`False`** → instale: `irm https://claude.ai/install.ps1 \| iex` e abra um PowerShell novo. **`True`** → falta o PATH: `$p = [Environment]::GetEnvironmentVariable('PATH', 'User')` e depois `[Environment]::SetEnvironmentVariable('PATH', "$p;$env:USERPROFILE\.local\bin", 'User')`; feche e abra o PowerShell e confira com `claude --version` |
 | `node -v` mostra uma versão menor que 20 | Instale a versão LTS do Node.js (`winget install OpenJS.NodeJS.LTS`), abra um terminal novo e rode `npm.cmd install` e `npm.cmd run build` de novo |
 | `npm.cmd run build` dá erro de tipos/módulos | Rode `npm.cmd install` primeiro; confira que está na pasta do projeto (`dir package.json`) |
 | `claude mcp list` mostra `Failed to connect` | O caminho do `dist\index.js` está errado ou faltou o build: `claude mcp remove roblox-ai-game-builder --scope user` e refaça o [passo 4](#passo-4--registrar-o-servidor-no-claude-code) |
@@ -627,12 +744,17 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 
 | Sintoma | O que fazer |
 | --- | --- |
+| O painel mostra *"Aguardando servidor na porta 44877… (ConnectFail)"* | Nenhum servidor está rodando: ele só existe com o **Claude Code aberto**. Abra `claude` (qualquer pasta), deixe aberto e espere ~10 s: o painel conecta sozinho. Para conferir, com o Claude Code aberto: `curl.exe http://127.0.0.1:44877/health` deve mostrar `"ok":true` (no macOS: `curl`); se mostrar erro, rode `claude mcp list` e veja se o servidor está `Connected` |
+| O chat diz *"Ainda sem servidor"* ou *"plugin desconectado"* | Mesma causa: Claude Code fechado ou plugin desconectado. Abra o Claude Code e confira se o **Painel** mostra *Conectado* antes de escrever no chat |
 | `studio_status` diz que o Studio não está conectado | No Studio, aba Plugins → **Conectar**; confira a porta no **Painel** (padrão `44877`) |
 | "A porta 44877 já está em uso" | Outra instância do servidor está aberta (outro Claude Code?). Feche-a, ou veja quem usa a porta no PowerShell com `netstat -ano \| findstr 44877` e encerre com `taskkill /PID <número> /F`; outra saída é usar `RAGB_PORT` e ajustar a porta no plugin |
-| O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso HTTP a localhost para o plugin quando o Studio perguntar (o painel mostra "requisições HTTP bloqueadas" se negado) |
+| O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso quando o Studio perguntar. Se negou, ajuste a permissão do plugin nas configurações de plugins do Studio (o painel mostra "requisições HTTP bloqueadas" se negado) |
 | Mensagem de plugin/protocolo desatualizado | Rode `npm.cmd run build` e `npm.cmd run install-plugin`, depois reinicie o Studio ou reconecte |
 | "Desconectado: outra janela do Studio assumiu" | Só uma janela fica conectada; clique em Conectar na janela que quer usar |
 | Captura de tela falha | Ligue **Capturas de tela pela IA** no Painel; no Linux instale `imagemagick` ou `gnome-screenshot` |
+| O print sai do terminal / de outra janela | Deixe o Studio aberto e **não minimizado**: o servidor o traz para a frente antes de capturar. Se ainda sair errado, atualize o plugin (`npm.cmd run install-plugin`) |
+| O print mostra o jogo ainda carregando | O Play leva 6–12 s para abrir: peça `screenshots` mais tarde (ex.: `[12, 18]`); o relatório diz "antes do jogo abrir" quando isso acontece |
+| `explore` diz "o prompt não disparou" / "ação sem efeito" | Ações de jogador são experimentais: o prompt pode estar fora de alcance, desabilitado ou bloqueado por uma regra do jogo; confira o print e o Output |
 | Chat sem resposta | O Claude Code foi aberto com `npm.cmd run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio))? O terminal está aberto? Em Team/Enterprise, um admin precisa ativar channels |
 | Chat diz "plugin antigo" ou "servidor não tem o chat" | Rode `npm.cmd run build` e `npm.cmd run install-plugin` e reconecte |
 | Pedido de permissão não aparece no painel | Ele sempre aparece no terminal; no painel só se o chat estiver ligado e o Studio conectado |
@@ -685,7 +807,8 @@ scripts/                 install-plugin.mjs, install-agents.mjs
   `Host` diferente de localhost.
 - `studio_run_luau` executa código arbitrário no Studio com permissões de plugin. Revise as ações do
   agente e mantenha o lugar versionado/salvo.
-- Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão).
+- Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão); no Windows capturam só a janela
+  do Studio e ficam em `.roblox-ai/screenshots/` (apague quando quiser).
 - Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).
 - O chat só aceita mensagens da sessão do Studio conectada (identificador aleatório), com limite de tamanho e
   de frequência; um pedido de permissão só é liberado com um identificador que o próprio Claude Code emitiu.
@@ -694,4 +817,4 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 
 - Mais kits (times, veículos, construção, tycoon) e mais templates (corrida, terror).
 - Simulação de entradas no playtest (teclas e cliques) e comparação de capturas antes/depois.
-- Testar no Studio real a captura de tela no Windows/Linux e o playtest multiplayer em várias versões.
+- Testar no Studio real a captura da janela (Windows/macOS), o teste automático e o playtest multiplayer em várias versões.

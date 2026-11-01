@@ -49,10 +49,22 @@ atomic=true (padrão): se uma operação falhar, nada é aplicado.`,
 serverChecks e clientChecks são CORPOS de função Luau que recebem ctx.
 players (1–8): com mais de 1, roda servidor local com N clientes; ctx.players lista todos.
 Servidor: ctx.player, ctx.players, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), ctx.find(caminho),
-  ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(alvo), ctx.wait(s), ctx.log(...)
+  ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(alvo), ctx.wait(s), ctx.log(...),
+  ctx.mark(nome) (marca na linha do tempo), ctx.timeLeft(), ctx.errorCount(), ctx.equip(nomeDaTool?) -> bool,
+  ctx.prompt(alvo) -> (disparou, motivo), ctx.act(op, dados?, timeout?) -> (ok, detalhe), ctx.report(chave, valor)
 Cliente: ctx.player, ctx.character, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminho RemoteFunction, ...),
-  ctx.fire(caminho RemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log
+  ctx.fire(caminho RemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log,
+  ctx.prompt(alvo) -> (ok, motivo), ctx.activate(), ctx.jump(), ctx.camera(posição, olharPara)
 Alvos: Vector3, {x,y,z}, peça/modelo ou caminho.
+Ações do jogador (experimentais; o resultado diz por que algo não funcionou): ctx.act ops prompt, activate (usa a Tool
+  equipada), jump, camera ({position, lookAt} ou {reset=true}). Botões de interface NÃO podem ser clicados (o Roblox bloqueia):
+  use ctx.invoke/ctx.fire e prints. Dica: ctx.equip("Machado") e ctx.act("activate") para usar ferramentas.
+Prints: screenshots=[segundos…] (até 6, contados desde o envio do comando; o Play leva ~6–12 s para abrir) devolve imagens do
+  que o jogador vê, salvas em .roblox-ai/screenshots. Cada print é cruzado com a linha do tempo (ctx.mark) pela hora.
+  Precisa de "Capturas de tela pela IA" ligado; captura só a janela do Studio (ela vai para a frente) e o Studio não pode ficar minimizado.
+explore=true: teste automático (duração padrão 45 s). Visita peças com tags dos kits (Checkpoint, ObjetivoMissao, PontoDeVenda,
+  Coletavel, Recurso, OvoPet, NPCDialogo, SpawnRoubo, Inimigo) e ProximityPrompts, age em cada uma e lista o que mudou; sem
+  screenshots tira 5 prints (10, 15, 20, 25, 30 s). Suas serverChecks rodam antes da exploração.
 Exemplos:
   serverChecks: ctx.touch("Workspace/Checkpoints/C1") ctx.check("estágio 1", ctx.player.leaderstats["Estágio"].Value == 1)
   clientChecks: local r = ctx.invoke("ReplicatedStorage/Loja/Comprar", "espada") ctx.check("compra", r ~= nil, r and r.message)
@@ -65,6 +77,8 @@ Retorno: resumo, verificações (✓/✗), erros agrupados do servidor e do clie
   Precisa que o usuário ligue "Capturas de tela pela IA" no painel do plugin (captura a tela inteira).
 - map: mapa visto de cima em texto — center [x,z], size (studs), resolution (até 64). Materiais com legenda
   (~ água, , grama, . areia, ^ rocha, # e letras = peças) e alturas 0–9. Não precisa de permissão.
+- screen: captura a tela como está agora, sem mexer na câmera (use quando o usuário está jogando). Traz o Studio para a frente
+  e captura só a janela dele (macOS: a tela). Mesma permissão; o arquivo fica em .roblox-ai/screenshots.
 - focus: só aponta a câmera, para mostrar algo ao usuário.`,
 
   terreno: `studio_terrain — terreno (um Ctrl+Z por chamada)
