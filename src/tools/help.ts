@@ -89,7 +89,10 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
 - kit_list sem nome: resumo de todos; kit_list(name): opções, padrões e contrato completo de um kit.
 - studio_install_kit(name, options): instala dependências que faltam, aplica opções (Config "--@option"),
   registra o contrato em project systems. Reinstalar substitui as pastas do kit.
-- Integrações entre kits são automáticas quando ambos estão instalados (abates -> XP/missões/conquistas etc.).`,
+- Integrações entre kits são automáticas quando ambos estão instalados (abates -> XP/missões/conquistas etc.).
+- Recompensas em moedas usam Currency.AddBoosted: renascimento e pets multiplicam tudo sem código extra.
+- Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
+  progressão = renascimento + pets. Ferramentas: Tool com @FerramentaColeta / @FerramentaLimpeza.`,
 
   sync: `Scripts no disco (studio-src/ ou RAGB_SCRIPTS_DIR)
 - Script -> Nome.server.luau, LocalScript -> Nome.client.luau, ModuleScript -> Nome.luau; pastas = hierarquia.

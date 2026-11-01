@@ -31,8 +31,50 @@ const flatten = (nodes: BuildNode[]): BuildNode[] => nodes.flatMap((n) => [n, ..
 describe("templates", () => {
   const kits = loadKits();
 
-  it("existem os quatro templates esperados", () => {
-    expect(Object.keys(TEMPLATES).sort()).toEqual(["arena", "obby", "rpg", "simulador"]);
+  it("existem os templates esperados", () => {
+    expect(Object.keys(TEMPLATES).sort()).toEqual(["arena", "corte", "limpe", "obby", "roube", "rpg", "simulador"]);
+  });
+
+  const tagged = (t: string, tag: string) =>
+    t === "" ? [] : flatten(TEMPLATES[t].world.flatMap((w) => w.nodes)).filter((n) => ((n.properties?.$tags as string[]) ?? []).includes(tag));
+
+  it("roube: 6 bases com vagas, porta, entrega, trava e placa (tags do kit roubo)", () => {
+    const bases = tagged("roube", "BaseRoubo");
+    expect(bases).toHaveLength(6);
+    for (const base of bases) {
+      const tags = flatten(base.children ?? []).flatMap((n) => (n.properties?.$tags as string[]) ?? []);
+      expect(tags.filter((t) => t === "SlotRoubo")).toHaveLength(8);
+      for (const tag of ["PortaBase", "EntregaBase", "TravaBase", "PlacaBase"]) expect(tags, `${base.name} ${tag}`).toContain(tag);
+    }
+    expect(tagged("roube", "SpawnRoubo")).toHaveLength(1);
+    const kit = loadKits().get("roubo")!;
+    expect(kit.options.find((o) => o.name === "BASE_TAG")!.default).toBe("BaseRoubo");
+    expect(kit.options.find((o) => o.name === "SPAWN_TAG")!.default).toBe("SpawnRoubo");
+    // Bases giradas para o centro: a porta fica mais perto do centro que o fundo.
+    for (const base of bases) {
+      const pos = (name: string) => {
+        const cf = base.children!.find((c) => c.name === name)!.properties!.CFrame as number[];
+        return Math.hypot(cf[0], cf[2]);
+      };
+      expect(pos("Porta")).toBeLessThan(pos("ParedeFundo"));
+    }
+  });
+
+  it("corte: recursos com tag Recurso nos prefabs e no mapa, ovos e ponto de venda", () => {
+    const t = TEMPLATES.corte;
+    const resources = t.prefabs.filter((p) => p.tags?.includes("Recurso"));
+    expect(resources.map((p) => p.attributes?.Recurso)).toEqual(["madeira", "madeira", "pedra"]);
+    expect(new Set(t.prefabs.map((p) => p.folderName)).size).toBe(t.prefabs.length);
+    expect(tagged("corte", "Recurso").length).toBeGreaterThan(0);
+    expect(tagged("corte", "OvoPet").map((n) => n.properties!["@Ovo"])).toEqual(["basico", "raro"]);
+    expect(tagged("corte", "PontoDeVenda")).toHaveLength(1);
+  });
+
+  it("limpe: 3 zonas em ordem, manchas em cada uma e barreiras para as zonas 2 e 3", () => {
+    const zones = tagged("limpe", "ZonaLimpeza");
+    expect(zones.map((z) => z.properties!["@Ordem"])).toEqual([1, 2, 3]);
+    for (const zone of zones) expect(flatten(zone.children ?? []).filter((n) => n.name?.startsWith("Mancha"))).toHaveLength(10);
+    expect(tagged("limpe", "BarreiraZona").map((b) => b.properties!["@Zona"])).toEqual([2, 3]);
   });
 
   for (const [name, t] of Object.entries(TEMPLATES)) {
@@ -185,6 +227,18 @@ describe("project_from_template", () => {
     const out = await call("project_from_template", { name: "obby" });
     expect(out.text).not.toContain("criado.");
     expect(out.text).toContain("Kits: já estavam instalados.");
+  });
+
+  it("corte espalha prefabs com tags e atributos e instala os kits do gênero", async () => {
+    const out = await call("project_from_template", { name: "corte" });
+    expect(out.isError).toBeFalsy();
+    expect(out.text).toContain("Kits: dados, moedas, mochila, coleta, melhorias, renascimento, pets.");
+    const trees = calls.find((c) => c.type === "build" && (c.params.nodes as BuildNode[])[0].name === "Arvores")!;
+    const first = (trees.params.nodes as BuildNode[])[0].children![0];
+    expect(first.properties!.$tags).toEqual(["Recurso"]);
+    expect(first.properties!["@Recurso"]).toBe("madeira");
+    const snaps = calls.filter((c) => c.type === "snap").flatMap((c) => c.params.paths as string[]);
+    expect(snaps).toContain("Workspace/Pedras/Pedra1");
   });
 
   it("rpg gera terreno antes do mapa", async () => {

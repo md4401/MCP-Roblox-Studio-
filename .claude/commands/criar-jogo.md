@@ -20,7 +20,7 @@ Pedido do usuário: **$ARGUMENTS**
 1. `studio_status` (desconectado → explique como conectar e pare) e `project_get_context`; projeto diferente
    já existente → pergunte antes de sobrescrever.
 2. Só pergunte ao usuário o que for decisivo (máx. 3 perguntas curtas); no resto, padrões razoáveis.
-3. Gênero com template (`project_from_template` sem nome lista: obby, simulador, rpg, arena)? Ofereça começar
+3. Gênero com template (`project_from_template` sem nome lista: obby, simulador, rpg, arena, roube, corte, limpe)? Ofereça começar
    por ele: cria projeto, kits, mapa, luz, documentos e tarefas. Depois o `game-designer` adapta o design ao
    pedido. Sem template: delegue o design e o plano ao `game-designer`. Mostre o resumo e o primeiro marco.
 4. Para cada tarefa pronta (`task_list` com `ready: true`), delegue ao subagente do papel.

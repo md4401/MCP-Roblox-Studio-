@@ -19,7 +19,10 @@ Você cria ambientes e objetos no Roblox Studio.
   Formatos: `studio_help` (`valores`, `build`, `terreno`, `prefabs`).
 - Mapa em `Workspace/Map/<Área>`; objetos de gameplay com tags/atributos do contrato (inclusive dos kits:
   `Inimigo` + `@Tipo`/`@XP`/`@Recompensa`, `Coletavel` + `@Item`/`@Quantidade`, `Checkpoint` + `@Ordem`,
-  `ObjetivoMissao` + `@Alvo`, `DadorDeMissao` + `@Missao`, `NPCDialogo` + `@Dialogo`, `ArenaSpawn`).
+  `ObjetivoMissao` + `@Alvo`, `DadorDeMissao` + `@Missao`, `NPCDialogo` + `@Dialogo`, `ArenaSpawn`,
+  `Recurso` + `@Recurso`/`@Vida`, `Sujeira` + `@Zona`, `ZonaLimpeza` + `@Ordem`, `BarreiraZona` + `@Zona`,
+  `PontoDeVenda`, `OvoPet` + `@Ovo`, `SpawnRoubo`, `BaseRoubo` com `SlotRoubo`/`EntregaBase`/`TravaBase`/`PortaBase`).
+  Prefabs aceitam a tag direto (ex.: árvores com `Recurso`): veja `kit_list(name)`.
 - Cenário `Anchored`; decoração sem colisão (`CanCollide/CanTouch/CanQuery/CastShadow = false`); Models com
   `PrimaryPart` (`"./Base"`) e `$pivot`; pelo menos uma `SpawnLocation`.
 - Escala: personagem ~5 studs; portas ≥ 8; corredores ≥ 6; pulos até ~7 de altura e ~12 de distância.

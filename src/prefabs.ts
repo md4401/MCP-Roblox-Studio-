@@ -203,6 +203,11 @@ export interface PlaceRequest {
   seed: number;
   rotation?: number;
   length?: number;
+  /** Tags e atributos aplicados a cada modelo (ex.: árvores com tag Recurso para o kit Coleta). */
+  tags?: string[];
+  attributes?: Record<string, string | number | boolean>;
+  /** Nome da pasta quando count > 1 (padrão: nome do prefab no plural). */
+  folderName?: string;
 }
 
 /** Monta os nós do build: um modelo, ou uma pasta com N modelos espalhados num disco de raio `radius`. */
@@ -226,12 +231,17 @@ export function prefabNodes(req: PlaceRequest): { nodes: BuildNode[]; modelNames
     models.push({
       className: "Model",
       name,
-      properties: { PrimaryPart: "./Base", $pivot: [r2(x), r2(y), r2(z), 0, rotation, 0] },
+      properties: {
+        PrimaryPart: "./Base",
+        $pivot: [r2(x), r2(y), r2(z), 0, rotation, 0],
+        ...(req.tags?.length ? { $tags: req.tags } : {}),
+        ...Object.fromEntries(Object.entries(req.attributes ?? {}).map(([k, v]) => [`@${k}`, v])),
+      },
       children: [base(), ...prefab.build({ scale, rng, length: req.length })],
     });
   }
   if (req.count === 1) return { nodes: models, modelNames: [models[0].name!] };
-  const folder = `${capitalize(req.name)}s`;
+  const folder = req.folderName ?? `${capitalize(req.name)}s`;
   return { nodes: [{ className: "Folder", name: folder, children: models }], modelNames: models.map((m) => m.name!), folder };
 }
 

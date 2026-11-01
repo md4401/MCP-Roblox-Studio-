@@ -50,15 +50,16 @@ export function registerTemplateTool(server: McpServer, bridge: StudioBridge, st
       let created = 0;
       const errors: string[] = [];
       for (const { parent, nodes } of template.world) {
-        const r = (await bridge.call("build", { parent, nodes, replaceExisting: true }, 120_000)) as BuildResult;
+        const r = (await bridge.call("build", { parent, nodes }, 120_000)) as BuildResult;
         created += r.createdCount ?? 0;
         for (const e of r.errors ?? []) errors.push(`${e.path ?? "?"}${e.property ? `.${e.property}` : ""}: ${e.error}`);
       }
       for (const p of template.prefabs) {
         const { nodes, modelNames, folder } = prefabNodes({ count: 1, radius: 30, scale: 1, seed: 1, ...p });
-        const r = (await bridge.call("build", { parent: "Workspace", nodes }, 120_000)) as BuildResult;
+        const parent = p.parent ?? "Workspace";
+        const r = (await bridge.call("build", { parent, nodes }, 120_000)) as BuildResult;
         created += r.createdCount ?? 0;
-        const base = folder ? `Workspace/${folder}` : "Workspace";
+        const base = folder ? `${parent}/${folder}` : parent;
         await bridge.call("snap_to_ground", { paths: modelNames.map((m) => `${base}/${m}`) }, 60_000);
       }
       log.push(`Mapa base: ${created} instâncias.${errors.length ? ` Erros: ${errors.join("; ")}` : ""}`);

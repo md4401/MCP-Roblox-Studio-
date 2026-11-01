@@ -11,7 +11,7 @@ Roblox Studio. Com ele, um agente como o **Claude Code** consegue:
 - **ver o que construiu**: capturas de tela do Studio (opcional) e mapa em texto vistos de cima;
 - **montar mundos**: terreno procedural, presets de iluminação, objetos prontos (árvores, casas, pontes…) e
   modelos da Creator Store com remoção de scripts suspeitos;
-- **começar por um template** (obby, simulador, RPG, arena) com kits, mapa, documentos e tarefas;
+- **começar por um template** (obby, simulador, RPG, arena, "roube", "corte", "limpe") com kits, mapa, documentos e tarefas;
 - **testar**: playtest com um ou vários jogadores, Output estruturado, sintaxe checada ao gravar, desfazer e
   snapshots;
 - **lembrar do projeto**: ideia, documentos de design, decisões e um quadro de tarefas por papel
@@ -206,6 +206,9 @@ iluminação, escreve os documentos e cria as tarefas iniciais com papéis e dep
 | `simulador` | `moedas`, `inventario`, `loja`, coletáveis e ponto de venda |
 | `rpg` | 8 kits (combate, missões, níveis, habilidades, diálogos, conquistas…), vila, ferreiro com diálogo e goblins |
 | `arena` | `rodadas`, `combate` com PvP e `moedas`, arena com 8 spawns e luz neon |
+| `roube` | `roubo`, `melhorias`, `renascimento`: 6 bases viradas para a loja central |
+| `corte` | `coleta`, `mochila`, `melhorias`, `renascimento`, `pets`: floresta, pedras e ouro, ponto de venda, ovos |
+| `limpe` | `limpeza`, `melhorias`, `renascimento`, `pets`: casa com 3 cômodos-zona, manchas e barreiras |
 
 Depois a IA adapta o design e as tarefas ao seu pedido — o template é o ponto de partida, não o jogo final.
 
@@ -286,6 +289,17 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `habilidades` | Habilidades em Q/E/R e botões de toque com recarga validada no servidor (investida, golpe em área, cura), nível mínimo | — (integra `combate`, `niveis` se houver) |
 | `dialogos` | Árvores de diálogo em NPCs (ProximityPrompt) com escolhas validadas no servidor; podem iniciar missões ou dar itens/moedas uma vez por jogador | dados (integra `missoes`, `inventario`, `moedas`) |
 | `conquistas` | Conquistas por estatísticas (abates, missões, nível, dias seguidos ou do jogo) com recompensa, e recompensa diária com sequência | dados (integra `combate`, `missoes`, `niveis`, `moedas`) |
+| `melhorias` | Força, alcance, capacidade da mochila e velocidade compráveis com preço crescente, salvas, janela (tecla U) | moedas |
+| `renascimento` | Renascer zera moedas (e melhorias/mochila, por opção) por um multiplicador permanente de moedas | moedas (integra `melhorias`, `mochila`) |
+| `mochila` | Recursos com capacidade (melhorável) e pontos de venda que trocam tudo por moedas; HUD de carga | moedas (integra `melhorias`) |
+| `pets` | Ovos no mapa com chances por raridade; pets salvos seguem o jogador e multiplicam moedas; janela (tecla P) | moedas |
+| `coleta` | **"Corte/minere/quebre um…"**: objetos com vida golpeados com ferramenta (Machado incluso), barra de vida, recompensa e reaparecimento | — (integra `mochila`, `melhorias`, `moedas`) |
+| `limpeza` | **"Limpe um…"**: manchas que somem com o esfregão (incluso), moedas proporcionais, regeneração, zonas que liberam a próxima com barreiras | — (integra `dados`, `moedas`, `melhorias`) |
+| `roubo` | **"Roube um…"**: base por jogador com vagas, loja de itens que rendem moedas/s, roubo com entrega, devolução e tranca da base | moedas |
+
+Os multiplicadores são do kit `moedas`: `Currency.AddBoosted(jogador, base)` aplica todos os registrados
+(`renascimento`, `pets`, e os que o jogo criar com `Currency.RegisterMultiplier`), então toda recompensa dos
+kits já sai multiplicada.
 
 | Ferramenta | O que faz |
 | --- | --- |
@@ -380,6 +394,6 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 
 ## Próximos passos (roadmap)
 
-- Mais kits (times, veículos, construção, pets) e mais templates (tycoon, corrida, terror).
+- Mais kits (times, veículos, construção, tycoon) e mais templates (corrida, terror).
 - Simulação de entradas no playtest (teclas e cliques) e comparação de capturas antes/depois.
 - Testar no Studio real a captura de tela no Windows/Linux e o playtest multiplayer em várias versões.
