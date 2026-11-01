@@ -1,31 +1,55 @@
 # Roblox AI Game Builder — MCP para o Roblox Studio
 
+[![CI](https://github.com/md4401/mcp-roblox-studio-/actions/workflows/ci.yml/badge.svg)](https://github.com/md4401/mcp-roblox-studio-/actions/workflows/ci.yml)
+
 > Você imagina o jogo; a IA assume o papel de uma equipe de desenvolvimento para construí-lo com você.
 
-Este repositório contém o **MVP** do Roblox AI Game Builder: um servidor
-[MCP](https://modelcontextprotocol.io) especializado em desenvolvimento de jogos, mais um plugin para o
-Roblox Studio. Com ele, um agente como o **Claude Code** consegue:
+Um servidor [MCP](https://modelcontextprotocol.io) especializado em jogos Roblox, mais um plugin para o
+Roblox Studio. Com ele, o **Claude Code** consegue:
 
-- **construir dentro do Studio**: criar e editar instâncias, montar hierarquias inteiras de uma vez
-  (mapas, NPCs, interfaces), escrever scripts, executar Luau;
-- **ver o que construiu**: capturas de tela do Studio (opcional) e mapa em texto vistos de cima;
-- **montar mundos**: terreno procedural, presets de iluminação, objetos prontos (árvores, casas, pontes…) e
-  modelos da Creator Store com remoção de scripts suspeitos;
-- **começar por um template** (obby, simulador, RPG, arena, "roube", "corte", "limpe") com kits, mapa, documentos e tarefas;
-- **testar**: playtest com um ou vários jogadores, Output estruturado, sintaxe checada ao gravar, desfazer e
-  snapshots;
-- **lembrar do projeto**: ideia, documentos de design, decisões e um quadro de tarefas por papel
-  (Game Designer, Construtor de Mundos, Programador, UI, Testador, Correções), salvos em `.roblox-ai/`.
+- **construir dentro do Studio**: criar e editar instâncias, montar mapas, NPCs e interfaces de uma vez,
+  escrever scripts (com checagem de sintaxe) e executar Luau;
+- **montar mundos**: terreno procedural, presets de iluminação, objetos prontos e modelos da Creator Store
+  (com remoção de scripts suspeitos);
+- **começar de um template** (obby, simulador, RPG, arena, "roube", "corte", "limpe") ou de **kits prontos**
+  (19 sistemas: dados, moedas, combate, missões, pets, renascimento, roubo…);
+- **ver o que construiu**: mapa em texto e capturas de tela (opcional);
+- **testar**: playtest com um ou vários jogadores, Output estruturado, desfazer e snapshots;
+- **lembrar do projeto**: design, decisões e um quadro de tarefas por papel, salvos em `.roblox-ai/`;
+- **conversar com você pelo próprio Studio**: um painel de chat no Roblox Studio fala com o Claude Code.
 
 ```
+                         ┌── memória do projeto (.roblox-ai/)
 Claude Code ──stdio (MCP)──> servidor Node ──HTTP 127.0.0.1:44877──> plugin no Roblox Studio
-                                   │             (o plugin busca comandos via long-poll)
-                                   └── memória do projeto (.roblox-ai/)
+     ▲                              ▲  (o plugin busca comandos por long-poll)        │
+     └── canal (chat) ──────────────┴────────── painel "AI Chat" ◄────────────────────┘
 ```
+
+## Índice
+
+- [Início rápido](#início-rápido) · [Instalação](#instalação) · [Chat dentro do Studio](#chat-dentro-do-studio)
+- [Como usar](#como-usar) · [A equipe virtual](#a-equipe-virtual-subagentes) · [Ferramentas](#ferramentas)
+- [Economia de tokens](#economia-de-tokens) · [Solução de problemas](#solução-de-problemas) ·
+  [Desenvolvimento](#desenvolvimento) · [Segurança](#segurança) · [Roadmap](#próximos-passos-roadmap)
+
+## Início rápido
+
+Requisitos: Node.js 20+, [Claude Code](https://code.claude.com/docs/en/quickstart) e Roblox Studio.
+
+```bash
+git clone https://github.com/md4401/mcp-roblox-studio-.git && cd mcp-roblox-studio-
+npm install && npm run build
+npm run install-plugin && npm run install-agents       # plugin do Studio + subagentes do Claude Code
+claude mcp add roblox-ai-game-builder -- node "$PWD/dist/index.js"
+```
+
+1. Abra o Studio, aba **Plugins → Conectar** (permita o acesso a `127.0.0.1` na primeira vez).
+2. No Claude Code, na pasta do seu jogo, peça: `/criar-jogo Um simulador de cortar árvores com pets` —
+   ou, para conversar pelo Studio, rode `npm run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio)).
 
 ## Instalação
 
-Requisitos: Node.js 20+ e Roblox Studio (Windows ou macOS).
+Requisitos: Node.js 20+ (para desenvolver, 22.12+) e Roblox Studio (Windows ou macOS).
 
 ```bash
 npm install
@@ -69,6 +93,40 @@ Só **uma janela do Studio** fica conectada por vez: ao clicar em Conectar em ou
 desconectada (o painel dela avisa). Depois de atualizar este repositório, rode `npm run install-plugin` de
 novo — `studio_status` avisa quando plugin e servidor estão em versões diferentes.
 
+## Chat dentro do Studio
+
+Dá para falar com o Claude **sem sair do Roblox Studio**. O servidor funciona como um *canal* do Claude Code
+([channels](https://code.claude.com/docs/en/channels), em *research preview*): as mensagens digitadas no
+painel entram na sua sessão do Claude Code, e as respostas voltam para o painel.
+
+```bash
+npm run build         # uma vez, e depois de atualizar o repositório
+npm run chat          # abre o Claude Code já com o canal ligado
+```
+
+1. Na primeira vez, o Claude Code mostra um aviso de canal em desenvolvimento: escolha
+   **I am using this for local development** (o recurso está em testes, então canais próprios usam
+   `--dangerously-load-development-channels`; o script já passa a opção certa).
+2. No Studio, conecte o plugin e abra **Plugins → AI Game Builder → Chat** (painel **AI Chat**).
+3. Escreva e envie (**Enter** envia, **Shift+Enter** quebra a linha). A caixa **Incluir seleção** manda junto
+   as peças que você selecionou — por exemplo, selecione uma torre e escreva *"deixa isso maior"*.
+
+**Permissões:** quando o Claude Code pede permissão para uma ação (rodar um comando, editar um arquivo), o
+pedido aparece no painel com os botões **Permitir** e **Negar**; responder no terminal também funciona, vale
+a primeira resposta. Só o Studio conectado a este servidor consegue enviar mensagens ou respostas.
+
+**Limitações:**
+
+- O terminal com o Claude Code precisa ficar **aberto** (pode ficar minimizado): é ele que recebe as mensagens.
+- Exige login com conta claude.ai ou chave de API do Console. Em planos Team/Enterprise, um administrador
+  precisa ativar os channels; Amazon Bedrock, Google Cloud e Microsoft Foundry não têm channels.
+- O recurso pode mudar enquanto estiver em testes. O histórico do painel fica só na memória (some ao fechar o
+  Studio); o histórico de verdade fica na sessão do Claude Code.
+- O terminal mostra só "enviado" quando o Claude responde; o texto da resposta aparece no Studio.
+- Mensagens de até 4.000 caracteres, no máximo uma por segundo.
+
+Sem o chat, tudo continua funcionando normalmente pelo terminal.
+
 ## Como usar
 
 No Claude Code, na pasta do seu jogo:
@@ -81,6 +139,18 @@ Para retomar outro dia: **`/continuar-jogo`** (opcionalmente com novas instruç�
 
 Sem os subagentes instalados, use os prompts do MCP **`novo_jogo`** / **`continuar_jogo`**
 (`/mcp__roblox-ai-game-builder__novo_jogo`) — a IA principal faz tudo sozinha, seguindo o mesmo fluxo.
+
+Outros pedidos que funcionam bem (por terminal ou pelo chat do Studio):
+
+| Quero… | Peça algo como |
+| --- | --- |
+| Começar rápido | *"Comece pelo template `corte`: um simulador de cortar árvores com pets"* |
+| Um gênero de nicho | *"Um jogo de roubar itens raros da base dos outros ('Roube um Item')"* |
+| Mexer no mundo | *"Gere uma ilha com montanhas, ponha 30 pinheiros e deixe com luz de entardecer"* |
+| Conferir o resultado | *"Mostre o mapa de cima"* ou *"tire uma captura isométrica da torre"* |
+| Mudar com segurança | *"Faça um snapshot da vila e depois troque as casas por modelos melhores"* |
+| Testar | *"Rode um playtest com 2 jogadores e veja se dá para roubar um item"* |
+| Achar problemas | *"Analise o desempenho do mapa e me diga o que otimizar"* |
 
 ## A equipe virtual (subagentes)
 
@@ -121,6 +191,7 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível |
 | `studio_batch` | Várias operações (criar, alterar, apagar, mover, clonar, script, editar, construir) numa chamada e num só Ctrl+Z; atômico por padrão |
 | `studio_history` | `undo`/`redo` (N passos) e snapshots: `snapshot` copia uma pasta/modelo, `restore` volta a ele, `list`, `delete` |
+| `studio_chat_reply` | Responde no painel de chat do Studio (usada pelo Claude nas mensagens do [chat](#chat-dentro-do-studio)) |
 | `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, ver, terreno, prefabs, kits, sync |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes + verificações Luau |
@@ -332,7 +403,7 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 1. **Custo fixo por requisição** — definições das ferramentas e instruções vão em *toda* chamada da conversa
    e de cada subagente. Descrições curtas, referência detalhada só sob demanda (`studio_help`) e campos que o
    modelo não usa (`$schema`, `title`, `execution`) removidos da lista: de ≈ 8.200 para ≈ 4.600 tokens
-   (−44%) e, com as 7 ferramentas da 0.7.0 (ver, mundo, histórico, templates), ≈ 5.150 — ferramentas
+   (−44%) e, com as 7 ferramentas da 0.7.0 (ver, mundo, histórico, templates), ≈ 5.190 — ferramentas
    agrupadas por `action` e listas sob demanda em vez de uma ferramenta por função. Um teste de orçamento impede que volte a crescer
    (`npm run token-report` mostra os números).
 2. **Saídas das ferramentas** — texto denso em vez de JSON com chaves repetidas (árvore indentada, uma linha
@@ -344,6 +415,20 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
    `studio_batch` fazem muitas mudanças numa chamada; kits instalam sistemas inteiros sem o código passar
    pelo modelo; a IA principal manda o contexto necessário ao delegar, agrupa tarefas pequenas e faz as
    triviais ela mesma (cada subagente começa com um contexto novo).
+
+## Solução de problemas
+
+| Sintoma | O que fazer |
+| --- | --- |
+| `studio_status` diz que o Studio não está conectado | No Studio, aba Plugins → **Conectar**; confira a porta no **Painel** (padrão `44877`) |
+| "A porta 44877 já está em uso" | Outra instância do servidor está aberta (outro Claude Code?). Feche-a ou use `RAGB_PORT` e ajuste a porta no plugin |
+| O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso HTTP a localhost para o plugin quando o Studio perguntar (o painel mostra "requisições HTTP bloqueadas" se negado) |
+| Mensagem de plugin/protocolo desatualizado | `npm run build && npm run install-plugin`, depois reinicie o Studio ou reconecte |
+| "Desconectado: outra janela do Studio assumiu" | Só uma janela fica conectada; clique em Conectar na janela que quer usar |
+| Captura de tela falha | Ligue **Capturas de tela pela IA** no Painel; no Linux instale `imagemagick` ou `gnome-screenshot` |
+| Chat sem resposta | O Claude Code foi aberto com `npm run chat`? O terminal está aberto? Em Team/Enterprise, um admin precisa ativar channels |
+| Chat diz "plugin antigo" ou "servidor não tem o chat" | `npm run build && npm run install-plugin` e reconecte |
+| Pedido de permissão não aparece no painel | Ele sempre aparece no terminal; no painel só se o chat estiver ligado e o Studio conectado |
 
 ## Desenvolvimento
 
@@ -370,7 +455,9 @@ src/server.ts            monta o servidor MCP
 src/bridge/              ponte HTTP com o plugin (long-poll)
 src/tools/studio.ts      ferramentas do Studio
 src/tools/project.ts     ferramentas de projeto/tarefas
-src/tools/*.ts           kits, sync, histórico, ver, mundo, assets, templates, help
+src/tools/*.ts           kits, sync, histórico, ver, mundo, assets, templates, chat, help
+src/chat.ts              canal do Claude Code (chat do Studio)
+scripts/chat.mjs         npm run chat: abre o Claude Code com o canal ligado
 src/prefabs.ts           objetos procedurais (studio_prefab)
 src/presets/             presets de iluminação
 src/templates.ts         templates por gênero
@@ -391,6 +478,8 @@ scripts/                 install-plugin.mjs, install-agents.mjs
   agente e mantenha o lugar versionado/salvo.
 - Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão).
 - Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).
+- O chat só aceita mensagens da sessão do Studio conectada (identificador aleatório), com limite de tamanho e
+  de frequência; um pedido de permissão só é liberado com um identificador que o próprio Claude Code emitiu.
 
 ## Próximos passos (roadmap)
 
