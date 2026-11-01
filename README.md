@@ -191,10 +191,16 @@ Variáveis de ambiente opcionais do servidor:
 
 ### Passo 5 — Conectar o Studio
 
-1. Abra o Roblox Studio e um lugar (um *Baseplate* serve para testar). Tem que ser a janela de **edição**, não um teste Play.
-2. Na aba **Plugins**, clique em **Conectar** (grupo *AI Game Builder*). Na primeira vez o Studio pergunta se o
+> **Importante:** o servidor MCP **só existe enquanto o Claude Code está aberto** — é o Claude Code que o inicia.
+> Por isso, **abra o Claude Code antes** (`claude`, em qualquer pasta, e deixe a janela aberta). Sem ele, o painel do
+> plugin mostra *"Aguardando servidor na porta 44877… (HttpError: ConnectFail)"*. É normal: assim que o Claude
+> Code abrir, o plugin conecta sozinho em até uns 10 segundos.
+
+1. Abra o Claude Code (`claude`) e deixe a janela aberta.
+2. Abra o Roblox Studio e um lugar (um *Baseplate* serve para testar). Tem que ser a janela de **edição**, não um teste Play.
+3. Na aba **Plugins**, clique em **Conectar** (grupo *AI Game Builder*). Na primeira vez o Studio pergunta se o
    plugin pode acessar `127.0.0.1` (o seu próprio computador) — **permita**.
-3. Clique em **Painel** para ver o estado.
+4. Clique em **Painel** para ver o estado.
 
 ✅ **Deu certo se** o painel mostra **Conectado (porta 44877)** e o botão **Conectar** fica aceso.
 Se aparecer *"requisições HTTP bloqueadas"*, você negou o acesso: em **Plugins → Manage Plugins** (gerenciar
@@ -627,6 +633,8 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 
 | Sintoma | O que fazer |
 | --- | --- |
+| O painel mostra *"Aguardando servidor na porta 44877… (ConnectFail)"* | Nenhum servidor está rodando: ele só existe com o **Claude Code aberto**. Abra `claude` (qualquer pasta), deixe aberto e espere ~10 s: o painel conecta sozinho. Para conferir, com o Claude Code aberto: `curl.exe http://127.0.0.1:44877/health` deve mostrar `"ok":true` (no macOS: `curl`); se mostrar erro, rode `claude mcp list` e veja se o servidor está `Connected` |
+| O chat diz *"Ainda sem servidor"* ou *"plugin desconectado"* | Mesma causa: Claude Code fechado ou plugin desconectado. Abra o Claude Code e confira se o **Painel** mostra *Conectado* antes de escrever no chat |
 | `studio_status` diz que o Studio não está conectado | No Studio, aba Plugins → **Conectar**; confira a porta no **Painel** (padrão `44877`) |
 | "A porta 44877 já está em uso" | Outra instância do servidor está aberta (outro Claude Code?). Feche-a, ou veja quem usa a porta no PowerShell com `netstat -ano \| findstr 44877` e encerre com `taskkill /PID <número> /F`; outra saída é usar `RAGB_PORT` e ajustar a porta no plugin |
 | O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso HTTP a localhost para o plugin quando o Studio perguntar (o painel mostra "requisições HTTP bloqueadas" se negado) |

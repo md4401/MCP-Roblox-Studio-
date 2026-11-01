@@ -2516,6 +2516,11 @@ local function connectLoop(token: number)
 					reason = "requisições HTTP bloqueadas — permita o acesso a localhost para este plugin"
 				elseif response and response.Success then
 					reason = "servidor desatualizado (sem sessionId): atualize o roblox-ai-game-builder"
+				elseif
+					not response
+					and (string.find(reason, "ConnectFail", 1, true) or string.find(reason, "Timedout", 1, true))
+				then
+					reason = "ninguém respondeu: abra o Claude Code — o servidor só roda enquanto ele está aberto"
 				end
 				setStatus(("Aguardando servidor na porta %d... (%s)"):format(port, reason))
 				task.wait(backoff)
@@ -2643,7 +2648,7 @@ end
 
 ui.title = label(1, "Roblox AI Game Builder v" .. VERSION)
 ui.title.Font = Enum.Font.SourceSansBold
-ui.status = label(2, "", 36)
+ui.status = label(2, "", 78)
 
 local portRow = Instance.new("Frame")
 portRow.LayoutOrder = 3
@@ -2789,28 +2794,41 @@ do
 	chatInput.Text = ""
 	chatInput.Parent = chatRoot
 
-	local function chatButton(text: string, position: UDim2, width: number): TextButton
+	-- Linha de botões que se ajusta à largura do painel (não corta em painéis estreitos).
+	local buttonRow = Instance.new("Frame")
+	buttonRow.AnchorPoint = Vector2.new(0, 1)
+	buttonRow.Position = UDim2.new(0, 6, 1, -6)
+	buttonRow.Size = UDim2.new(1, -12, 0, 28)
+	buttonRow.BackgroundTransparency = 1
+	buttonRow.Parent = chatRoot
+	local buttonLayout = Instance.new("UIListLayout")
+	buttonLayout.FillDirection = Enum.FillDirection.Horizontal
+	buttonLayout.Padding = UDim.new(0, 6)
+	buttonLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	buttonLayout.Parent = buttonRow
+
+	local function chatButton(order: number, text: string, widthScale: number): TextButton
 		local b = Instance.new("TextButton")
-		b.AnchorPoint = Vector2.new(0, 1)
-		b.Position = position
-		b.Size = UDim2.fromOffset(width, 28)
+		b.LayoutOrder = order
+		b.Size = UDim2.new(widthScale, -4, 1, 0) -- 3 botões + 2 espaços de 6 px cabem exatamente na linha
 		b.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
 		b.TextColor3 = Color3.fromRGB(255, 255, 255)
 		b.Font = Enum.Font.SourceSansBold
 		b.TextSize = 14
+		b.TextTruncate = Enum.TextTruncate.AtEnd
 		b.Text = text
-		b.Parent = chatRoot
+		b.Parent = buttonRow
 		return b
 	end
 
-	local selectionToggle = chatButton("", UDim2.new(0, 6, 1, -6), 150)
-	local clearButton = chatButton("Limpar", UDim2.new(0, 162, 1, -6), 64)
-	local sendButton = chatButton("Enviar", UDim2.new(1, -86, 1, -6), 80)
+	local selectionToggle = chatButton(1, "", 0.42)
+	local clearButton = chatButton(2, "Limpar", 0.22)
+	local sendButton = chatButton(3, "Enviar", 0.36)
 	sendButton.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
 
 	local includeSelection = plugin:GetSetting("RAGB_ChatSelection") ~= false
 	local function refreshSelectionToggle()
-		selectionToggle.Text = if includeSelection then "Incluir seleção: SIM" else "Incluir seleção: não"
+		selectionToggle.Text = if includeSelection then "Seleção: SIM" else "Seleção: não"
 		selectionToggle.BackgroundColor3 = if includeSelection
 			then Color3.fromRGB(60, 120, 60)
 			else Color3.fromRGB(70, 70, 70)
@@ -2891,7 +2909,11 @@ do
 
 	local function postChat(body: any): (boolean, string?)
 		if not chatSessionId then
-			return false, "Sem conexão com o servidor: clique em Conectar no painel principal."
+			if not running then
+				return false, "O plugin está desconectado: clique em Conectar no painel AI Game Builder."
+			end
+			return false,
+				"Ainda sem servidor: abra o Claude Code (npm.cmd run chat) e espere o painel AI Game Builder mostrar Conectado."
 		end
 		local response, err = request("POST", "/chat?session=" .. HttpService:UrlEncode(chatSessionId), body)
 		if not response then
