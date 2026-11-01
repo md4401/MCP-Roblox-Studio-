@@ -62,7 +62,8 @@ end)
 
 -- Coletáveis: BasePart com a tag PICKUP_TAG e atributos "Item" (id) e "Quantidade" (padrão 1).
 local function setupPickup(part: Instance)
-	if not part:IsA("BasePart") then
+	-- Só objetos no Workspace (cópias em snapshots/ServerStorage mantêm as tags e devem ser ignoradas).
+	if not part:IsA("BasePart") or not part:IsDescendantOf(workspace) then
 		return
 	end
 	local busy = false

@@ -1,0 +1,74 @@
+{
+  "name": "coleta",
+  "title": "Coleta: cortar, minerar, quebrar",
+  "summary": "cortar/minerar/quebrar objetos com vida que reaparecem",
+  "description": "Objetos com vida (árvores, pedras, minérios, caixas) que se golpeiam com uma ferramenta, dão recursos ou moedas e reaparecem; golpe validado no servidor (alcance, intervalo, ferramenta), barra de vida e tremida. Usa os kits Mochila, Melhorias e Moedas se instalados.",
+  "requires": [],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Coleta",
+          "children": [
+            { "className": "RemoteEvent", "name": "Golpear" },
+            { "className": "RemoteEvent", "name": "Aviso" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Coleta",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "Coletado" },
+            { "className": "Script", "name": "ColetaServer", "sourceFile": "ColetaServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Coleta",
+          "children": [{ "className": "LocalScript", "name": "ColetaClient", "sourceFile": "ColetaClient.client.luau" }]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPack",
+      "nodes": [
+        {
+          "className": "Tool",
+          "name": "Machado",
+          "properties": { "CanBeDropped": false, "ToolTip": "Clique para golpear", "@FerramentaColeta": true },
+          "children": [
+            {
+              "className": "Part",
+              "name": "Handle",
+              "properties": { "Size": [0.4, 4, 0.4], "Position": [0, 0, 0], "Color": "#8a6d4b", "Material": "Wood", "CanCollide": false }
+            },
+            {
+              "className": "Part",
+              "name": "Lamina",
+              "properties": { "Size": [0.2, 1.2, 1.4], "Position": [0, 1.4, -0.7], "Color": "#9aa0a6", "Material": "Metal", "CanCollide": false, "Massless": true }
+            },
+            {
+              "className": "WeldConstraint",
+              "name": "SoldaLamina",
+              "properties": { "Part0": "StarterPack/Machado/Handle", "Part1": "StarterPack/Machado/Lamina" }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Recursos:** `BasePart` ou `Model` com tag `TAG` (padrão `Recurso`) e atributos `@Recurso` (id, ex.: `madeira`, `pedra`, `ouro`), `@Vida`, `@Quantidade`, `@Reaparece` (segundos), opcionais `@Moedas` (por unidade, sem Mochila) e `@Ferramenta` (nome da Tool exigida, ex.: `Picareta`).\n- **Ferramentas:** qualquer `Tool` com atributo `@FerramentaColeta = true` (o kit instala `StarterPack/Machado`); `@Dano` na Tool substitui o dano.\n- **Dano/alcance:** melhorias `forca`/`alcance` do kit Melhorias, ou `DAMAGE`/`REACH`.\n- **Recompensa:** cada jogador que golpeou nos últimos 30 s recebe `@Quantidade`: na Mochila (se instalada) ou em moedas (`Currency.AddBoosted`).\n- **Evento (servidor):** `ServerScriptService/Coleta/Coletado` `(jogador, recurso, n)`.\n- **Remotes:** `ReplicatedStorage/Coleta/Golpear` (cliente -> servidor: alvo opcional; sem alvo, o mais próximo no alcance), `Aviso` (servidor -> cliente: texto)."
+}

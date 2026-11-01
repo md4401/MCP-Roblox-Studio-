@@ -5,6 +5,8 @@ import {
   PROTOCOL_VERSION,
   isBridgeResult,
   type BridgeCommand,
+  type ChatHandler,
+  type ChatInbound,
   type PollConflictReason,
   type StudioSession,
 } from "./protocol.js";
@@ -71,6 +73,8 @@ export class StudioBridge {
   private lastSeen = 0;
   /** Erro ao iniciar (ex.: porta em uso), exposto às ferramentas. */
   startError: string | null = null;
+  /** Quem recebe as mensagens do painel de chat (definido pelo ChatChannel). */
+  onChat: ChatHandler | null = null;
 
   constructor(opts: BridgeOptions = {}) {
     this.host = opts.host ?? "127.0.0.1";
@@ -257,6 +261,7 @@ export class StudioBridge {
           session: this.session,
           queued: this.queue.length,
           pending: this.pending.size,
+          chat: this.onChat !== null,
         });
 
       case "POST /hello": {
@@ -327,6 +332,16 @@ export class StudioBridge {
         return;
       }
 
+      case "POST /chat": {
+        const sessionId = url.searchParams.get("session");
+        if (!this._session) return this.conflict(res, "no_session");
+        if (sessionId !== this._session.sessionId) return this.conflict(res, "superseded");
+        this.lastSeen = Date.now();
+        const input = parseChatInbound(await readJson(req, 256 * 1024));
+        if (!this.onChat) return sendJson(res, 503, { ok: false, error: "o chat não está ativo neste servidor" });
+        return sendJson(res, 200, await this.onChat(input));
+      }
+
       case "POST /result": {
         this.lastSeen = Date.now();
         const body = await readJson(req, this.maxBodyBytes);
@@ -344,6 +359,28 @@ export class StudioBridge {
         return sendJson(res, 404, { error: "rota não encontrada" });
     }
   }
+}
+
+const REQUEST_ID = /^[a-km-z]{5}$/;
+
+function parseChatInbound(body: unknown): ChatInbound {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new ClientError("o corpo do /chat deve ser um objeto JSON");
+  }
+  const b = body as Record<string, unknown>;
+  if (b.kind === "message") {
+    if (typeof b.text !== "string") throw new ClientError("text deve ser texto");
+    const selection = Array.isArray(b.selection)
+      ? b.selection.filter((p): p is string => typeof p === "string").slice(0, 20)
+      : undefined;
+    return { kind: "message", text: b.text, selection };
+  }
+  if (b.kind === "verdict") {
+    if (typeof b.requestId !== "string" || !REQUEST_ID.test(b.requestId)) throw new ClientError("requestId inválido");
+    if (b.behavior !== "allow" && b.behavior !== "deny") throw new ClientError("behavior deve ser allow ou deny");
+    return { kind: "verdict", requestId: b.requestId, behavior: b.behavior };
+  }
+  throw new ClientError('kind deve ser "message" ou "verdict"');
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

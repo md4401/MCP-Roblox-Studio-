@@ -1,6 +1,7 @@
 {
   "name": "loja",
   "title": "Loja",
+  "summary": "compra validada no servidor, itens salvos",
   "description": "Loja com catálogo compartilhado, compra validada no servidor (preço, saldo, item repetido, limite de frequência), itens salvos e entregues ao renascer.",
   "requires": ["moedas"],
   "install": [

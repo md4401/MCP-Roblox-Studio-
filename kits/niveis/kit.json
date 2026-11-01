@@ -1,6 +1,7 @@
 {
   "name": "niveis",
   "title": "Níveis e XP",
+  "summary": "XP, níveis, vida extra e barra de XP",
   "description": "XP salvo com curva de níveis configurável, vida extra por nível, placar, barra de XP e aviso de subida de nível. Dá XP por abate (kit Combate) e por missão (recompensa xp do kit Missões).",
   "requires": ["dados"],
   "install": [

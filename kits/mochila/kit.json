@@ -1,0 +1,48 @@
+{
+  "name": "mochila",
+  "title": "Mochila e venda",
+  "summary": "capacidade de recursos e pontos de venda",
+  "description": "Mochila de recursos com capacidade (melhorável pelo kit Melhorias) e pontos de venda que trocam tudo por moedas com os multiplicadores; HUD com a carga e aviso de mochila cheia. É o loop \"colete e venda\" do kit Coleta.",
+  "requires": ["moedas"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Mochila",
+          "children": [
+            { "className": "ModuleScript", "name": "Precos", "sourceFile": "Precos.luau" },
+            { "className": "RemoteEvent", "name": "Aviso" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Mochila",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "Vendido" },
+            { "className": "ModuleScript", "name": "Backpack", "sourceFile": "Backpack.luau" },
+            { "className": "Script", "name": "MochilaServer", "sourceFile": "MochilaServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Mochila",
+          "children": [{ "className": "LocalScript", "name": "MochilaUI", "sourceFile": "MochilaUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Preços:** `ReplicatedStorage/Mochila/Precos` (`{[recurso] = {name, price}}`; recurso sem preço vale `DEFAULT_PRICE`).\n- **Servidor:** `ServerScriptService/Mochila/Backpack`: `Get(jogador) -> {[recurso]=n}`, `Total(jogador)`, `Capacity(jogador)` (melhoria `capacidade` do kit Melhorias, ou `BASE_CAPACITY`), `Add(jogador, recurso, n) -> aceitos`, `Clear(jogador)`, `SellAll(jogador) -> moedas`; evento `ServerScriptService/Mochila/Vendido` `(jogador, moedas)`.\n- **Venda:** tocar numa `BasePart` com tag `SELL_TAG` (padrão `PontoDeVenda`) vende tudo (`Currency.AddBoosted`).\n- **Cliente:** atributos `MochilaTotal` e `MochilaCapacidade` no Player; RemoteEvent `ReplicatedStorage/Mochila/Aviso` (texto).\n- **HUD padrão:** \"Mochila 12/50\" à esquerda (`SHOW_DEFAULT_UI`)."
+}

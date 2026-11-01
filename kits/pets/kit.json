@@ -1,0 +1,51 @@
+{
+  "name": "pets",
+  "title": "Pets e ovos",
+  "summary": "ovos com raridades; pets seguem e multiplicam moedas (P)",
+  "description": "Ovos no mapa (ProximityPrompt) com chances por raridade; pets salvos que seguem o jogador e multiplicam as moedas ganhas; equipar, remover e apagar pela janela padrão (tecla P).",
+  "requires": ["moedas"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Pets",
+          "children": [
+            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau" },
+            { "className": "RemoteFunction", "name": "Obter" },
+            { "className": "RemoteFunction", "name": "Acao" },
+            { "className": "RemoteEvent", "name": "Atualizado" },
+            { "className": "RemoteEvent", "name": "Chocou" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Pets",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "PetChocado" },
+            { "className": "ModuleScript", "name": "PetService", "sourceFile": "PetService.luau" },
+            { "className": "Script", "name": "PetsServer", "sourceFile": "PetsServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Pets",
+          "children": [{ "className": "LocalScript", "name": "PetsUI", "sourceFile": "PetsUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Pets/Catalogo`: `eggs` (lista de `{id, name, price, pets = {[petId] = peso}}`) e `pets` (`{[petId] = {name, rarity, bonus, color}}`; `bonus` 0.25 = +25% de moedas).\n- **Ovos:** `BasePart` (ou Model) com tag `EGG_TAG` (padrão `OvoPet`) e atributo `@Ovo` (id do ovo); o kit cria o ProximityPrompt.\n- **Servidor:** `ServerScriptService/Pets/PetService`: `List(jogador)`, `Multiplier(jogador)` (`1 + soma dos bônus equipados`, registrado no Currency), `Give(jogador, petId) -> uid?`, `Hatch(jogador, ovoId) -> (petId?, mensagem)`, `SetEquipped(jogador, uid, bool)`, `Remove(jogador, uid)`; evento `ServerScriptService/Pets/PetChocado` `(jogador, petId)`.\n- **Remotes:** `Obter` (RemoteFunction -> `{pets, equipMax}`), `Acao` (RemoteFunction: `\"equipar\"|\"desequipar\"|\"apagar\"`, uid), `Atualizado` e `Chocou` (servidor -> cliente).\n- **Seguidores:** peças em `Workspace/PetsAtivos/<jogador>`; troque o visual editando `createPetModel` no PetService.\n- **Interface padrão:** botão \"Pets (P)\" à esquerda (`SHOW_DEFAULT_UI`)."
+}

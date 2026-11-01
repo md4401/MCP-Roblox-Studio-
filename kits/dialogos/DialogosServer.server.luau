@@ -131,6 +131,10 @@ closeRemote.OnServerEvent:Connect(function(player: Player)
 end)
 
 local function setupNpc(npc: Instance)
+	-- Só objetos no Workspace (cópias em snapshots/ServerStorage mantêm as tags e devem ser ignoradas).
+	if not npc:IsDescendantOf(workspace) then
+		return
+	end
 	local dialogId = npc:GetAttribute("Dialogo")
 	local dialog = if type(dialogId) == "string" then Catalog[dialogId] else nil
 	local anchor = anchorOf(npc)

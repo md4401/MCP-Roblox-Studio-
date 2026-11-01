@@ -2,13 +2,20 @@ import { dirname, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { StudioBridge } from "./bridge/server.js";
 import type { ProjectStore } from "./project/store.js";
+import { CHANNEL_CAPABILITIES, ChatChannel } from "./chat.js";
 import { WORKFLOW, registerPrompts } from "./prompts.js";
 import { slimToolList } from "./slim.js";
 import { registerHelpTool } from "./tools/help.js";
+import { registerHistoryTool } from "./tools/history.js";
+import { registerChatTool } from "./tools/chat.js";
 import { registerKitTools } from "./tools/kits.js";
 import { registerProjectTools } from "./tools/project.js";
 import { registerStudioTools } from "./tools/studio.js";
 import { registerSyncTools } from "./tools/sync.js";
+import { registerViewTool } from "./tools/view.js";
+import { registerWorldTools } from "./tools/world.js";
+import { registerTemplateTool } from "./tools/templates.js";
+import { registerAssetTool } from "./tools/assets.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
 export { SERVER_NAME, SERVER_VERSION };
@@ -16,16 +23,29 @@ export { SERVER_NAME, SERVER_VERSION };
 export function createMcpServer(
   bridge: StudioBridge,
   store: ProjectStore,
-  opts: { kitsDir?: string; scriptsDir?: string } = {},
+  opts: {
+    kitsDir?: string;
+    scriptsDir?: string;
+    captureScreen?: () => Promise<string>;
+    fetchJson?: (url: string) => Promise<unknown>;
+  } = {},
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: WORKFLOW },
+    { instructions: WORKFLOW, capabilities: CHANNEL_CAPABILITIES },
   );
+  const chat = new ChatChannel(server, bridge);
+  bridge.onChat = chat.handle;
   registerStudioTools(server, bridge);
   registerProjectTools(server, store);
   registerKitTools(server, bridge, store, opts.kitsDir);
   registerSyncTools(server, bridge, opts.scriptsDir ?? join(dirname(store.dir), "studio-src"));
+  registerHistoryTool(server, bridge);
+  registerViewTool(server, bridge, opts.captureScreen);
+  registerWorldTools(server, bridge);
+  registerAssetTool(server, bridge, opts.fetchJson);
+  registerTemplateTool(server, bridge, store, opts.kitsDir);
+  registerChatTool(server, chat);
   registerHelpTool(server);
   registerPrompts(server);
   slimToolList(server);

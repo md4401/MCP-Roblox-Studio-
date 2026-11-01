@@ -1,6 +1,7 @@
 {
   "name": "dados",
   "title": "Dados dos jogadores (DataStore)",
+  "summary": "salvamento dos jogadores (DataStore com tentativas) e API PlayerData",
   "description": "Salva e carrega dados dos jogadores com tentativas automáticas, salvamento periódico e ao fechar o servidor. Base para moedas, checkpoints e loja.",
   "requires": [],
   "install": [

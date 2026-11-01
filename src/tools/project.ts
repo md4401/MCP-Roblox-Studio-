@@ -28,8 +28,8 @@ export function registerProjectTools(server: McpServer, store: ProjectStore): vo
       description:
         "Memória do projeto: ideia, documentos, decisões e tarefas abertas. Filtre com sections e role para ler só o necessário.",
       inputSchema: {
-        sections: z.array(section).optional().describe("design, world, systems, ui, notes (padrão: todas)"),
-        role: role.optional().describe("Só as tarefas deste papel"),
+        sections: z.array(section).optional(),
+        role: role.optional(),
       },
       annotations: { readOnlyHint: true },
     },
@@ -85,7 +85,7 @@ export function registerProjectTools(server: McpServer, store: ProjectStore): vo
         title: z.string(),
         description: z.string().default(""),
         role,
-        dependsOn: z.array(z.string()).default([]).describe('IDs, ex.: ["T-001"]'),
+        dependsOn: z.array(z.string()).default([]),
       },
     },
     safe(async (args) => text(`Criada ${formatTaskLine(await store.createTask(args))}`)),

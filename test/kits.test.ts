@@ -23,21 +23,31 @@ describe("kits incluídos", () => {
   it("carrega os kits com manifestos válidos", () => {
     expect([...kits.keys()].sort()).toEqual([
       "checkpoints",
+      "coleta",
       "combate",
       "conquistas",
       "dados",
       "dialogos",
       "habilidades",
       "inventario",
+      "limpeza",
       "loja",
+      "melhorias",
       "missoes",
+      "mochila",
       "moedas",
       "niveis",
+      "pets",
+      "renascimento",
       "rodadas",
+      "roubo",
     ]);
     for (const kit of kits.values()) {
       expect(kit.description.length).toBeGreaterThan(30);
       expect(kit.contract.length).toBeGreaterThan(30);
+      // Resumo curto para kit_list sem nome (o orçamento de tokens depende disso).
+      expect(kit.summary, `${kit.name} sem summary`).toBeTruthy();
+      expect(kit.summary!.length, `${kit.name}: summary longo`).toBeLessThanOrEqual(80);
     }
   });
 
@@ -49,6 +59,9 @@ describe("kits incluídos", () => {
     expect(installOrder(kits, ["inventario", "combate"])).toEqual(["dados", "inventario", "combate"]);
     expect(installOrder(kits, ["habilidades"])).toEqual(["habilidades"]);
     expect(installOrder(kits, ["niveis", "dialogos", "conquistas"])).toEqual(["dados", "niveis", "dialogos", "conquistas"]);
+    expect(installOrder(kits, ["roubo", "renascimento"])).toEqual(["dados", "moedas", "roubo", "renascimento"]);
+    expect(installOrder(kits, ["coleta", "limpeza"])).toEqual(["coleta", "limpeza"]);
+    expect(installOrder(kits, ["mochila", "melhorias", "pets"])).toEqual(["dados", "moedas", "mochila", "melhorias", "pets"]);
   });
 
   it("scripts só acessam diretamente kits declarados em requires; integrações opcionais usam FindFirstChild", () => {
@@ -103,10 +116,47 @@ describe("kits incluídos", () => {
       ["conquistas", 'event("Missoes", "MissaoConcluida")', "missoes", "MissaoConcluida"],
       ["conquistas", 'event("Niveis", "SubiuDeNivel")', "niveis", "SubiuDeNivel"],
       ["conquistas", 'FindFirstChild("Moedas")', "moedas", "Currency"],
+      ["renascimento", 'optionalModule("Melhorias", "Upgrades")', "melhorias", "Upgrades"],
+      ["renascimento", 'optionalModule("Mochila", "Backpack")', "mochila", "Backpack"],
+      ["mochila", 'optionalModule("Melhorias", "Upgrades")', "melhorias", "Upgrades"],
+      ["mochila", 'FindFirstChild("Comprada")', "melhorias", "Comprada"],
+      ["coleta", 'optionalModule("Mochila", "Backpack")', "mochila", "Backpack"],
+      ["coleta", 'optionalModule("Melhorias", "Upgrades")', "melhorias", "Upgrades"],
+      ["coleta", 'optionalModule("Moedas", "Currency")', "moedas", "Currency"],
+      ["limpeza", 'optionalModule("Dados", "PlayerData")', "dados", "PlayerData"],
+      ["limpeza", 'optionalModule("Moedas", "Currency")', "moedas", "Currency"],
+      ["limpeza", 'optionalModule("Melhorias", "Upgrades")', "melhorias", "Upgrades"],
     ] as const;
     for (const [kit, snippet, owner, child] of optional) {
       expect(sources(kit), `${kit} deveria conter ${snippet}`).toContain(snippet);
       expect(names(owner), `${owner} deveria ter ${child}`).toContain(child);
+    }
+  });
+
+  it("multiplicadores: renascimento e pets registram no Currency; recompensas usam AddBoosted", () => {
+    const sources = (name: string) =>
+      allNodes(renderKit(kits.get(name)!).flatMap((t) => t.nodes))
+        .map((n) => n.source ?? "")
+        .join("\n");
+    expect(sources("moedas")).toMatch(/function Currency\.AddBoosted/);
+    expect(sources("moedas")).toMatch(/function Currency\.RegisterMultiplier/);
+    for (const kit of ["renascimento", "pets"]) expect(sources(kit)).toContain("Currency.RegisterMultiplier(");
+    for (const kit of ["mochila", "coleta", "limpeza", "roubo"]) expect(sources(kit)).toContain("Currency.AddBoosted");
+    expect(kits.get("moedas")!.contract).toContain("AddBoosted");
+  });
+
+  it("ferramentas dos kits são Tools no StarterPack com o atributo que o servidor exige", () => {
+    for (const [kit, tool, attr] of [
+      ["coleta", "Machado", "FerramentaColeta"],
+      ["limpeza", "Esfregao", "FerramentaLimpeza"],
+    ] as const) {
+      const target = kits.get(kit)!.install.find((t) => t.parent === "StarterPack")!;
+      const node = target.nodes.find((n) => n.name === tool)!;
+      expect(node.className).toBe("Tool");
+      expect(node.properties?.[`@${attr}`]).toBe(true);
+      expect(node.children?.some((c) => c.name === "Handle")).toBe(true);
+      const server = allNodes(renderKit(kits.get(kit)!).flatMap((t) => t.nodes)).find((n) => n.className === "Script")!;
+      expect(server.source).toContain(`GetAttribute("${attr}")`);
     }
   });
 

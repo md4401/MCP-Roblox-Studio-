@@ -13,8 +13,10 @@ import {
   formatPropertyResults,
   formatRun,
   formatSearch,
+  formatScriptWrite,
   formatTree,
   numberLines,
+  type ScriptWriteResult,
   type BuildResult,
   type LogEntry,
   type PathMatch,
@@ -24,6 +26,7 @@ import {
   type ScriptError,
   type TreeNode,
 } from "./format.js";
+import { formatPerf, type PerfData } from "./perf.js";
 import { json, safe, text } from "./util.js";
 
 // Descrições curtas: o detalhe fica em studio_help (custa tokens só quando usado).
@@ -75,10 +78,15 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_summarize_place",
     {
       title: "Resumo do lugar",
-      description: "Visão geral: instâncias por serviço e scripts agrupados por pasta (tipo e linhas).",
+      description: "Visão geral: instâncias por serviço e scripts por pasta. perf: true acrescenta desempenho e recomendações.",
+      inputSchema: { perf: z.boolean().default(false) },
       annotations: { readOnlyHint: true },
     },
-    safe(async () => text(formatPlace(await call<PlaceSummary>("summarize_place", {}, 60_000)))),
+    safe(async ({ perf }) => {
+      const summary = formatPlace(await call<PlaceSummary>("summarize_place", {}, 60_000));
+      if (!perf) return text(summary);
+      return text(`${summary}\n${formatPerf(await call<PerfData>("perf", {}, 60_000))}`);
+    }),
   );
 
   server.registerTool(
@@ -90,7 +98,7 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
         path: path.default("game"),
         depth: z.number().int().min(0).max(10).default(2),
         maxNodes: z.number().int().min(1).max(2000).default(300),
-        classFilter: z.string().optional().describe("Lista plana dos descendentes IsA esta classe"),
+        classFilter: z.string().optional(),
       },
       annotations: { readOnlyHint: true },
     },
@@ -230,7 +238,7 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
       description: "Define o código inteiro de um script; cria se não existir. Para mudanças pontuais: studio_edit_script.",
       inputSchema: { path, source: z.string(), scriptType: scriptType.default("Script").describe("Só ao criar") },
     },
-    safe(async (args) => json(await call("set_script_source", args))),
+    safe(async (args) => text(formatScriptWrite(await call<ScriptWriteResult>("set_script_source", args)))),
   );
 
   server.registerTool(
@@ -246,7 +254,7 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
           .min(1),
       },
     },
-    safe(async (args) => json(await call("edit_script", args))),
+    safe(async (args) => text(formatScriptWrite(await call<ScriptWriteResult>("edit_script", args)))),
   );
 
   server.registerTool(
@@ -258,7 +266,6 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
         pattern: z.string().min(1),
         root: path.default("game"),
         plain: z.boolean().default(true).describe("false = padrão Lua"),
-        caseSensitive: z.boolean().default(false),
         maxResults: z.number().int().min(1).max(1000).default(100),
       },
       annotations: { readOnlyHint: true },
@@ -335,15 +342,18 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
     "studio_get_output",
     {
       title: "Ler Output",
-      description: "Mensagens e erros (com script e linha) recentes do Output, agrupados. sinceId lê só as novas.",
+      description: "Mensagens e erros (script e linha) recentes do Output, agrupados. sinceId: só as novas; clear: esvazia o buffer.",
       inputSchema: {
         sinceId: z.number().int().min(0).default(0),
-        maxEntries: z.number().int().min(1).max(1000).default(200),
         types: z.array(z.enum(["output", "info", "warning", "error"])).optional(),
+        clear: z.boolean().default(false),
       },
-      annotations: { readOnlyHint: true },
     },
-    safe(async (args) => {
+    safe(async ({ clear, ...args }) => {
+      if (clear) {
+        const cleared = await call<{ lastId: number }>("clear_output");
+        return text(`Buffer do Output esvaziado (lastId=${cleared.lastId}).`);
+      }
       const r = await call<{ entries: LogEntry[]; errors?: ScriptError[]; truncated?: boolean; lastId: number }>(
         "get_output",
         args,
@@ -354,15 +364,6 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
       out.push(...(logs.length ? ["Output:", ...logs] : ["(sem mensagens)"]));
       return text(out.join("\n"));
     }),
-  );
-
-  server.registerTool(
-    "studio_clear_output",
-    {
-      title: "Limpar Output",
-      description: "Esvazia o buffer de mensagens do plugin.",
-    },
-    safe(async () => json(await call("clear_output"))),
   );
 
   server.registerTool(
@@ -395,19 +396,21 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
         "Modo Play com jogador: erros de servidor e cliente + verificações Luau com ctx (studio_help playtest).",
       inputSchema: {
         durationSeconds: z.number().min(2).max(120).default(10),
+        players: z.number().int().min(1).max(8).default(1),
         serverChecks: z.string().optional(),
         clientChecks: z.string().optional(),
         includeOutput: z.boolean().default(false).describe("Inclui prints, não só avisos/erros"),
       },
     },
-    safe(async ({ durationSeconds, serverChecks, clientChecks, includeOutput }) => {
-      const timeoutSeconds = durationSeconds + 75;
+    safe(async ({ durationSeconds, players, serverChecks, clientChecks, includeOutput }) => {
+      const timeoutSeconds = durationSeconds + 75 + (players > 1 ? 45 : 0);
       const result = await call<RunReport>(
         "run_playtest",
         {
           harness: loadHarness(),
           durationSeconds,
           timeoutSeconds,
+          players,
           ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
           ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
         },
@@ -424,19 +427,15 @@ export function registerStudioTools(server: McpServer, bridge: StudioBridge): vo
   );
 
   server.registerTool(
-    "studio_get_selection",
-    { title: "Ler seleção", description: "Instâncias selecionadas no Studio.", annotations: { readOnlyHint: true } },
-    safe(async () => text(formatMatches(await call<PathMatch[]>("get_selection"), false, "Selecionadas"))),
-  );
-
-  server.registerTool(
-    "studio_set_selection",
+    "studio_selection",
     {
-      title: "Selecionar",
-      description: "Seleciona instâncias no Studio para o usuário ver.",
-      inputSchema: { paths: z.array(z.string()) },
+      description: "Sem paths: o que o usuário selecionou. Com paths: seleciona essas instâncias para o usuário ver.",
+      inputSchema: { paths: z.array(z.string()).optional() },
     },
-    safe(async (args) => json(await call("set_selection", args))),
+    safe(async ({ paths }) => {
+      if (!paths) return text(formatMatches(await call<PathMatch[]>("get_selection"), false, "Selecionadas"));
+      return json(await call("set_selection", { paths }));
+    }),
   );
 }
 
@@ -454,9 +453,8 @@ function summarizeOp(op: string, result: unknown): string {
     case "build":
       return formatBuild(r as BuildResult, false).replace(/\n/g, " | ");
     case "script":
-      return `${String(r.path)} (${String(r.lines)} linhas${r.created ? ", criado" : ""})`;
     case "edit":
-      return `${String(r.path)}: ${String(r.replacements)} troca(s)`;
+      return formatScriptWrite(r as unknown as ScriptWriteResult).replace(/\n/g, " | ");
     default:
       return JSON.stringify(result);
   }

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION } from "../src/bridge/protocol.js";
@@ -21,10 +21,15 @@ describe("versões", () => {
   });
 
   it("o plugin usa todos os comandos que o servidor envia", () => {
-    const studioSource = readFileSync(join(root, "src", "tools", "studio.ts"), "utf8");
-    const sent = new Set([...studioSource.matchAll(/call\("([a-z_]+)"/g)].map((m) => m[1]));
+    const toolsDir = join(root, "src", "tools");
+    const sources = readdirSync(toolsDir)
+      .filter((f) => f.endsWith(".ts"))
+      .map((f) => readFileSync(join(toolsDir, f), "utf8"))
+      .join("\n");
+    // call("x"), call<T>("x"), bridge.call("x"), bridge.call<T>("x")
+    const sent = new Set([...sources.matchAll(/\bcall(?:<[^>(]*>)?\(\s*"([a-z_]+)"/g)].map((m) => m[1]));
     const handled = new Set([...plugin.matchAll(/handlers\.([a-z_]+) = function/g)].map((m) => m[1]));
-    expect(sent.size).toBeGreaterThan(10);
+    expect(sent.size).toBeGreaterThan(15);
     for (const command of sent) expect(handled, `plugin sem handler para "${command}"`).toContain(command);
   });
 });

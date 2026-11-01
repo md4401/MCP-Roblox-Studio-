@@ -38,7 +38,8 @@ local output = {}
 local errors = {}
 local checks = {}
 local notes = {}
-local clientChecksDone = false
+local clientChecksDone = 0
+local expectedPlayers = math.max(1, args.players or 1)
 
 local function elapsed(): number
 	return math.floor((os.clock() - startedAt) * 10 + 0.5) / 10
@@ -117,7 +118,7 @@ report.OnServerEvent:Connect(function(_player, kind, payload)
 	elseif kind == "check" then
 		addCheck("client", payload.name, payload.passed == true, payload.detail)
 	elseif kind == "checksDone" then
-		clientChecksDone = true
+		clientChecksDone += 1
 	end
 end)
 
@@ -159,7 +160,7 @@ local function finish()
 	StudioTestService:EndTest(encoded)
 end
 
--- Jogador e personagem.
+-- Jogadores e personagem (em testes multiplayer espera todos entrarem).
 local player = waitFor(function()
 	return Players:GetPlayers()[1]
 end, 30)
@@ -167,6 +168,14 @@ if not player then
 	table.insert(notes, "nenhum jogador entrou em 30s")
 	finish()
 	return
+end
+if
+	expectedPlayers > 1
+	and not waitFor(function()
+		return if #Players:GetPlayers() >= expectedPlayers then true else nil
+	end, 45)
+then
+	table.insert(notes, ("só %d de %d jogadores entraram em 45s"):format(#Players:GetPlayers(), expectedPlayers))
 end
 local character = waitFor(function()
 	return player.Character
@@ -219,6 +228,7 @@ local serverChecks = script.Parent:FindFirstChild("Checks")
 if serverChecks then
 	local ctx = {}
 	ctx.player = player
+	ctx.players = Players:GetPlayers()
 	ctx.character = player.Character
 	ctx.humanoid = if player.Character then player.Character:FindFirstChildOfClass("Humanoid") else nil
 	function ctx.check(name: any, condition: any, detail: any): boolean
@@ -281,10 +291,16 @@ if remaining > 0 then
 	task.wait(remaining)
 end
 
-if args.hasClientChecks and not waitFor(function()
-	return if clientChecksDone then true else nil
-end, 15) then
-	table.insert(notes, "as verificações do cliente não terminaram em 15s após o fim do tempo")
+if
+	args.hasClientChecks
+	and not waitFor(function()
+		return if clientChecksDone >= #Players:GetPlayers() then true else nil
+	end, 15)
+then
+	table.insert(
+		notes,
+		("verificações do cliente terminaram em %d de %d clientes"):format(clientChecksDone, #Players:GetPlayers())
+	)
 end
 
 finish()

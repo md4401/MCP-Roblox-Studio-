@@ -40,7 +40,13 @@ local function countdown(name: string, seconds: number, shouldStop: (() -> boole
 end
 
 local function teleportToArena(players: { Player }): { Player }
-	local spawns = CollectionService:GetTagged(Config.ARENA_SPAWN_TAG)
+	-- Só objetos no Workspace (cópias em snapshots/ServerStorage mantêm as tags e devem ser ignoradas).
+	local spawns = {}
+	for _, spawnPart in CollectionService:GetTagged(Config.ARENA_SPAWN_TAG) do
+		if spawnPart:IsA("BasePart") and spawnPart:IsDescendantOf(workspace) then
+			table.insert(spawns, spawnPart)
+		end
+	end
 	if #spawns == 0 then
 		warn(("[Rodadas] nenhuma peça com a tag %s; os jogadores ficam onde estão"):format(Config.ARENA_SPAWN_TAG))
 	end

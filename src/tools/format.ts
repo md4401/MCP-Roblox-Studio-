@@ -240,3 +240,20 @@ export function numberLines(source: string, first: number): string {
   const width = String(first + lines.length - 1).length;
   return lines.map((l, i) => `${String(first + i).padStart(width)}\t${l}`).join("\n");
 }
+
+export interface ScriptWriteResult {
+  path: string;
+  className?: string;
+  lines?: number;
+  created?: boolean;
+  replacements?: number;
+  syntaxError?: string;
+}
+
+/** Uma linha por escrita de script; erro de sintaxe em destaque para ser corrigido na hora. */
+export function formatScriptWrite(r: ScriptWriteResult): string {
+  const details = [r.className, r.lines !== undefined ? `${r.lines} linhas` : null, r.created ? "criado" : null,
+    r.replacements !== undefined ? `${r.replacements} troca(s)` : null].filter(Boolean).join(", ");
+  const head = `${r.path}${details ? ` (${details})` : ""}`;
+  return r.syntaxError ? `${head}\nERRO DE SINTAXE ${r.syntaxError} — o script foi gravado assim; corrija agora.` : `${head} — sintaxe ok`;
+}

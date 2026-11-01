@@ -47,7 +47,8 @@ atomic=true (padrão): se uma operação falhar, nada é aplicado.`,
 
   playtest: `studio_run_playtest — modo Play com jogador (servidor + cliente)
 serverChecks e clientChecks são CORPOS de função Luau que recebem ctx.
-Servidor: ctx.player, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), ctx.find(caminho),
+players (1–8): com mais de 1, roda servidor local com N clientes; ctx.players lista todos.
+Servidor: ctx.player, ctx.players, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), ctx.find(caminho),
   ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(alvo), ctx.wait(s), ctx.log(...)
 Cliente: ctx.player, ctx.character, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminho RemoteFunction, ...),
   ctx.fire(caminho RemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log
@@ -58,11 +59,40 @@ Exemplos:
 Retorno: resumo, verificações (✓/✗), erros agrupados do servidor e do cliente, avisos/erros do Output
 (includeOutput=true traz tudo). Requer Studio com StudioTestService; se o Play não fechar, clique em Stop.`,
 
+  ver: `studio_view — a IA ver o lugar
+- screenshot: aponta a câmera para target (caminho) ou position [x,y,z] e devolve uma imagem da tela.
+  angle: iso (padrão), top ou front; a distância vem do tamanho do alvo. A câmera volta depois.
+  Precisa que o usuário ligue "Capturas de tela pela IA" no painel do plugin (captura a tela inteira).
+- map: mapa visto de cima em texto — center [x,z], size (studs), resolution (até 64). Materiais com legenda
+  (~ água, , grama, . areia, ^ rocha, # e letras = peças) e alturas 0–9. Não precisa de permissão.
+- focus: só aponta a câmera, para mostrar algo ao usuário.`,
+
+  terreno: `studio_terrain — terreno (um Ctrl+Z por chamada)
+- block|ball|cylinder|wedge: preenche a forma com material (Grass, Sand, Rock, Water, Snow, Mud, Ground,
+  Slate...), position [x,y,z], size [x,y,z] (ball: [diâmetro]; cylinder: [diâmetro, altura]).
+- clear: apaga o terreno na região position/size. paint: troca from -> material na região.
+- generate: kind island|mountains|plains|lake, position [x, altura base, z] (centro), size [lado] (até 2048),
+  height (altura máx.), seed. Ilha e lago já vêm com água. Materiais por altura (areia na água, rocha/neve no
+  alto). Mais água depois: action block com material Water.
+Depois de gerar, confira com studio_view (map ou screenshot).`,
+
+  prefabs: `studio_prefab e studio_lighting
+- studio_prefab sem name lista: arvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre.
+  position [x,y,z] (pé do objeto), count + radius espalham numa área (árvores/pedras variam de tamanho),
+  scale, seed (mesma semente = mesmo resultado), rotation (graus), length (cerca/ponte). Sempre assenta no chão.
+  Cada modelo tem uma peça invisível "Base" como PrimaryPart.
+- studio_lighting sem preset lista: dia, entardecer, noite, nublado, neblina, neon.
+- studio_asset: search por palavra na Creator Store e insert por ID; scripts de modelos de terceiros são
+  removidos por padrão (podem ser backdoors) e os suspeitos são apontados.`,
+
   kits: `Kits prontos
 - kit_list sem nome: resumo de todos; kit_list(name): opções, padrões e contrato completo de um kit.
 - studio_install_kit(name, options): instala dependências que faltam, aplica opções (Config "--@option"),
   registra o contrato em project systems. Reinstalar substitui as pastas do kit.
-- Integrações entre kits são automáticas quando ambos estão instalados (abates -> XP/missões/conquistas etc.).`,
+- Integrações entre kits são automáticas quando ambos estão instalados (abates -> XP/missões/conquistas etc.).
+- Recompensas em moedas usam Currency.AddBoosted: renascimento e pets multiplicam tudo sem código extra.
+- Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
+  progressão = renascimento + pets. Ferramentas: Tool com @FerramentaColeta / @FerramentaLimpeza.`,
 
   sync: `Scripts no disco (studio-src/ ou RAGB_SCRIPTS_DIR)
 - Script -> Nome.server.luau, LocalScript -> Nome.client.luau, ModuleScript -> Nome.luau; pastas = hierarquia.

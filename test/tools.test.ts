@@ -232,8 +232,12 @@ describe("servidor MCP", () => {
 
   it("studio_edit_script e studio_search_scripts repassam parâmetros com padrões", async () => {
     let searchParams: Record<string, unknown> = {};
+    let editParams: Record<string, unknown> = {};
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
-      edit_script: (p) => ({ received: p }),
+      edit_script: (p) => {
+        editParams = p;
+        return { path: p.path, className: "Script", lines: 3, replacements: 1 };
+      },
       search_scripts: (p) => {
         searchParams = p;
         return { count: 1, scriptsScanned: 4, matches: [{ path: "ServerScriptService/Main", line: 3, text: "  remote.OnServerEvent:Connect(f)" }] };
@@ -242,18 +246,17 @@ describe("servidor MCP", () => {
     await plugin.hello();
     plugin.start();
 
-    const edit = JSON.parse(
-      textOf(
-        await client.callTool({
-          name: "studio_edit_script",
-          arguments: { path: "ServerScriptService/Main", edits: [{ old: "local a = 1", new: "local a = 2" }] },
-        }),
-      ),
+    const edit = textOf(
+      await client.callTool({
+        name: "studio_edit_script",
+        arguments: { path: "ServerScriptService/Main", edits: [{ old: "local a = 1", new: "local a = 2" }] },
+      }),
     );
-    expect(edit.received).toEqual({
+    expect(editParams).toEqual({
       path: "ServerScriptService/Main",
       edits: [{ old: "local a = 1", new: "local a = 2", replaceAll: false }],
     });
+    expect(edit).toBe("ServerScriptService/Main (Script, 3 linhas, 1 troca(s)) — sintaxe ok");
 
     const empty = await client.callTool({
       name: "studio_edit_script",
@@ -267,7 +270,6 @@ describe("servidor MCP", () => {
       pattern: "OnServerEvent",
       root: "game",
       plain: true,
-      caseSensitive: false,
       maxResults: 100,
     });
   });
@@ -318,6 +320,11 @@ describe("servidor MCP", () => {
     expect(received).not.toHaveProperty("clientChecks");
     expect(received.durationSeconds).toBe(5);
     expect(received.timeoutSeconds).toBe(80);
+    expect(received.players).toBe(1);
+
+    await client.callTool({ name: "studio_run_playtest", arguments: { durationSeconds: 5, players: 3 } });
+    expect(received.players).toBe(3);
+    expect(received.timeoutSeconds).toBe(125);
 
     const tooLong = await client.callTool({ name: "studio_run_playtest", arguments: { durationSeconds: 999 } });
     expect(tooLong.isError).toBe(true);
@@ -339,7 +346,8 @@ describe("servidor MCP", () => {
   it("kit_list descreve os kits com opções e contrato", async () => {
     // Sem nome: uma linha por kit, sem opções nem contrato.
     const summary = textOf(await client.callTool({ name: "kit_list", arguments: {} }));
-    expect(summary).toContain("- moedas: Moedas e placar [requer dados] — ");
+    expect(summary).toContain("- moedas: moeda salva, placar e multiplicadores (AddBoosted) [requer dados]");
+    expect(summary).toContain("- roubo: ");
     expect(summary).not.toContain("Contrato:");
     expect(summary).not.toContain("CURRENCY_NAME");
     // Com nome: detalhe completo daquele kit.

@@ -1,0 +1,55 @@
+-- Kit Roubo — catálogo compartilhado (servidor e cliente). Edite à vontade.
+-- price = preço na loja; income = moedas por segundo na base; chance = peso de aparecer na loja;
+-- color = {r, g, b}; size = lado do bloco (sem modelo em ReplicatedStorage/Roubo/Modelos/<id>).
+return {
+	{
+		id = "pedrinha",
+		name = "Pedrinha",
+		rarity = "Comum",
+		price = 10,
+		income = 1,
+		chance = 50,
+		color = { 150, 150, 150 },
+		size = 2,
+	},
+	{
+		id = "patinho",
+		name = "Patinho",
+		rarity = "Comum",
+		price = 40,
+		income = 3,
+		chance = 30,
+		color = { 255, 220, 60 },
+		size = 2.2,
+	},
+	{
+		id = "robo",
+		name = "Robô",
+		rarity = "Raro",
+		price = 250,
+		income = 15,
+		chance = 14,
+		color = { 90, 160, 255 },
+		size = 2.6,
+	},
+	{
+		id = "dinossauro",
+		name = "Dinossauro",
+		rarity = "Épico",
+		price = 1500,
+		income = 70,
+		chance = 5,
+		color = { 80, 200, 90 },
+		size = 3.2,
+	},
+	{
+		id = "coroa",
+		name = "Coroa de Ouro",
+		rarity = "Lendário",
+		price = 10000,
+		income = 400,
+		chance = 1,
+		color = { 255, 200, 40 },
+		size = 3.6,
+	},
+}

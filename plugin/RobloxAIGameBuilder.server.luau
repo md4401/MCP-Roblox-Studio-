@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.6.0"
+local VERSION = "0.9.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -55,6 +55,7 @@ local loopToken = 0
 local statusText = "Desconectado"
 local lastActivity = "-"
 local commandCount = 0
+local chatSessionId: string? = nil -- sessão atual da ponte (usada pelo painel de chat)
 
 -- Output e erros de script compartilham o mesmo contador de ids (sinceId vale para os dois).
 local logEntries = {}
@@ -997,6 +998,20 @@ handlers.get_script_source = function(p)
 	return { path = pathOf(inst), className = inst.ClassName, source = readSource(inst :: LuaSourceContainer) }
 end
 
+-- Compila (sem executar) para achar erros de sintaxe logo ao gravar. Devolve "linha N: mensagem" ou nil.
+local function syntaxError(source: string): string?
+	if type(loadstring) ~= "function" then
+		return nil
+	end
+	local fn, err = loadstring(source, "=script")
+	if fn then
+		return nil
+	end
+	local message = tostring(err)
+	local line, rest = string.match(message, "^script:(%d+):%s*(.*)$")
+	return if line then ("linha %s: %s"):format(line, rest) else message
+end
+
 local function writeSource(script: LuaSourceContainer, source: string)
 	local ok = pcall(function()
 		ScriptEditorService:UpdateSourceAsync(script, function()
@@ -1035,6 +1050,7 @@ handlers.set_script_source = function(p)
 			className = script.ClassName,
 			created = created,
 			lines = lineCount(p.source),
+			syntaxError = syntaxError(p.source),
 		}
 	end)
 end
@@ -1208,6 +1224,7 @@ handlers.set_sources = function(p)
 					ok = true,
 					created = created or nil,
 					createdFolders = if #folders > 0 then folders else nil,
+					syntaxError = syntaxError(file.source),
 				}
 			end)
 			table.insert(results, if ok then result else { path = file.path, ok = false, error = tostring(result) })
@@ -1288,6 +1305,7 @@ handlers.edit_script = function(p)
 			edits = #p.edits,
 			replacements = replacements,
 			lines = lineCount(source),
+			syntaxError = syntaxError(source),
 		}
 	end)
 end
@@ -1423,6 +1441,17 @@ handlers.build = function(p)
 				error = e.error,
 			})
 		end
+		for _, inst in created do
+			if inst:IsA("LuaSourceContainer") then
+				local problem = syntaxError((inst :: any).Source)
+				if problem then
+					table.insert(
+						errorList,
+						{ path = pathOf(inst), property = "Source", error = "sintaxe: " .. problem }
+					)
+				end
+			end
+		end
 		return {
 			createdCount = #created,
 			roots = (function()
@@ -1435,6 +1464,574 @@ handlers.build = function(p)
 			created = paths,
 			errors = if #errorList > 0 then errorList else nil,
 		}
+	end)
+end
+
+-- Desfazer/refazer e snapshots (cópias exatas guardadas em ServerStorage, onde scripts não rodam).
+local SNAPSHOT_FOLDER = "__RAGB_Snapshots"
+
+local function snapshotFolder(create: boolean): Folder?
+	local storage = game:GetService("ServerStorage")
+	local folder = storage:FindFirstChild(SNAPSHOT_FOLDER)
+	if not folder and create then
+		folder = Instance.new("Folder")
+		folder.Name = SNAPSHOT_FOLDER
+		folder.Parent = storage
+	end
+	return folder :: Folder?
+end
+
+handlers.history = function(p)
+	local action = p.action
+	if action == "undo" or action == "redo" then
+		assertEditable()
+		local done = {}
+		for _ = 1, math.clamp(p.steps or 1, 1, 50) do
+			local can, name
+			if action == "undo" then
+				can, name = ChangeHistoryService:GetCanUndo()
+			else
+				can, name = ChangeHistoryService:GetCanRedo()
+			end
+			if not can then
+				break
+			end
+			if action == "undo" then
+				ChangeHistoryService:Undo()
+			else
+				ChangeHistoryService:Redo()
+			end
+			table.insert(done, if type(name) == "string" then name else "?")
+		end
+		return { action = action, done = done }
+	elseif action == "snapshot" then
+		assertEditable()
+		local inst = resolve(p.path)
+		if inst == game or inst.Parent == game then
+			error("escolha uma pasta ou modelo, não um serviço inteiro", 0)
+		end
+		return withHistory("snapshot", function()
+			local name = p.name or ("%s_%s"):format(inst.Name, os.date("%H%M%S"))
+			local folder = snapshotFolder(true) :: Folder
+			local old = folder:FindFirstChild(name)
+			if old then
+				old:Destroy()
+			end
+			local copy = inst:Clone()
+			if not copy then
+				error("a instância não pode ser copiada (Archivable = false?)", 0)
+			end
+			local holder = Instance.new("Folder")
+			holder.Name = name
+			holder:SetAttribute("Origem", pathOf(inst))
+			holder:SetAttribute("Criado", os.time())
+			copy.Parent = holder
+			holder.Parent = folder
+			return { name = name, path = pathOf(inst), descendants = #copy:GetDescendants() }
+		end)
+	elseif action == "restore" then
+		assertEditable()
+		local folder = snapshotFolder(false)
+		local holder = folder and folder:FindFirstChild(p.name or "")
+		local copy = holder and holder:GetChildren()[1]
+		if not holder or not copy then
+			error(("snapshot '%s' não existe (use action list)"):format(tostring(p.name)), 0)
+		end
+		local origin = holder:GetAttribute("Origem") :: string
+		local segments = splitPath(origin)
+		table.remove(segments)
+		return withHistory("restaurar snapshot", function()
+			local parent = resolveFrom(game, segments, origin)
+			local current = tryResolve(origin)
+			if current then
+				current:Destroy()
+			end
+			local restored = copy:Clone()
+			restored.Parent = parent
+			return { restored = pathOf(restored), from = holder.Name }
+		end)
+	elseif action == "list" then
+		local items = {}
+		local folder = snapshotFolder(false)
+		for _, holder in (if folder then folder:GetChildren() else {}) do
+			local copy = holder:GetChildren()[1]
+			table.insert(items, {
+				name = holder.Name,
+				origin = holder:GetAttribute("Origem"),
+				created = holder:GetAttribute("Criado"),
+				descendants = if copy then #copy:GetDescendants() else 0,
+			})
+		end
+		return { snapshots = items }
+	elseif action == "delete" then
+		local folder = snapshotFolder(false)
+		local holder = folder and folder:FindFirstChild(p.name or "")
+		if not holder then
+			error(("snapshot '%s' não existe"):format(tostring(p.name)), 0)
+		end
+		return withHistory("apagar snapshot", function()
+			holder:Destroy()
+			return { deleted = p.name }
+		end)
+	end
+	error("ação desconhecida: " .. tostring(action), 0)
+end
+
+-- Números para o relatório de desempenho (as recomendações são calculadas no servidor).
+handlers.perf = function()
+	local stats = {
+		parts = 0,
+		unanchored = 0,
+		smallShadow = 0,
+		meshes = 0,
+		unions = 0,
+		lightsShadow = 0,
+		lights = 0,
+		emitters = 0,
+		emitterRate = 0,
+		soundsPlaying = 0,
+		decals = 0,
+	}
+	for _, d in workspace:GetDescendants() do
+		if d:IsA("BasePart") and not d:IsA("Terrain") then
+			stats.parts += 1
+			if not d.Anchored then
+				local model = d:FindFirstAncestorOfClass("Model")
+				if not (model and model:FindFirstChildOfClass("Humanoid")) then
+					stats.unanchored += 1
+				end
+			end
+			if d.CastShadow and d.Size.Magnitude < 4 then
+				stats.smallShadow += 1
+			end
+			if d:IsA("MeshPart") then
+				stats.meshes += 1
+			elseif d:IsA("UnionOperation") then
+				stats.unions += 1
+			end
+		elseif d:IsA("Light") then
+			stats.lights += 1
+			if (d :: any).Shadows then
+				stats.lightsShadow += 1
+			end
+		elseif d:IsA("ParticleEmitter") then
+			stats.emitters += 1
+			stats.emitterRate += (d :: ParticleEmitter).Rate
+		elseif d:IsA("Sound") and (d :: Sound).Playing then
+			stats.soundsPlaying += 1
+		elseif d:IsA("Decal") then
+			stats.decals += 1
+		end
+	end
+	local heavy = {}
+	for _, child in workspace:GetChildren() do
+		local count = 0
+		for _, d in child:GetDescendants() do
+			if d:IsA("BasePart") then
+				count += 1
+			end
+		end
+		if count > 0 then
+			table.insert(heavy, { path = pathOf(child), parts = count })
+		end
+	end
+	table.sort(heavy, function(a, b)
+		return a.parts > b.parts
+	end)
+	while #heavy > 5 do
+		table.remove(heavy)
+	end
+	local scripts, lines = 0, 0
+	for _, top in topLevelRoots(game) do
+		for _, d in top:GetDescendants() do
+			if d:IsA("LuaSourceContainer") and not isInternal(d) then
+				scripts += 1
+				local ok, source = pcall(readSource, d)
+				if ok then
+					lines += lineCount(source)
+				end
+			end
+		end
+	end
+	local okStreaming, streaming = pcall(function()
+		return workspace.StreamingEnabled
+	end)
+	return {
+		stats = stats,
+		heaviest = heavy,
+		scripts = scripts,
+		scriptLines = lines,
+		streaming = if okStreaming then streaming else nil,
+	}
+end
+
+-- Câmera e amostragem do mapa (studio_view).
+local savedCamera: { cframe: CFrame, focus: CFrame }? = nil
+
+local function boundsOf(inst: Instance): (Vector3, Vector3)
+	if inst:IsA("Model") then
+		local cf, size = (inst :: Model):GetBoundingBox()
+		return cf.Position, size
+	elseif inst:IsA("BasePart") then
+		return (inst :: BasePart).Position, (inst :: BasePart).Size
+	end
+	local minV, maxV = nil, nil
+	for _, d in inst:GetDescendants() do
+		if d:IsA("BasePart") then
+			local half = (d :: BasePart).Size / 2
+			local p = (d :: BasePart).Position
+			minV = if minV then minV:Min(p - half) else p - half
+			maxV = if maxV then maxV:Max(p + half) else p + half
+		end
+	end
+	if not minV or not maxV then
+		error(("'%s' não tem peças para enquadrar"):format(pathOf(inst)), 0)
+	end
+	return (minV + maxV) / 2, maxV - minV
+end
+
+local VIEW_DIRECTIONS = {
+	iso = Vector3.new(1, 0.8, 1).Unit,
+	top = Vector3.new(0, 1, 0.001).Unit,
+	front = Vector3.new(0, 0.25, 1).Unit,
+}
+
+handlers.view_prepare = function(p)
+	if p.forScreenshot and plugin:GetSetting("RAGB_AllowScreenshots") ~= true then
+		error(
+			"capturas de tela estão bloqueadas: o usuário precisa ligar 'Capturas de tela pela IA' no painel do plugin (botão Painel). Alternativa sem permissão: studio_view mode map",
+			0
+		)
+	end
+	local center, size
+	if p.target then
+		center, size = boundsOf(resolve(p.target))
+	elseif type(p.position) == "table" then
+		center, size = toVector3(p.position), Vector3.new(30, 30, 30)
+	else
+		error("informe target (caminho) ou position ([x,y,z])", 0)
+	end
+	local camera = workspace.CurrentCamera
+	if not savedCamera then
+		savedCamera = { cframe = camera.CFrame, focus = camera.Focus }
+	end
+	local direction = VIEW_DIRECTIONS[p.angle or "iso"] or VIEW_DIRECTIONS.iso
+	local distance = p.distance or math.max(size.Magnitude * 1.1, 25)
+	camera.CFrame = CFrame.lookAt(center + direction * distance, center)
+	camera.Focus = CFrame.new(center)
+	task.wait(0.4) -- deixa o Studio renderizar o novo ângulo
+	return { center = serialize(center), size = serialize(size), distance = round(distance, 1) }
+end
+
+handlers.view_restore = function()
+	if savedCamera then
+		local camera = workspace.CurrentCamera
+		camera.CFrame = savedCamera.cframe
+		camera.Focus = savedCamera.focus
+		savedCamera = nil
+		return { restored = true }
+	end
+	return { restored = false }
+end
+
+-- Raycasts de cima numa grade: altura e material de cada célula (o servidor desenha o mapa em texto).
+handlers.map_sample = function(p)
+	local center = p.center or { 0, 0 }
+	local size = math.clamp(p.size or 200, 8, 4096)
+	local resolution = math.clamp(p.resolution or 32, 4, 64)
+	local top = p.top or 1000
+	local cell = size / resolution
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude = {}
+	for _, player in game:GetService("Players"):GetPlayers() do
+		if player.Character then
+			table.insert(exclude, player.Character)
+		end
+	end
+	params.FilterDescendantsInstances = exclude
+	local names, nameIndex = {}, {}
+	local heights, materials = {}, {}
+	local minH, maxH = math.huge, -math.huge
+	for row = 0, resolution - 1 do
+		for col = 0, resolution - 1 do
+			local x = center[1] - size / 2 + (col + 0.5) * cell
+			local z = center[2] - size / 2 + (row + 0.5) * cell
+			local result = workspace:Raycast(Vector3.new(x, top, z), Vector3.new(0, -top * 2, 0), params)
+			if result then
+				local isTerrain = result.Instance:IsA("Terrain")
+				local name = (if isTerrain then "" else "Part:") .. result.Material.Name
+				if not nameIndex[name] then
+					table.insert(names, name)
+					nameIndex[name] = #names
+				end
+				local h = math.floor(result.Position.Y + 0.5)
+				table.insert(heights, h)
+				table.insert(materials, nameIndex[name])
+				minH = math.min(minH, h)
+				maxH = math.max(maxH, h)
+			else
+				table.insert(heights, 0)
+				table.insert(materials, 0)
+			end
+		end
+	end
+	return {
+		center = center,
+		size = size,
+		resolution = resolution,
+		cell = round(cell, 2),
+		names = names,
+		heights = heights,
+		materials = materials,
+		minHeight = if minH == math.huge then nil else minH,
+		maxHeight = if maxH == -math.huge then nil else maxH,
+	}
+end
+
+-- Terreno: formas, limpar, pintar e paisagens geradas por ruído (um Ctrl+Z por chamada).
+local function materialNamed(name: any): Enum.Material
+	local ok, material = pcall(function()
+		return (Enum.Material :: any)[name]
+	end)
+	if not ok or not material then
+		error(
+			("material inválido '%s' (ex.: Grass, Sand, Rock, Water, Snow, Mud, Ground, Slate)"):format(tostring(name)),
+			0
+		)
+	end
+	return material
+end
+
+local function noise01(x: number, z: number, seed: number, frequency: number): number
+	-- Três oitavas de math.noise, normalizado para ~0..1.
+	local total, amplitude, freq, maxSum = 0, 1, frequency, 0
+	for _ = 1, 3 do
+		total += math.noise(x * freq + seed, z * freq - seed, seed * 0.37) * amplitude
+		maxSum += amplitude
+		amplitude *= 0.5
+		freq *= 2
+	end
+	return math.clamp(total / maxSum * 0.5 + 0.5, 0, 1)
+end
+
+local function generateTerrain(p): any
+	local terrain = workspace.Terrain
+	local position = p.position or { 0, 0, 0 }
+	local center = { position[1], position[3] }
+	local size = math.clamp(if type(p.size) == "table" then p.size[1] else (p.size or 512), 32, 2048)
+	local height = math.clamp(p.height or 60, 4, 500)
+	local baseY = position[2] or 0
+	local seed = p.seed or 7
+	local kind = p.kind or "island"
+	local step = math.max(4, math.floor(size / 128 / 4 + 0.5) * 4)
+	local waterLevel = p.waterLevel
+	if waterLevel == nil and (kind == "island" or kind == "lake") then
+		waterLevel = baseY + height * 0.2
+	end
+	local frequency = 3 / size
+	local half = size / 2
+	local minH, maxH, columns = math.huge, -math.huge, 0
+	for x = center[1] - half, center[1] + half - step, step do
+		for z = center[2] - half, center[2] + half - step, step do
+			local cx, cz = x + step / 2, z + step / 2
+			local dist = math.sqrt((cx - center[1]) ^ 2 + (cz - center[2]) ^ 2) / half
+			local n = noise01(cx, cz, seed, frequency)
+			local h
+			if kind == "island" then
+				h = height * n * math.clamp(1 - dist * dist, 0, 1) * 1.4 - height * 0.15
+			elseif kind == "mountains" then
+				h = height * n ^ 1.6 * 1.3
+			elseif kind == "plains" then
+				h = height * 0.12 * n
+			elseif kind == "lake" then
+				h = height * 0.3 * n - height * 0.6 * math.clamp(1 - dist / 0.6, 0, 1)
+			else
+				error("kind inválido (island, mountains, plains, lake)", 0)
+			end
+			local top = baseY + h
+			local bottom = baseY - 8
+			if top > bottom + 1 then
+				local surface = Enum.Material.Grass
+				if waterLevel and top < waterLevel + 2 then
+					surface = Enum.Material.Sand
+				elseif h > height * 0.8 then
+					surface = if kind == "mountains" then Enum.Material.Snow else Enum.Material.Rock
+				elseif h > height * 0.55 and kind == "mountains" then
+					surface = Enum.Material.Rock
+				end
+				local bodyTop = math.max(bottom + 1, top - 4)
+				terrain:FillBlock(
+					CFrame.new(cx, (bodyTop + bottom) / 2, cz),
+					Vector3.new(step, bodyTop - bottom, step),
+					Enum.Material.Ground
+				)
+				terrain:FillBlock(
+					CFrame.new(cx, (top + bodyTop) / 2, cz),
+					Vector3.new(step, top - bodyTop, step),
+					surface
+				)
+			end
+			if waterLevel and top < waterLevel then
+				local waterBottom = math.max(top, bottom)
+				terrain:FillBlock(
+					CFrame.new(cx, (waterLevel + waterBottom) / 2, cz),
+					Vector3.new(step, waterLevel - waterBottom, step),
+					Enum.Material.Water
+				)
+			end
+			minH = math.min(minH, top)
+			maxH = math.max(maxH, top)
+			columns += 1
+			if columns % 400 == 0 then
+				task.wait() -- não congela o Studio em áreas grandes
+			end
+		end
+	end
+	return {
+		kind = kind,
+		columns = columns,
+		step = step,
+		minHeight = round(minH, 1),
+		maxHeight = round(maxH, 1),
+		waterLevel = if waterLevel then round(waterLevel, 1) else nil,
+	}
+end
+
+handlers.terrain = function(p)
+	assertEditable()
+	local terrain = workspace.Terrain
+	return withHistory("terreno", function()
+		if p.action == "generate" then
+			return generateTerrain(p)
+		end
+		local position = toVector3(p.position or { 0, 0, 0 })
+		local size = toVector3(p.size or { 16, 16, 16 })
+		local cframe = CFrame.new(position)
+		if p.orientation then
+			cframe =
+				toCFrame({ position.X, position.Y, position.Z, p.orientation[1], p.orientation[2], p.orientation[3] })
+		end
+		local isShape = p.action == "block" or p.action == "ball" or p.action == "cylinder" or p.action == "wedge"
+		if isShape or p.action == "fill" then
+			local material = materialNamed(p.material or "Grass")
+			local shape = if isShape then p.action else (p.shape or "block")
+			if shape == "block" then
+				terrain:FillBlock(cframe, size, material)
+			elseif shape == "ball" then
+				terrain:FillBall(position, size.X / 2, material)
+			elseif shape == "cylinder" then
+				terrain:FillCylinder(cframe, if size.Y > 0 then size.Y else size.X, size.X / 2, material)
+			elseif shape == "wedge" then
+				terrain:FillWedge(cframe, size, material)
+			else
+				error("shape inválido (block, ball, cylinder, wedge)", 0)
+			end
+			return { action = "fill", shape = shape, material = material.Name }
+		elseif p.action == "clear" then
+			terrain:FillBlock(cframe, size, Enum.Material.Air)
+			return { action = "clear" }
+		elseif p.action == "paint" then
+			local from, to = materialNamed(p.from), materialNamed(p.material)
+			local region = Region3.new(position - size / 2, position + size / 2):ExpandToGrid(4)
+			terrain:ReplaceMaterial(region, 4, from, to)
+			return { action = "paint", from = from.Name, to = to.Name }
+		end
+		error("action inválida (block, ball, cylinder, wedge, clear, paint, generate)", 0)
+	end)
+end
+
+-- Assenta modelos/peças no chão logo abaixo deles (usado ao espalhar prefabs).
+handlers.snap_to_ground = function(p)
+	assertEditable()
+	return withHistory("assentar no chão", function()
+		local moved = 0
+		for _, path in p.paths do
+			local inst = tryResolve(path)
+			if inst and inst:IsA("PVInstance") then
+				local pivot = (inst :: PVInstance):GetPivot()
+				local params = RaycastParams.new()
+				params.FilterType = Enum.RaycastFilterType.Exclude
+				params.FilterDescendantsInstances = { inst }
+				local hit = workspace:Raycast(pivot.Position + Vector3.new(0, 200, 0), Vector3.new(0, -1000, 0), params)
+				if hit then
+					(inst :: PVInstance):PivotTo(pivot - pivot.Position + hit.Position)
+					moved += 1
+				end
+			end
+		end
+		return { moved = moved }
+	end)
+end
+
+-- Insere um asset da Creator Store. Modelos grátis podem conter scripts maliciosos (backdoors): por padrão
+-- todos os scripts são removidos e listados; suspeitos são marcados mesmo quando mantidos.
+local SUSPICIOUS = {
+	{ "require%s*%(%s*%d", "require(id)" },
+	{ "getfenv", "getfenv" },
+	{ "setfenv", "setfenv" },
+	{ "loadstring", "loadstring" },
+	{ "HttpService", "HttpService" },
+	{ "MarketplaceService", "MarketplaceService" },
+}
+
+handlers.insert_asset = function(p)
+	assertEditable()
+	local id = tonumber(p.assetId)
+	if not id then
+		error("assetId inválido", 0)
+	end
+	local ok, objects = pcall(function()
+		return game:GetObjects("rbxassetid://" .. id)
+	end)
+	if not ok or type(objects) ~= "table" or #objects == 0 then
+		local okLoad, model = pcall(function()
+			return game:GetService("InsertService"):LoadAsset(id)
+		end)
+		if not okLoad or not model then
+			error(("não foi possível carregar o asset %d (privado, removido ou sem permissão)"):format(id), 0)
+		end
+		objects = model:GetChildren()
+	end
+	return withHistory("inserir asset", function()
+		local parent = resolve(p.parent or "Workspace")
+		local inserted, scripts = {}, {}
+		local kept = {}
+		for _, object in objects do
+			-- O próprio objeto inserido também pode ser um script.
+			local candidates = object:GetDescendants()
+			table.insert(candidates, object)
+			for _, d in candidates do
+				if d:IsA("LuaSourceContainer") then
+					local source = (d :: any).Source or ""
+					local flags = {}
+					for _, entry in SUSPICIOUS do
+						if string.find(source, entry[1]) then
+							table.insert(flags, entry[2])
+						end
+					end
+					table.insert(scripts, {
+						name = d:GetFullName(),
+						class = d.ClassName,
+						suspicious = if #flags > 0 then table.concat(flags, ", ") else nil,
+					})
+					if not p.keepScripts and d ~= object then
+						d:Destroy()
+					end
+				end
+			end
+			if p.keepScripts or not object:IsA("LuaSourceContainer") then
+				table.insert(kept, object)
+			end
+		end
+		for _, object in kept do
+			if p.position and object:IsA("PVInstance") then
+				(object :: PVInstance):PivotTo(CFrame.new(toVector3(p.position)))
+			end
+			object.Parent = parent
+			table.insert(inserted, pathOf(object))
+		end
+		return { inserted = inserted, scripts = scripts, removedScripts = not p.keepScripts }
 	end)
 end
 
@@ -1613,6 +2210,7 @@ handlers.run_playtest = function(p)
 		argsValue.Value = HttpService:JSONEncode({
 			durationSeconds = p.durationSeconds or 10,
 			hasClientChecks = type(p.clientChecks) == "string",
+			players = math.clamp(p.players or 1, 1, 8),
 		})
 		argsValue.Parent = sharedFolder
 		local reportEvent = Instance.new("RemoteEvent")
@@ -1640,6 +2238,11 @@ handlers.run_playtest = function(p)
 	local finished, okRun, value = false, false, nil
 	task.spawn(function()
 		okRun, value = pcall(function()
+			local players = math.clamp(p.players or 1, 1, 8)
+			if players > 1 then
+				-- Servidor local com N clientes; EndTest continua sendo chamado pelo servidor.
+				return (StudioTestService :: any):ExecuteMultiplayerTestAsync(players, "ragb-playtest")
+			end
 			return StudioTestService:ExecutePlayModeAsync("ragb-playtest")
 		end)
 		finished = true
@@ -1874,6 +2477,7 @@ local function connectLoop(token: number)
 	local function stopWith(message: string)
 		-- Desliga a conexão sem reconectar automaticamente.
 		if token == loopToken then
+			chatSessionId = nil
 			running = false
 			loopToken += 1
 			plugin:SetSetting("RAGB_AutoConnect", false)
@@ -1893,6 +2497,7 @@ local function connectLoop(token: number)
 			local body = if response and response.Success then decodeBody(response) else {}
 			if type(body.sessionId) == "string" then
 				sessionId = body.sessionId
+				chatSessionId = sessionId
 				backoff = 1
 				if body.protocolVersion ~= PROTOCOL_VERSION then
 					setStatus(
@@ -1929,6 +2534,7 @@ local function connectLoop(token: number)
 		end
 		if not response then
 			sessionId = nil
+			chatSessionId = nil
 			task.wait(1)
 			continue
 		end
@@ -1945,6 +2551,7 @@ local function connectLoop(token: number)
 				break
 			end
 			sessionId = nil
+			chatSessionId = nil
 		elseif response.StatusCode == 426 then
 			stopWith("Desconectado: " .. tostring(decodeBody(response).error or "versão incompatível com o servidor"))
 			break
@@ -1959,6 +2566,9 @@ end
 
 local function setConnected(value: boolean)
 	running = value
+	if not value then
+		chatSessionId = nil
+	end
 	loopToken += 1
 	if value then
 		setStatus("Conectando...")
@@ -1986,6 +2596,12 @@ local panelButton = toolbar:CreateButton(
 	"rbxasset://textures/ui/Settings/MenuBarIcons/GameSettingsTab.png"
 )
 panelButton.ClickableWhenViewportHidden = true
+local chatToolbarButton = toolbar:CreateButton(
+	"Chat",
+	"Abre o chat com o Claude (inicie o Claude Code com npm run chat)",
+	"rbxasset://textures/ui/Chat/ToggleChat.png"
+)
+chatToolbarButton.ClickableWhenViewportHidden = true
 
 local widget = plugin:CreateDockWidgetPluginGui(
 	"RobloxAIGameBuilder",
@@ -2084,13 +2700,351 @@ ui.toggle = toggle
 
 ui.activity = label(5, "", 36)
 
+-- Capturas de tela (studio_view screenshot) pegam a tela inteira: o usuário decide se permite.
+local screenshotToggle = Instance.new("TextButton")
+screenshotToggle.LayoutOrder = 6
+screenshotToggle.Size = UDim2.new(1, 0, 0, 26)
+screenshotToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+screenshotToggle.Font = Enum.Font.SourceSans
+screenshotToggle.TextSize = 14
+screenshotToggle.TextWrapped = true
+screenshotToggle.Parent = frame
+screenshotToggle.MouseButton1Click:Connect(function()
+	plugin:SetSetting("RAGB_AllowScreenshots", not plugin:GetSetting("RAGB_AllowScreenshots"))
+	refreshUi()
+end)
+ui.screenshots = screenshotToggle
+
 refreshUi = function()
 	ui.status.Text = "Estado: " .. statusText
 	ui.toggle.Text = if running then "Desconectar" else "Conectar"
 	ui.toggle.BackgroundColor3 = if running then Color3.fromRGB(170, 60, 60) else Color3.fromRGB(0, 120, 215)
 	ui.activity.Text = ("Comandos: %d · último: %s"):format(commandCount, lastActivity)
+	local allowShots = plugin:GetSetting("RAGB_AllowScreenshots") == true
+	ui.screenshots.Text = if allowShots
+		then "Capturas de tela pela IA: PERMITIDAS (clique para bloquear)"
+		else "Capturas de tela pela IA: bloqueadas (clique para permitir)"
+	ui.screenshots.BackgroundColor3 = if allowShots then Color3.fromRGB(60, 120, 60) else Color3.fromRGB(70, 70, 70)
 	connectButton:SetActive(running)
 end
+
+---------------------------------------------------------------------------
+-- Chat com o Claude (canal do Claude Code): painel próprio, mensagens vão ao servidor por POST /chat
+---------------------------------------------------------------------------
+
+do
+	local UserInputService = game:GetService("UserInputService")
+
+	local CHAT_MAX_MESSAGES = 200
+	local CHAT_REPLY_HINT_SECONDS = 25
+	local CHAT_COLORS = {
+		user = Color3.fromRGB(0, 90, 160),
+		claude = Color3.fromRGB(62, 62, 62),
+		system = Color3.fromRGB(90, 70, 30),
+		permission = Color3.fromRGB(80, 50, 90),
+	}
+
+	local chatWidget = plugin:CreateDockWidgetPluginGui(
+		"RobloxAIGameBuilderChat",
+		DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 360, 520, 280, 300)
+	)
+	chatWidget.Title = "AI Chat"
+
+	local chatRoot = Instance.new("Frame")
+	chatRoot.Size = UDim2.fromScale(1, 1)
+	chatRoot.BackgroundColor3 = Color3.fromRGB(37, 37, 37)
+	chatRoot.BorderSizePixel = 0
+	chatRoot.Parent = chatWidget
+
+	local chatScroll = Instance.new("ScrollingFrame")
+	chatScroll.Position = UDim2.fromOffset(6, 6)
+	chatScroll.Size = UDim2.new(1, -12, 1, -132)
+	chatScroll.BackgroundTransparency = 1
+	chatScroll.BorderSizePixel = 0
+	chatScroll.ScrollBarThickness = 6
+	chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	chatScroll.CanvasSize = UDim2.new()
+	chatScroll.Parent = chatRoot
+
+	local chatList = Instance.new("UIListLayout")
+	chatList.Padding = UDim.new(0, 6)
+	chatList.SortOrder = Enum.SortOrder.LayoutOrder
+	chatList.Parent = chatScroll
+
+	local chatInput = Instance.new("TextBox")
+	chatInput.AnchorPoint = Vector2.new(0, 1)
+	chatInput.Position = UDim2.new(0, 6, 1, -38)
+	chatInput.Size = UDim2.new(1, -12, 0, 86)
+	chatInput.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+	chatInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+	chatInput.PlaceholderText = "Fale com o Claude... (Enter envia, Shift+Enter quebra a linha)"
+	chatInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+	chatInput.Font = Enum.Font.SourceSans
+	chatInput.TextSize = 16
+	chatInput.TextXAlignment = Enum.TextXAlignment.Left
+	chatInput.TextYAlignment = Enum.TextYAlignment.Top
+	chatInput.TextWrapped = true
+	chatInput.MultiLine = true
+	chatInput.ClearTextOnFocus = false
+	chatInput.Text = ""
+	chatInput.Parent = chatRoot
+
+	local function chatButton(text: string, position: UDim2, width: number): TextButton
+		local b = Instance.new("TextButton")
+		b.AnchorPoint = Vector2.new(0, 1)
+		b.Position = position
+		b.Size = UDim2.fromOffset(width, 28)
+		b.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+		b.TextColor3 = Color3.fromRGB(255, 255, 255)
+		b.Font = Enum.Font.SourceSansBold
+		b.TextSize = 14
+		b.Text = text
+		b.Parent = chatRoot
+		return b
+	end
+
+	local selectionToggle = chatButton("", UDim2.new(0, 6, 1, -6), 150)
+	local clearButton = chatButton("Limpar", UDim2.new(0, 162, 1, -6), 64)
+	local sendButton = chatButton("Enviar", UDim2.new(1, -86, 1, -6), 80)
+	sendButton.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
+
+	local includeSelection = plugin:GetSetting("RAGB_ChatSelection") ~= false
+	local function refreshSelectionToggle()
+		selectionToggle.Text = if includeSelection then "Incluir seleção: SIM" else "Incluir seleção: não"
+		selectionToggle.BackgroundColor3 = if includeSelection
+			then Color3.fromRGB(60, 120, 60)
+			else Color3.fromRGB(70, 70, 70)
+	end
+	refreshSelectionToggle()
+	selectionToggle.MouseButton1Click:Connect(function()
+		includeSelection = not includeSelection
+		plugin:SetSetting("RAGB_ChatSelection", includeSelection)
+		refreshSelectionToggle()
+	end)
+
+	local chatOrder = 0
+	local chatCount = 0
+	local lastClaudeAt = 0
+
+	local function scrollToEnd()
+		task.defer(function()
+			chatScroll.CanvasPosition = Vector2.new(0, math.max(0, chatScroll.AbsoluteCanvasSize.Y))
+		end)
+	end
+
+	local function newBubble(kind: string): (Frame, TextLabel)
+		chatOrder += 1
+		chatCount += 1
+		local bubble = Instance.new("Frame")
+		bubble.LayoutOrder = chatOrder
+		bubble.Size = UDim2.new(1, -8, 0, 0)
+		bubble.AutomaticSize = Enum.AutomaticSize.Y
+		bubble.BackgroundColor3 = CHAT_COLORS[kind] or CHAT_COLORS.system
+		bubble.BorderSizePixel = 0
+		bubble.Parent = chatScroll
+		Instance.new("UICorner").Parent = bubble
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 6)
+		pad.PaddingBottom = UDim.new(0, 6)
+		pad.PaddingLeft = UDim.new(0, 8)
+		pad.PaddingRight = UDim.new(0, 8)
+		pad.Parent = bubble
+		local layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0, 6)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = bubble
+		local text = Instance.new("TextLabel")
+		text.LayoutOrder = 1
+		text.Size = UDim2.new(1, 0, 0, 0)
+		text.AutomaticSize = Enum.AutomaticSize.Y
+		text.BackgroundTransparency = 1
+		text.TextColor3 = Color3.fromRGB(235, 235, 235)
+		text.TextXAlignment = Enum.TextXAlignment.Left
+		text.TextYAlignment = Enum.TextYAlignment.Top
+		text.TextWrapped = true
+		text.RichText = false -- texto do Claude e de pedidos de permissão nunca vira marcação
+		text.Font = Enum.Font.SourceSans
+		text.TextSize = 15
+		text.Parent = bubble
+		-- Mantém só as últimas mensagens.
+		if chatCount > CHAT_MAX_MESSAGES then
+			local oldest, oldestOrder = nil, math.huge
+			for _, child in chatScroll:GetChildren() do
+				if child:IsA("Frame") and child ~= bubble and child.LayoutOrder < oldestOrder then
+					oldest, oldestOrder = child, child.LayoutOrder
+				end
+			end
+			if oldest then
+				oldest:Destroy()
+				chatCount -= 1
+			end
+		end
+		return bubble, text
+	end
+
+	local function addMessage(kind: string, body: string)
+		local _, text = newBubble(kind)
+		local prefix = if kind == "user" then "Você: " elseif kind == "claude" then "Claude: " else ""
+		text.Text = prefix .. string.sub(body, 1, 8000)
+		scrollToEnd()
+	end
+
+	local function postChat(body: any): (boolean, string?)
+		if not chatSessionId then
+			return false, "Sem conexão com o servidor: clique em Conectar no painel principal."
+		end
+		local response, err = request("POST", "/chat?session=" .. HttpService:UrlEncode(chatSessionId), body)
+		if not response then
+			return false, "Falha de rede: " .. tostring(err)
+		end
+		local decoded = decodeBody(response)
+		if response.StatusCode == 200 and decoded.ok == true then
+			return true, nil
+		end
+		if response.StatusCode == 200 then
+			return false, tostring(decoded.error or "o servidor recusou a mensagem")
+		elseif response.StatusCode == 409 then
+			return false, "A sessão do Studio expirou: reconecte no painel principal."
+		elseif response.StatusCode == 503 or response.StatusCode == 404 then
+			return false, "O servidor não tem o chat: atualize o roblox-ai-game-builder (npm run build)."
+		end
+		return false, ("Erro do servidor (HTTP %d): %s"):format(response.StatusCode, tostring(decoded.error or ""))
+	end
+
+	local sendToken = 0
+	local function sendChat()
+		local text = string.gsub(chatInput.Text, "^%s+", "")
+		text = string.gsub(text, "%s+$", "")
+		if text == "" then
+			return
+		end
+		local selection = nil
+		if includeSelection then
+			selection = {}
+			for index, inst in Selection:Get() do
+				if index > 20 then
+					break
+				end
+				table.insert(selection, pathOf(inst))
+			end
+			if #selection == 0 then
+				selection = nil
+			end
+		end
+		chatInput.Text = ""
+		addMessage("user", text)
+		local sentAt = os.clock()
+		sendToken += 1
+		local token = sendToken
+		task.spawn(function()
+			local ok, problem = postChat({ kind = "message", text = text, selection = selection })
+			if not ok then
+				addMessage("system", problem or "Não foi possível enviar.")
+				return
+			end
+			task.wait(CHAT_REPLY_HINT_SECONDS)
+			if token == sendToken and lastClaudeAt < sentAt then
+				addMessage(
+					"system",
+					"Ainda sem resposta. O Claude Code foi aberto com `npm run chat`? Ele precisa ficar aberto no terminal."
+				)
+			end
+		end)
+	end
+
+	sendButton.MouseButton1Click:Connect(sendChat)
+	clearButton.MouseButton1Click:Connect(function()
+		for _, child in chatScroll:GetChildren() do
+			if child:IsA("Frame") then
+				child:Destroy()
+			end
+		end
+		chatCount = 0
+	end)
+
+	-- Enter envia; Shift+Enter quebra a linha (a caixa é multilinha, então o Enter chega como "\n" no texto).
+	chatInput:GetPropertyChangedSignal("Text"):Connect(function()
+		local text = chatInput.Text
+		if
+			string.sub(text, -1) == "\n"
+			and not UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+			and not UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+		then
+			chatInput.Text = string.sub(text, 1, -2)
+			sendChat()
+		end
+	end)
+
+	local function addPermission(p: any)
+		chatWidget.Enabled = true
+		local bubble, text = newBubble("permission")
+		local preview = string.sub(tostring(p.preview or ""), 1, 600)
+		text.Text = ("O Claude quer usar %s:\n%s%s"):format(
+			string.sub(tostring(p.tool or "?"), 1, 80),
+			string.sub(tostring(p.description or ""), 1, 400),
+			if preview ~= "" then "\n" .. preview else ""
+		)
+		local requestId = tostring(p.requestId or "")
+		local row = Instance.new("Frame")
+		row.LayoutOrder = 2
+		row.Size = UDim2.new(1, 0, 0, 28)
+		row.BackgroundTransparency = 1
+		row.Parent = bubble
+		local function decide(behavior: string, label: string)
+			for _, child in row:GetChildren() do
+				if child:IsA("TextButton") then
+					child.Active = false
+					child.AutoButtonColor = false
+				end
+			end
+			task.spawn(function()
+				local ok, problem = postChat({ kind = "verdict", requestId = requestId, behavior = behavior })
+				text.Text ..= if ok
+					then "\n→ " .. label
+					else "\n→ não foi possível responder: " .. tostring(problem)
+			end)
+		end
+		local allow = Instance.new("TextButton")
+		allow.Size = UDim2.new(0.5, -3, 1, 0)
+		allow.BackgroundColor3 = Color3.fromRGB(50, 130, 60)
+		allow.TextColor3 = Color3.new(1, 1, 1)
+		allow.Font = Enum.Font.SourceSansBold
+		allow.TextSize = 15
+		allow.Text = "Permitir"
+		allow.Parent = row
+		allow.MouseButton1Click:Connect(function()
+			decide("allow", "Permitido")
+		end)
+		local deny = allow:Clone()
+		deny.Position = UDim2.new(0.5, 3, 0, 0)
+		deny.BackgroundColor3 = Color3.fromRGB(160, 60, 60)
+		deny.Text = "Negar"
+		deny.Parent = row
+		deny.MouseButton1Click:Connect(function()
+			decide("deny", "Negado")
+		end)
+		scrollToEnd()
+	end
+
+	handlers.chat_append = function(p)
+		if p.kind == "claude" then
+			lastClaudeAt = os.clock()
+			addMessage("claude", tostring(p.text or ""))
+		elseif p.kind == "permission" then
+			lastClaudeAt = os.clock()
+			addPermission(p)
+		else
+			error("chat_append: kind desconhecido")
+		end
+		return { ok = true }
+	end
+
+	addMessage("system", "Chat do AI Game Builder. Abra o Claude Code com `npm run chat` e escreva aqui.")
+
+	chatToolbarButton.Click:Connect(function()
+		chatWidget.Enabled = not chatWidget.Enabled
+	end)
+end -- chat
 
 connectButton.Click:Connect(function()
 	setConnected(not running)

@@ -17,8 +17,10 @@ import { HELP_TOPICS } from "../src/tools/help.js";
  */
 const estimate = (text: string) => Math.round(text.length / 3.5);
 
+// definitions: 4.500 até a v0.6.0; 5.200 a partir da v0.7.0 (7 ferramentas novas: ver, terreno, luz, prefabs,
+// assets, histórico, templates). Ao subir, justifique aqui.
 const BUDGET = {
-  definitions: 4500,
+  definitions: 5200,
   perTool: 200,
   instructions: 450,
   kitSummary: 900,
