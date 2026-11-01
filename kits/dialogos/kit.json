@@ -1,6 +1,7 @@
 {
   "name": "dialogos",
   "title": "Diálogos de NPC",
+  "summary": "árvores de diálogo em NPCs com escolhas e recompensas",
   "description": "Conversas com escolhas (árvore de diálogo) em NPCs com ProximityPrompt; escolhas validadas no servidor podem iniciar missões ou dar itens e moedas uma única vez por jogador.",
   "requires": ["dados"],
   "install": [

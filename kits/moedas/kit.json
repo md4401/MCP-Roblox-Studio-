@@ -1,6 +1,7 @@
 {
   "name": "moedas",
   "title": "Moedas e placar",
+  "summary": "moeda salva, placar e multiplicadores (AddBoosted)",
   "description": "Moeda do jogo salva no DataStore, com API para dar e gastar moedas no servidor e exibição no placar (leaderstats).",
   "requires": ["dados"],
   "install": [
@@ -19,5 +20,5 @@
       ]
     }
   ],
-  "contract": "- **Módulo:** `ServerScriptService/Moedas/Currency` (só servidor): `Get(jogador)`, `Add(jogador, n)`, `Spend(jogador, n) -> bool`, evento `Changed(jogador, saldo)`.\n- **Placar:** `leaderstats/<CURRENCY_NAME>` (IntValue) em cada jogador.\n- **Dados:** chave `DATA_KEY` no kit Dados.\n- Nunca dê moedas a partir de pedidos do cliente sem validar no servidor."
+  "contract": "- **Módulo:** `ServerScriptService/Moedas/Currency` (só servidor): `Get(jogador)`, `Add(jogador, n)`, `Spend(jogador, n) -> bool`, evento `Changed(jogador, saldo)`.\n- **Multiplicadores:** `RegisterMultiplier(fn(jogador) -> número)`, `Multiplier(jogador)`, `AddBoosted(jogador, base) -> dado` (base × multiplicadores; use para recompensas), `RefreshMultiplier(jogador)` (atributo `Multiplicador` no Player).\n- **Placar:** `leaderstats/<CURRENCY_NAME>` (IntValue) em cada jogador.\n- **Dados:** chave `DATA_KEY` no kit Dados.\n- Nunca dê moedas a partir de pedidos do cliente sem validar no servidor."
 }

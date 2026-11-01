@@ -41,6 +41,8 @@ export interface KitInstallTarget {
 export interface Kit {
   name: string;
   title: string;
+  /** Frase curta para o resumo de kit_list (a descrição completa fica em kit_list(name)). */
+  summary?: string;
   description: string;
   requires: string[];
   install: KitInstallTarget[];
@@ -237,7 +239,7 @@ export function kitMarkerPath(kit: Kit): string {
 /** Uma linha por kit: o suficiente para escolher; detalhes com kit_list(name). */
 export function summarizeKit(kit: Kit): string {
   const requires = kit.requires.length ? ` [requer ${kit.requires.join(", ")}]` : "";
-  return `- ${kit.name}: ${kit.title}${requires} — ${kit.description}`;
+  return `- ${kit.name}: ${kit.summary ?? kit.description}${requires}`;
 }
 
 export function describeKit(kit: Kit): string {

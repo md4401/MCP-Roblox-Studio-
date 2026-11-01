@@ -1,6 +1,7 @@
 {
   "name": "rodadas",
   "title": "Sistema de rodadas",
+  "summary": "intervalo, rodada na arena e fim, com HUD",
   "description": "Ciclo de intervalo e rodadas com arena, eliminação, contagem regressiva no HUD e eventos para o resto do jogo reagir (início e fim de rodada).",
   "requires": [],
   "install": [

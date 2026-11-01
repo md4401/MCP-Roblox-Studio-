@@ -1,0 +1,49 @@
+{
+  "name": "melhorias",
+  "title": "Melhorias compráveis",
+  "summary": "força, alcance, mochila e velocidade compráveis (U)",
+  "description": "Melhorias compradas com moedas e salvas (força, alcance, capacidade da mochila, velocidade) com preço crescente por nível, validadas no servidor, e janela padrão (tecla U). Os kits Coleta, Limpeza e Mochila usam os valores.",
+  "requires": ["moedas"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Melhorias",
+          "children": [
+            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau" },
+            { "className": "ModuleScript", "name": "Formulas", "sourceFile": "Formulas.luau" },
+            { "className": "RemoteFunction", "name": "Comprar" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Melhorias",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "Comprada" },
+            { "className": "ModuleScript", "name": "Upgrades", "sourceFile": "Upgrades.luau" },
+            { "className": "Script", "name": "MelhoriasServer", "sourceFile": "MelhoriasServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Melhorias",
+          "children": [{ "className": "LocalScript", "name": "MelhoriasUI", "sourceFile": "MelhoriasUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Catálogo:** `ReplicatedStorage/Melhorias/Catalogo` (lista de `{id, name, description, base, step, max, cost, growth}`); valor = `base + step × nível`, preço do próximo nível = `cost × growth^nível`.\n- **Servidor:** `ServerScriptService/Melhorias/Upgrades`: `Level(jogador, id)`, `Value(jogador, id) -> número?`, `Cost(id, nível)`, `Buy(jogador, id) -> (ok, mensagem)`, `Reset(jogador)`; evento `ServerScriptService/Melhorias/Comprada` `(jogador, id, nível)`.\n- **Ids usados por outros kits:** `forca` (dano de Coleta e Limpeza), `alcance` (distância das ferramentas), `capacidade` (Mochila), `velocidade` (WalkSpeed).\n- **Velocidade:** atributo `VelocidadeBase` no Humanoid; WalkSpeed = `VelocidadeBase × FatorVelocidade` (o kit Roubo usa o fator ao carregar itens).\n- **Cliente:** atributos `Melhoria_<id>` (nível) no Player; RemoteFunction `ReplicatedStorage/Melhorias/Comprar` (id) -> `{ok, message}`.\n- **Interface padrão:** botão \"Melhorias (U)\" à esquerda; desligue com `SHOW_DEFAULT_UI=false`."
+}

@@ -1,6 +1,7 @@
 {
   "name": "habilidades",
   "title": "Habilidades com recarga",
+  "summary": "habilidades Q/E/R com recarga validada",
   "description": "Habilidades em teclas (Q/E/R) e botões de toque com recarga validada no servidor: investida, golpe em área e cura de exemplo, catálogo editável, nível mínimo (kit Níveis) e dano integrado ao kit Combate.",
   "requires": [],
   "install": [

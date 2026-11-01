@@ -1,0 +1,45 @@
+{
+  "name": "renascimento",
+  "title": "Renascimento (rebirth)",
+  "summary": "zera moedas por multiplicador permanente (rebirth)",
+  "description": "Renascer zera as moedas (e, por opção, as melhorias e a mochila) em troca de um multiplicador permanente de moedas; custo crescente, placar e botão padrão com confirmação.",
+  "requires": ["moedas"],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Renascimento",
+          "children": [{ "className": "RemoteFunction", "name": "Renascer" }]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Renascimento",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "BindableEvent", "name": "Renasceu" },
+            { "className": "ModuleScript", "name": "Rebirth", "sourceFile": "Rebirth.luau" },
+            { "className": "Script", "name": "RenascimentoServer", "sourceFile": "RenascimentoServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Renascimento",
+          "children": [{ "className": "LocalScript", "name": "RenascimentoUI", "sourceFile": "RenascimentoUI.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Servidor:** `ServerScriptService/Renascimento/Rebirth`: `Count(jogador)`, `Multiplier(jogador)` (`1 + n × BONUS`, já registrado no Currency: vale para todo `Currency.AddBoosted`), `Cost(jogador)` (`BASE_COST × COST_GROWTH^n`), `Do(jogador) -> (ok, mensagem)`; evento `ServerScriptService/Renascimento/Renasceu` `(jogador, n)`.\n- **Ao renascer:** moedas zeradas; `RESET_UPGRADES` zera o kit Melhorias; `RESET_BACKPACK` esvazia o kit Mochila.\n- **Cliente:** atributos `Renascimentos`, `CustoRenascer` e `Multiplicador` no Player; RemoteFunction `ReplicatedStorage/Renascimento/Renascer` -> `{ok, message}`.\n- **Placar:** `leaderstats/<STAT_NAME>`; botão padrão à esquerda (`SHOW_DEFAULT_UI`)."
+}

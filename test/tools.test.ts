@@ -346,7 +346,8 @@ describe("servidor MCP", () => {
   it("kit_list descreve os kits com opções e contrato", async () => {
     // Sem nome: uma linha por kit, sem opções nem contrato.
     const summary = textOf(await client.callTool({ name: "kit_list", arguments: {} }));
-    expect(summary).toContain("- moedas: Moedas e placar [requer dados] — ");
+    expect(summary).toContain("- moedas: moeda salva, placar e multiplicadores (AddBoosted) [requer dados]");
+    expect(summary).toContain("- roubo: ");
     expect(summary).not.toContain("Contrato:");
     expect(summary).not.toContain("CURRENCY_NAME");
     // Com nome: detalhe completo daquele kit.
