@@ -134,6 +134,25 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
 - Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
   progressão = renascimento + pets. Ferramentas: Tool com @FerramentaColeta / @FerramentaLimpeza.`,
 
+  diagnostico: `studio_diagnose — achar erros nos scripts SEM executar o jogo (leitura estática de todos os scripts + lista de instâncias)
+action check (padrão): verificações (checks) — escolha algumas ou rode todas:
+- referencias: WaitForChild/FindFirstChild/caminhos (game.ReplicatedStorage.X.Y, script.Parent.Z, variáveis intermediárias) e require que apontam
+  para algo que não existe no lugar, com "Você quis dizer …?". WaitForChild que falta no servidor = "Infinite yield"; require de algo que não é ModuleScript.
+  Ignora o que o próprio código cria em tempo de execução (Instance.new + Name), propriedades, eventos, Players/personagem e comentários.
+- remotes: cliente dispara (FireServer/InvokeServer) sem ouvinte no servidor (OnServerEvent/OnServerInvoke); servidor dispara (FireClient/FireAllClients)
+  sem OnClientEvent; remote que não existe; FireServer em RemoteFunction ou InvokeServer em RemoteEvent. Nomes iguais em lugares diferentes contam juntos.
+- seguranca: argumentos de remote (depois de player) usados sem validar tipo/faixa (aviso); valor do cliente somado em moeda/placar/vida ou aplicado em
+  atributo (erro); require(número), loadstring, getfenv/setfenv (backdoor).
+- execucao: LocalScript fora de StarterPlayerScripts/StarterGui/StarterPack/ReplicatedFirst, Script comum em ReplicatedStorage, Script de servidor usando
+  LocalPlayer/UserInputService/câmera, LocalScript usando ServerScriptService/ServerStorage/OnServerEvent/FireClient.
+- qualidade: while true sem task.wait (trava), DataStore sem pcall/tentativas, wait()/spawn()/delay() antigos, Instance.new com pai no 2º argumento.
+scope = só mostra achados debaixo daquele caminho (a análise usa o lugar todo, senão os remotes não casariam).
+Cada achado: gravidade (✗ erro, ⚠ aviso, ℹ info), script:linha, o problema e a correção sugerida.
+action overview + script: resumo estrutural (serviços, require, funções com linha, eventos, remotes, tags, atributos, DataStore, configuração) para EXPLICAR como o script funciona; leia o código com studio_get_script_source para os detalhes.
+Fluxo de depuração: 1) studio_get_output (erros reais com linha) 2) studio_diagnose (causas prováveis) 3) ler o trecho 4) studio_edit_script 5) confirmar com playtest.
+Limites: é heurístico (sem análise completa de Luau): referências montadas dinamicamente (nomes em variáveis, loops) não são vistas, e achados "aviso"
+dependem de contexto. Não substitui jogar (studio_run_playtest / studio_play).`,
+
   efeitos: EFFECTS_HELP,
 
   estruturas: STRUCTURE_HELP,

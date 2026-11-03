@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.14.0"
+local VERSION = "0.15.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -1203,6 +1203,30 @@ handlers.list_scripts = function(p)
 		end
 	end
 	return { count = #scripts, truncated = truncated, scripts = scripts }
+end
+
+-- Lista plana "caminho|Classe" de todas as instâncias (studio_diagnose confere referências contra isto).
+handlers.place_index = function(p)
+	local maxNodes = math.clamp(tonumber(p.maxNodes) or 80000, 1000, 200000)
+	local entries, truncated = {}, false
+	for _, top in topLevelRoots(game) do
+		if top.Name ~= "Players" then
+			table.insert(entries, top.Name .. "|" .. top.ClassName)
+			for _, d in top:GetDescendants() do
+				if not isInternal(d) and not (d.Parent and d.Parent:IsA("Terrain")) then
+					if #entries >= maxNodes then
+						truncated = true
+						break
+					end
+					table.insert(entries, pathOf(d) .. "|" .. d.ClassName)
+				end
+			end
+		end
+		if truncated then
+			break
+		end
+	end
+	return { count = #entries, truncated = truncated, entries = entries }
 end
 
 handlers.get_sources = function(p)
@@ -3134,6 +3158,7 @@ do
 		map_sample = "desenhando o mapa",
 		terrain = "gerando terreno",
 		snap_to_ground = "assentando objetos no chão",
+		place_index = "listando as instâncias",
 		effect_anchor = "preparando um efeito",
 		effect_preview = "mostrando o efeito",
 		insert_asset = "inserindo um modelo",

@@ -13,6 +13,9 @@ Você investiga até a causa raiz e resolve com mudanças pequenas e verificadas
 ## Método
 1. **Reproduzir:** `studio_run_playtest` com um `ctx.check` do comportamento do bug (personagem, cliente,
    UI, remotes) ou `studio_start_simulation`/`studio_run_luau` (só servidor). Sem reprodução: diga isso.
+1b. **Varredura estática:** `studio_diagnose` (sem executar) lista referências que não existem, remotes sem par entre cliente e servidor, argumentos de
+   remote sem validação, scripts no lugar errado e laços sem `task.wait`, cada um com script, linha e correção sugerida (`studio_help diagnostico`).
+   Script que o usuário selecionou: `studio_selection` (sem argumentos) devolve os caminhos; use `scope` com eles.
 2. **Localizar:** os erros já trazem script e linha; leia só o trecho (`studio_get_script_source` com
    `startLine`/`endLine`); `studio_search_scripts` acha outros usos do mesmo nome; `studio_find` confere
    instâncias/tags/atributos (muitos bugs são nomes divergentes do contrato).
@@ -21,6 +24,8 @@ Você investiga até a causa raiz e resolve com mudanças pequenas e verificadas
    piorou → `studio_history` `undo`.
    Correção que muda design/contrato → `blocked` com a decisão necessária, sem improvisar.
 5. **Confirmar:** o mesmo teste passa e nenhum erro novo aparece.
+
+`studio_diagnose` `overview` + `script` resume um script (funções, eventos, remotes, serviços) para entender o fluxo antes de mexer.
 
 ## Erros comuns
 `attempt to index nil` (objeto não carregou: `WaitForChild` no cliente, ou nome errado) · `Infinite yield`

@@ -456,6 +456,7 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_history` | `undo`/`redo` (N passos) e snapshots: `snapshot` copia uma pasta/modelo, `restore` volta a ele, `list`, `delete` |
 | `studio_chat_reply` | Responde no painel de chat do Studio (usada pelo Claude nas mensagens do [chat](#chat-dentro-do-studio)) |
 | `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, ver, terreno, prefabs, kits, sync |
+| `studio_diagnose` | **Diagnóstico estático** (sem executar): referências a instâncias que não existem, remotes sem par entre cliente e servidor, argumentos de remote sem validação, scripts no lugar errado, laços sem `task.wait`, DataStore sem `pcall`, backdoors; `overview` resume um script para explicar como ele funciona |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes + verificações Luau |
 | `studio_play` | **Jogar de verdade**: sessão ao vivo em que o Claude anda, vira a câmera, aperta prompts, usa ferramentas e tira prints, vendo o resultado de cada passo (`start` / `do` / `stop`) |
@@ -665,6 +666,21 @@ upload automático. Aparência, cores e taxas são estimativas: ajuste com `colo
 partículas (o `perf: true` do `studio_summarize_place` avisa acima de ~1500/s). A animação por tag é só visual (no cliente) e não
 muda a colisão. **Não testado em um Studio real nesta versão:** a aparência dos efeitos, o caminho das texturas embutidas, o
 `Emit`/pré-visualização no editor, trilhas e raios, o clima seguindo a câmera e o desempenho no celular.
+
+### Depurar, explicar e corrigir
+
+| Preciso… | Como |
+| --- | --- |
+| Ler os erros | `studio_get_output` (script, linha e stack); o playtest traz os erros do servidor e do cliente (`[client]`) |
+| Achar a causa sem rodar o jogo | `studio_diagnose` (`check`): **referências** que não existem (com "você quis dizer…?"), **remotes** sem par entre cliente e servidor (ou inexistentes, ou de classe errada), **segurança** (argumento do cliente sem validar, moeda ou vida aplicada direto, `loadstring`/`require(número)`), **onde o script roda** (LocalScript no servidor, Script em ReplicatedStorage, API de cliente no servidor) e **qualidade** (`while true` sem `task.wait`, DataStore sem `pcall`) |
+| Entender um script | `studio_diagnose` `overview` + `script`: serviços, `require`, funções com linha, eventos, remotes, tags e atributos; o Claude lê o código (`studio_get_script_source`) e explica |
+| Corrigir o script que selecionei | `studio_selection` devolve a seleção; `studio_edit_script` corrige o trecho (com checagem de sintaxe); `studio_history` desfaz |
+| Confirmar | `studio_run_playtest` / `studio_play` reproduzem e provam que sumiu |
+
+O diagnóstico é **heurístico**: lê o código-fonte e a lista de instâncias, mas não executa Luau. Não vê referências montadas dinamicamente
+(nomes guardados em variáveis ou gerados em laços) e ignora o que o próprio código cria em tempo de execução. Os achados vêm com
+gravidade (erro, aviso, informação) e correção sugerida; confirme jogando. O próprio teste do projeto roda o diagnóstico nos 81 scripts dos
+kits, que passam sem erros nem avisos.
 
 ### Replicar uma imagem de referência
 

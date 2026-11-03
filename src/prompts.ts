@@ -21,6 +21,8 @@ Qualidade primeiro: o custo em tokens NÃO é uma preocupação. Prefira olhar, 
 - Antes de mudanças grandes: studio_history snapshot. Várias mudanças relacionadas: studio_build ou studio_batch.
 - Código: leia o script inteiro antes de editar (studio_get_script_source), use studio_search_scripts para achar usos e
   studio_edit_script para mudar trechos; trabalho grande: studio_pull_scripts + ferramentas de arquivo + studio_push_scripts.
+- Depurar: studio_get_output (erros reais), studio_diagnose (referências quebradas, remotes sem par, validação, scripts no lugar errado; overview explica um script),
+  depois corrija com studio_edit_script e confirme jogando.
 - Carregue o contexto de que precisa (project_get_context, kit_list(name), studio_help) em vez de supor formatos e APIs.
 - Registre decisões e o que foi criado nos documentos do projeto (project_update_doc, project_log_decision).
 Mensagens ao usuário claras e curtas: o que foi feito, o que ficou diferente do pedido e o próximo passo.

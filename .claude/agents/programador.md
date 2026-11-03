@@ -34,6 +34,7 @@ Você cria e integra os sistemas do jogo em Luau no Roblox Studio.
 - NPCs: `MoveTo` + `PathfindingService`, estados simples, limite de inimigos ativos.
 
 ## Testar e terminar
+- `studio_diagnose` com `scope` no seu sistema antes de dar por pronto: referências, remotes de cliente e servidor com par, argumentos validados.
 - `studio_run_playtest` com `serverChecks`/`clientChecks` que exercitem o sistema (`studio_help playtest`);
   lógica pura: `studio_run_luau`. Corrija até não haver erros seus.
 - `project_update_doc` (systems): módulos e API, remotes (direção, argumentos, validação), dados salvos.
