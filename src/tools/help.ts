@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { EFFECTS_HELP } from "../effects.js";
 import { STRUCTURE_HELP } from "../structures.js";
 import { UI_HELP } from "../uiLayout.js";
 import { safe, text } from "./util.js";
@@ -133,6 +134,8 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
 - Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
   progressão = renascimento + pets. Ferramentas: Tool com @FerramentaColeta / @FerramentaLimpeza.`,
 
+  efeitos: EFFECTS_HELP,
+
   estruturas: STRUCTURE_HELP,
 
   ui: UI_HELP,
@@ -157,9 +160,11 @@ MAPA — checklist (do que mais muda o visual para o que menos muda):
    2–3 tipos; agrupe em bosques com clareiras em vez de espalhar uniforme.
 7. Densidade de detalhes: onde o jogador passa tem props (caixotes, bancos, postes, cercas, vegetação rasteira, pedras pequenas);
    áreas vazias grandes pedem um motivo (praça) ou desaparecem (relevo/névoa).
-8. Gameplay legível: pontos de interesse visíveis, spawns e checkpoints destacados, caminhos largos o bastante, nada que prenda
+8. Vida e movimento: tocha com fogo + luz, chaminé com fumaça, água com bolhas, itens girando ou flutuando, clima (neblina, vaga-lumes,
+   poeira no ar), auras e trilhas em chefes e jogadores especiais — com studio_effect (studio_help efeitos). Efeitos demais pesam: ~1500 partículas/s no máximo.
+9. Gameplay legível: pontos de interesse visíveis, spawns e checkpoints destacados, caminhos largos o bastante, nada que prenda
    o personagem (confira studio_play: ande pelos caminhos principais).
-9. Desempenho: poucas peças grandes em vez de milhares pequenas; decoração sem colisão (CanCollide/CanTouch/CanQuery = false),
+10. Desempenho: poucas peças grandes em vez de milhares pequenas; decoração sem colisão (CanCollide/CanTouch/CanQuery = false),
    Anchored; conferir com studio_summarize_place perf: true.
 
 INTERFACE (GUI) — checklist:

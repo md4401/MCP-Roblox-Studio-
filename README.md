@@ -525,6 +525,7 @@ macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduz
 | `studio_lighting` | Presets de iluminação: dia, entardecer, noite, nublado, neblina, neon (Lighting, Atmosphere, cor e bloom) |
 | `studio_prefab` | Objetos prontos gerados pelo servidor: árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre; `count` espalha N com variação numa área; sempre assentados no chão |
 | `studio_structure` | **Prédio** com andares, janelas e porta de verdade (as paredes são montadas ao redor das aberturas, dá para entrar), **torre**, **muralha** com ameias, **arco** e **escada**, em 6 estilos (medieval, rustico, moderno, cartoon, scifi, deserto) |
+| `studio_effect` | **Efeitos visuais** (58 prontos e ajustáveis): partículas (fogo, fumaça, faíscas, brilho, magia, cura, gelo, explosão, confete...), aura de corpo, trilhas, raios entre dois pontos, contorno/escudo/luz, clima (chuva, neve, neblina, folhas, vaga-lumes...) e animação de objetos por tag (girar, flutuar, pulsar...); `list`, `add`, `preview`, `remove` |
 | `studio_asset` | Creator Store: `search` por palavra e `insert` por ID |
 
 **Modelos da Creator Store** podem trazer scripts maliciosos (backdoors). Por isso todo modelo inserido é
@@ -634,6 +635,36 @@ Exemplos: `/melhorar-design mapa medieval`, `/melhorar-design gui cartoon colori
 resultado, ligue **Capturas de tela pela IA** no Painel. Sem prints, a crítica fica só em texto (o `map` continua funcionando).
 **Limite:** o Claude não cria texturas nem malhas próprias; o acabamento vem de luz, cor, escala, variação e modelos prontos
 da Creator Store. O resultado visual ainda não foi visto em um Studio real nesta versão.
+
+### Efeitos visuais (partículas, aura, trilha, clima, tela e animação)
+
+`studio_effect` põe efeitos prontos e ajustáveis no mapa; o kit **`efeitos`** cuida do que acontece **durante o jogo**.
+
+| Categoria | Efeitos (exemplos) | Como entra |
+| --- | --- | --- |
+| Partículas | fogo, fumaça, faíscas, brilho, estrelas, magia, cura, veneno, gelo, explosão, poeira, bolhas, vapor, energia, dano, moedas, confete | `studio_effect add` em uma peça ou posição; em jogo `Efeitos.Tocar` |
+| Aura (corpo) | fogo, gelo, sombra, luz, elétrica, arco-íris, ouro | `add ... forPlayers` ou atributo `Aura` do jogador |
+| Trilha | rastro, neon, fogo, luz, vento | em Tool/projétil/NPC, ou atributo `Trilha` do jogador |
+| Raio | elétrico, laser, corrente de energia | entre dois alvos ou posições |
+| Luz | brilho de luz, contorno (Highlight), escudo (ForceField) | no objeto |
+| Clima | chuva, neve, neblina, folhas, vaga-lumes, poeira no ar, cinzas | região no mapa, ou `Efeitos.Clima` (segue a câmera) |
+| Animação | girar, flutuar, pulsar, balançar, brilho pulsante | tag + atributos no objeto |
+| Tela e interface | flash, vinheta de dano, tremor, desfoque, transição, nível acima, confete, brilho em botão, aviso, número flutuante, anel de impacto | só em jogo (`Efeitos.Tela`, `Efeitos.Interface`) |
+
+Exemplos de pedido: *"coloque fogo nas tochas e uma luz quente"*, *"aura dourada nos jogadores VIP"*, *"chuva fraca sobre a floresta"*,
+*"confete e um aviso quando o jogador subir de nível"*, *"moedas girando e flutuando"*. O Claude vê o resultado com `studio_effect preview`
+(rajada no editor) e `studio_view`, e em movimento com `studio_play`.
+
+Com o kit instalado (`studio_install_kit efeitos`; a ferramenta instala sozinha quando precisa), ele se **liga aos outros kits**:
+explosão ao derrotar inimigo, estrelas e aviso ao subir de nível, brilho ao coletar, moedas ao comprar ou vender, confete ao concluir
+missão ou conquista, anel ao renascer, estrelas ao chocar pet. Tudo configurável (`kit_list efeitos`): qualidade das partículas
+(baixa/média/alta), máximo de efeitos simultâneos, auras e trilhas padrão, clima inicial, ciclo de dia e noite.
+
+**Limites e cuidados:** texturas só as embutidas do Roblox (brilho, fumaça, fogo) ou um ID de imagem seu (`texture`); sem sons e sem
+upload automático. Aparência, cores e taxas são estimativas: ajuste com `color`, `scale` e `intensity`. Celular sofre com muitas
+partículas (o `perf: true` do `studio_summarize_place` avisa acima de ~1500/s). A animação por tag é só visual (no cliente) e não
+muda a colisão. **Não testado em um Studio real nesta versão:** a aparência dos efeitos, o caminho das texturas embutidas, o
+`Emit`/pré-visualização no editor, trilhas e raios, o clima seguindo a câmera e o desempenho no celular.
 
 ### Replicar uma imagem de referência
 
@@ -754,6 +785,7 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `pets` | Ovos no mapa com chances por raridade; pets salvos seguem o jogador e multiplicam moedas; janela (tecla P) | moedas |
 | `coleta` | **"Corte/minere/quebre um…"**: objetos com vida golpeados com ferramenta (Machado incluso), barra de vida, recompensa e reaparecimento | — (integra `mochila`, `melhorias`, `moedas`) |
 | `limpeza` | **"Limpe um…"**: manchas que somem com o esfregão (incluso), moedas proporcionais, regeneração, zonas que liberam a próxima com barreiras | — (integra `dados`, `moedas`, `melhorias`) |
+| `efeitos` | **Efeitos em jogo**: `Efeitos.Tocar/Anexar/Raio/Anel/Numero`, auras e trilhas por atributo do jogador, clima que segue a câmera, efeitos de tela (flash, vinheta, tremor, desfoque, transição) e de interface (confete, brilho, aviso), animação por tag e ligação automática com os outros kits (abate, nível, coleta, compra, missão...) | — |
 | `roubo` | **"Roube um…"**: base por jogador com vagas, loja de itens que rendem moedas/s, roubo com entrega, devolução e tranca da base | moedas |
 
 Os multiplicadores são do kit `moedas`: `Currency.AddBoosted(jogador, base)` aplica todos os registrados

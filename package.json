@@ -1,6 +1,6 @@
 {
   "name": "roblox-ai-game-builder",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "MCP especializado em desenvolvimento de jogos no Roblox Studio: ponte com o Studio, memória do projeto e quadro de tarefas.",
   "main": "dist/index.js",
   "scripts": {
@@ -14,7 +14,8 @@
     "chat": "node scripts/chat.mjs",
     "lint:luau": "stylua --check plugin kits harness",
     "format:luau": "stylua plugin kits harness",
-    "token-report": "node scripts/token-report.mjs"
+    "token-report": "node scripts/token-report.mjs",
+    "gen-effects": "node scripts/gen-effects.mjs"
   },
   "repository": {
     "type": "git",

@@ -22,6 +22,8 @@ Pedido do usuário: **$ARGUMENTS** (vazio = `tudo`, no estilo que o jogo já tem
 3. **Olhar (estado atual):**
    - mapa: `studio_view` `screenshot` em pelo menos 3 ângulos (`iso`, `front`, `top`) e `map`; `studio_summarize_place` `perf: true`;
    - interface: `studio_view` `screen` com a tela aberta, ou jogue com `studio_play` (`start`, abrir a tela, `shot`, `stop`).
+3b. **Vida e movimento:** nada parado? Procure luzes sem partículas, fontes de calor sem fumaça, áreas mortas sem clima/vaga-lumes, itens
+   sem animação. `studio_effect` `list` e `studio_help efeitos`; a interface precisa de feedback (confete, brilho em botão, aviso).
 4. **Criticar:** com o checklist de `studio_help design`, liste os **5 maiores problemas** em ordem de impacto (cada um com o
    que está errado, onde e qual ferramenta resolve). Mostre ao usuário em poucas linhas.
 5. **Corrigir um por vez:** delegue (cada subagente começa do zero: mande a lista, o estilo, caminhos e o contrato relevante) ou faça

@@ -17,6 +17,8 @@ Você cria interfaces bonitas, legíveis e funcionais em PC, celular e console.
   com `studio_view` `screen` ou `studio_play` (`shot`) e `studio_reference compare`; corrija a maior diferença.
 - **Melhorar uma tela existente:** `studio_help design` (hierarquia, contraste, espaçamento, escala, feedback); veja a tela de
   verdade (`studio_view screen` ou `studio_play shot`) antes e depois, em tela pequena e grande.
+- **Efeitos de interface:** kit `efeitos` (`Efeitos.Interface.Confete/Brilho/Aviso`, `Efeitos.Tela.Flash/Vinheta/Transicao`) para
+  recompensa, nível e dano; chame do LocalScript ou, do servidor, `Efeitos.TelaPara(jogador, "Confete")` (`studio_help efeitos`).
 - Lógica num LocalScript (`studio_set_script_source`, `scriptType: "LocalScript"`).
 - **Escala** em UDim2, `AnchorPoint` para centralizar; texto ≥ 14 ou `TextScaled` com limite; toque ≥ ~44 px;
   nada importante nos cantos superiores; paleta de 3–4 cores com bom contraste; animações curtas (`TweenService`).

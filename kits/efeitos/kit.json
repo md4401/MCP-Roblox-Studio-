@@ -1,0 +1,47 @@
+{
+  "name": "efeitos",
+  "title": "Efeitos visuais",
+  "summary": "partículas, auras, trilhas, clima, tela e animações",
+  "description": "Biblioteca de efeitos em tempo de jogo: partículas prontas (fogo, magia, explosão, confete...), auras e trilhas nos jogadores, raios, anel de impacto, número flutuante, clima que segue a câmera (chuva, neve, neblina, folhas, vaga-lumes), efeitos de tela (flash, vinheta, tremor, desfoque, transição), efeitos de interface (confete, brilho em botão, aviso) e animação de objetos por tag (girar, flutuar, pulsar, balançar, brilho pulsante). Liga-se sozinho aos outros kits instalados (abate, nível, coleta, compra, renascimento, pets, missões, conquistas...).",
+  "requires": [],
+  "install": [
+    {
+      "parent": "ReplicatedStorage",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Efeitos",
+          "children": [
+            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau" },
+            { "className": "ModuleScript", "name": "Efeitos", "sourceFile": "Efeitos.luau" },
+            { "className": "RemoteEvent", "name": "Tela" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "ServerScriptService",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Efeitos",
+          "children": [
+            { "className": "ModuleScript", "name": "Config", "sourceFile": "Config.luau" },
+            { "className": "Script", "name": "EfeitosServer", "sourceFile": "EfeitosServer.server.luau" }
+          ]
+        }
+      ]
+    },
+    {
+      "parent": "StarterPlayer/StarterPlayerScripts",
+      "nodes": [
+        {
+          "className": "Folder",
+          "name": "Efeitos",
+          "children": [{ "className": "LocalScript", "name": "EfeitosClient", "sourceFile": "EfeitosClient.client.luau" }]
+        }
+      ]
+    }
+  ],
+  "contract": "- **Módulo:** `local Efeitos = require(ReplicatedStorage.Efeitos.Efeitos)` (servidor e cliente); catálogo em `Efeitos.Catalogo` (gerado de `studio_effect list`).\n- **Mundo:** `Efeitos.Tocar(nome, alvo|Vector3|CFrame, opcoes?)` (rajada ou por `Duracao`, limpa sozinha), `Efeitos.Anexar(instância, nome, opcoes?) -> {Destroy}` (fixo), `Efeitos.Raio(de, para, nome, opcoes?)`, `Efeitos.Anel(onde, cor?, raio?)`, `Efeitos.Numero(onde, texto, cor?)`. Opções: `Cor`, `Cor2` (Color3 ou \"#RRGGBB\"), `Escala`, `Intensidade`, `Vida`, `Duracao`, `Quantidade`.\n- **Jogadores:** atributo `Aura` / `Trilha` no Player (nome do catálogo; `\"\"` remove) ou `@AuraPadrao` / `@TrilhaPadrao` em `ReplicatedStorage/Efeitos` para todos; `Efeitos.Aura(personagem, nome)` e `Efeitos.Trilha(personagem, nome)`.\n- **Clima:** `Efeitos.Clima(nome, intensidade?)` no servidor (`\"\"` desliga) — atributos `Clima` e `ClimaIntensidade` em `ReplicatedStorage/Efeitos`; segue a câmera de cada jogador.\n- **Tela e interface (cliente):** `Efeitos.Tela.Flash/Vinheta/Tremer/Borrar/Transicao/NivelAcima`, `Efeitos.Interface.Confete/Brilho/Aviso`; do servidor: `Efeitos.TelaPara(jogador, \"Flash\", ...)` ou `Efeitos.TelaParaTodos(...)`.\n- **Animação por tag:** `Girar` (`@Velocidade`, `@Eixo`), `Flutuar` (`@Altura`, `@Velocidade`), `Pulsar` (`@Escala`, `@Velocidade`), `Balancar` (`@Angulo`, `@Velocidade`), `BrilhoPulsante` (`@Velocidade`). Objetos decorativos ancorados; a animação é só visual (cliente).\n- **Ligações automáticas** (opção LIGACOES): Combate/Abate, Niveis/SubiuDeNivel, Coleta/Coletado, Inventario/ItemAdicionado, Loja/ItemComprado, Melhorias/Comprada, Roubo/ItemComprado, Renascimento/Renasceu, Pets/PetChocado, Missoes/MissaoConcluida, Conquistas/ConquistaDesbloqueada, Limpeza/ManchaLimpa, Mochila/Vendido, Rodadas/RodadaIniciada e RodadaTerminada."
+}
