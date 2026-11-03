@@ -1,0 +1,194 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import type { StudioBridge } from "../bridge/server.js";
+import { PlayError } from "../bridge/play.js";
+import { loadHarness } from "../harness.js";
+import {
+  MAX_SHOTS_PER_CALL,
+  formatPlay,
+  parseSteps,
+  splitAtShots,
+  stepsTimeoutMs,
+  type PlayResult,
+  type PlayStep,
+} from "../play.js";
+import { PLAYTEST_SHOT_SIDE } from "../playtestShots.js";
+import { SCREENSHOT_BLOCKED, saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
+import { formatRun, type RunReport } from "./format.js";
+import { safe } from "./util.js";
+import { screenshotsAllowed } from "./view.js";
+
+/** Quanto o Play pode levar para abrir e o harness dizer olá. */
+const HELLO_TIMEOUT_MS = 75_000;
+/** Tempo máximo de uma sessão (o plugin também usa): depois disso o jogo é encerrado. */
+const SESSION_SECONDS = 1800;
+/** Sem comandos por este tempo, o próprio jogo encerra (evita Play esquecido aberto). */
+const IDLE_SECONDS = 300;
+
+interface Session {
+  run: Promise<RunReport>;
+  /** Permissão de captura lida ANTES da sessão (depois o plugin fica ocupado e não responde). */
+  allowShots: boolean;
+  ended: boolean;
+  report?: RunReport;
+  error?: string;
+  settled: Promise<void>;
+}
+
+const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
+
+export function registerPlayTool(server: McpServer, bridge: StudioBridge, capture: CaptureFn = takeScreenshot, shotsDir?: string): void {
+  let session: Session | null = null;
+
+  const endedMessage = (s: Session): string => {
+    const lines = ["O jogo já foi encerrado" + (s.error ? `: ${s.error}` : " (parou por tempo, foi parado no Studio ou terminou).")];
+    if (s.report) lines.push(formatRun(s.report, { title: "Resultado final" }));
+    return lines.join("\n");
+  };
+
+  async function shotContent(label: string): Promise<{ image: { type: "image"; data: string; mimeType: string }; file?: string }> {
+    const data = await capture({ focus: true, maxSide: PLAYTEST_SHOT_SIDE });
+    const file = shotsDir ? await saveScreenshot(shotsDir, label, data) : undefined;
+    return { image: { type: "image", data, mimeType: "image/png" }, file };
+  }
+
+  /** Executa os passos no jogo (separados nos prints) e monta a resposta. */
+  async function runSteps(steps: PlayStep[], extraShot: boolean): Promise<CallToolResult> {
+    const content: CallToolResult["content"] = [];
+    const lines: string[] = [];
+    const plan = splitAtShots(steps);
+    if (extraShot && plan.at(-1)?.kind !== "shot") plan.push({ kind: "shot" });
+    if (plan.filter((p) => p.kind === "shot").length > MAX_SHOTS_PER_CALL) throw new Error(`no máximo ${MAX_SHOTS_PER_CALL} prints por chamada`);
+    if (plan.some((p) => p.kind === "shot") && !session?.allowShots) throw new Error(`${SCREENSHOT_BLOCKED}; depois encerre (stop) e inicie o jogo de novo`);
+    let lastRunIndex = -1;
+    plan.forEach((p, i) => {
+      if (p.kind === "run") lastRunIndex = i;
+    });
+    let shotNumber = 0;
+    for (const [i, block] of plan.entries()) {
+      if (block.kind === "shot") {
+        shotNumber += 1;
+        const { image, file } = await shotContent(`jogo-${shotNumber}`);
+        content.push(image);
+        lines.push(`✓ shot — print ${shotNumber}${file ? ` salvo em ${file}` : ""}`);
+        continue;
+      }
+      const result = (await bridge.play.send("do", { steps: block.steps }, stepsTimeoutMs(block.steps))) as PlayResult;
+      // O estado do jogo só aparece no fim (ou antes de um print, que é o que a imagem vai mostrar).
+      const showState = i === lastRunIndex || plan[i + 1]?.kind === "shot";
+      lines.push(formatPlay(block.steps, showState ? result : { results: result.results }));
+    }
+    return { content: [...content, { type: "text", text: lines.join("\n") }] };
+  }
+
+  server.registerTool(
+    "studio_play",
+    {
+      title: "Jogar o jogo",
+      description: "Joga como jogador, passo a passo: start, do (steps como 'walk Loja', 'turn 90', 'shot'), stop. studio_help play.",
+      inputSchema: {
+        action: z.enum(["start", "do", "stop"]),
+        steps: z.array(z.string()).max(12).optional(),
+        shot: z.boolean().default(false),
+      },
+    },
+    safe(async ({ action, steps: lines, shot }): Promise<CallToolResult> => {
+      if (session?.ended && action !== "start") {
+        const message = endedMessage(session);
+        session = null;
+        return { content: [{ type: "text", text: message }], isError: action === "do" };
+      }
+
+      if (action === "stop") {
+        if (!session) return text("Não há jogo em andamento.");
+        const current = session;
+        try {
+          await bridge.play.send("finish", {}, 20_000);
+        } catch {
+          // o jogo pode já ter fechado: segue para esperar o resultado
+        }
+        const report = await Promise.race([
+          current.run.catch(() => undefined),
+          new Promise<undefined>((r) => setTimeout(() => r(undefined), 60_000)),
+        ]);
+        bridge.play.close("jogo encerrado");
+        session = null;
+        return text(report ? formatRun(report, { title: "Jogo encerrado" }) : "Pedi para encerrar; se o Play continuar aberto, clique em Stop no Studio.");
+      }
+
+      const { steps, errors } = parseSteps(lines ?? []);
+      if (errors.length) throw new Error(`passos inválidos:\n${errors.map((e) => `- ${e}`).join("\n")}\nVeja studio_help play.`);
+
+      if (action === "do") {
+        if (!session) throw new Error("não há jogo em andamento: comece com action start");
+        if (steps.length === 0 && !shot) throw new Error("informe steps (ex.: [\"walk Loja\", \"shot\"])");
+        try {
+          return await runSteps(steps.length ? steps : [{ op: "state" }], shot);
+        } catch (err) {
+          if (err instanceof PlayError && session?.ended) {
+            const message = endedMessage(session);
+            session = null;
+            throw new Error(message);
+          }
+          throw err;
+        }
+      }
+
+      // start
+      if (session || bridge.play.active) throw new Error("já existe um jogo em andamento: use action do, ou stop para encerrar");
+      // Lê a permissão de captura agora: depois que a sessão abre, o plugin fica ocupado e não responde.
+      const allowShots = await screenshotsAllowed(bridge);
+      if ((shot || steps.some((s) => s.op === "shot")) && !allowShots) throw new Error(SCREENSHOT_BLOCKED);
+      const { token, hello } = bridge.play.open(HELLO_TIMEOUT_MS);
+      const harness = loadHarness();
+      const run = bridge.call<RunReport>(
+        "run_playtest",
+        {
+          harness: { server: harness.server, client: harness.client },
+          interactive: true,
+          token,
+          port: bridge.port,
+          idleSeconds: IDLE_SECONDS,
+          durationSeconds: SESSION_SECONDS,
+          timeoutSeconds: SESSION_SECONDS,
+          players: 1,
+        },
+        (SESSION_SECONDS + 30) * 1000,
+      );
+      const current: Session = { run, allowShots, ended: false, settled: Promise.resolve() };
+      current.settled = run.then(
+        (report) => {
+          current.ended = true;
+          current.report = report;
+          bridge.play.close("o jogo terminou");
+        },
+        (err: unknown) => {
+          current.ended = true;
+          current.error = err instanceof Error ? err.message : String(err);
+          bridge.play.close("o jogo terminou");
+        },
+      );
+      session = current;
+
+      const outcome = await Promise.race([hello.then(() => "hello" as const), current.settled.then(() => "ended" as const)]).catch((err: unknown) => err as Error);
+      if (outcome !== "hello") {
+        const reason = outcome instanceof Error ? outcome.message : endedMessage(current);
+        if (!current.ended) bridge.play.close("falha ao iniciar");
+        // Dá um instante para o plugin encerrar o Play sozinho antes de liberar a sessão.
+        await Promise.race([current.settled, new Promise((r) => setTimeout(r, 5_000))]);
+        session = null;
+        throw new Error(
+          `não consegui entrar no jogo: ${reason}\n` +
+            "Causas comuns: Studio sem StudioTestService, HttpService bloqueado no jogo ou Play ainda carregando. " +
+            "Alternativa sem sessão ao vivo: studio_run_playtest (explore).",
+        );
+      }
+
+      const first = steps.length ? steps : [{ op: "state" } as PlayStep, { op: "around", radius: 60 } as PlayStep];
+      const result = await runSteps(first, shot);
+      const head = "Jogo iniciado (você controla um jogador). Use action do com steps; ao terminar, action stop.";
+      return { content: [...result.content.filter((c) => c.type === "image"), { type: "text", text: `${head}\n${result.content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("\n")}` }] };
+    }),
+  );
+}

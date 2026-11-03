@@ -19,10 +19,15 @@ const estimate = (text: string) => Math.round(text.length / 3.5);
 
 // definitions: 4.500 até a v0.6.0; 5.200 a partir da v0.7.0 (7 ferramentas novas: ver, terreno, luz, prefabs,
 // assets, histórico, templates); 5.300 a partir da v0.10.0 (studio_run_playtest ganha screenshots/explore e
-// studio_view ganha o modo screen: +47 tokens; o detalhe fica em studio_help). Ao subir, justifique aqui.
+// studio_view ganha o modo screen: +47 tokens; o detalhe fica em studio_help); 5.400 a partir da v0.11.0
+// (studio_play, a sessão de jogo ao vivo: +113 tokens; os passos são texto livre documentado em
+// studio_help play, então o esquema fica mínimo); 6.000 a partir da v0.12.0 (réplica de imagem de referência:
+// studio_reference, studio_structure, studio_ui, heightmap no terreno e from/fov no studio_view: +609 tokens; os
+// formatos e o protocolo ficam em studio_help estruturas/ui/replicar). perTool 260 (era 200) porque studio_terrain (ganhou
+// heightmap) e studio_view (ganhou from/fov) concentram vários modos numa só ferramenta. Ao subir, justifique aqui.
 const BUDGET = {
-  definitions: 5300,
-  perTool: 200,
+  definitions: 6000,
+  perTool: 260,
   instructions: 450,
   kitSummary: 900,
 };

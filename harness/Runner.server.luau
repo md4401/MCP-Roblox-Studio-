@@ -9,8 +9,10 @@
 	4. Espera as verificações do cliente e encerra com StudioTestService:EndTest(resultado em JSON).
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
+local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -261,7 +263,7 @@ function ctx.teleport(target: any)
 		current:PivotTo(CFrame.new(toPosition(target)))
 	end
 end
-function ctx.moveTo(target: any, timeout: number?): boolean
+local function legacyMoveTo(target: any, timeout: number?): boolean
 	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 	if not humanoid then
 		return false
@@ -329,7 +331,7 @@ end
 -- Experimental: depende de APIs do cliente; o resultado diz quando algo não funcionou.
 local actEvent = shared:FindFirstChild("Act")
 local actSeq = 0
-function ctx.act(op: string, payload: any?, timeout: number?): (boolean, string?)
+function ctx.act(op: string, payload: any?, timeout: number?): (boolean, any)
 	if not actEvent or not actEvent:IsA("RemoteEvent") then
 		return false, "o plugin é antigo e não criou o RemoteEvent Act: rode npm run install-plugin"
 	end
@@ -341,6 +343,10 @@ function ctx.act(op: string, payload: any?, timeout: number?): (boolean, string?
 	end, timeout or 6)
 	if not result then
 		return false, "o cliente não respondeu"
+	end
+	-- Tabelas (ex.: { reached = true } do walk) vêm como estão; o resto vira texto.
+	if type(result.detail) == "table" then
+		return result.ok == true, result.detail
 	end
 	return result.ok == true, if result.detail ~= nil then tostring(result.detail) else nil
 end
@@ -385,6 +391,552 @@ function ctx.prompt(target: any): (boolean, string?)
 	return false, "o prompt não disparou (fora de alcance, desabilitado ou bloqueado por uma condição do jogo)"
 end
 
+-- ------------------------------------------------------------------ andar, olhar e jogar passo a passo
+-- Usado pelo studio_play (sessão interativa) e por ctx.walk/turn/look/move nas verificações.
+local TARGET_TAGS = {
+	"Checkpoint",
+	"ObjetivoMissao",
+	"PontoDeVenda",
+	"Coletavel",
+	"Recurso",
+	"OvoPet",
+	"NPCDialogo",
+	"SpawnRoubo",
+	"Inimigo",
+}
+
+local function playerPosition(): Vector3
+	local current = player.Character
+	local rootPart = current and current:FindFirstChild("HumanoidRootPart") :: BasePart?
+	return if rootPart then rootPart.Position else Vector3.zero
+end
+
+local function positionOfInstance(inst: Instance): Vector3?
+	if inst:IsA("BasePart") then
+		return inst.Position
+	elseif inst:IsA("Model") then
+		return inst:GetPivot().Position
+	elseif inst:IsA("Attachment") then
+		return inst.WorldPosition
+	end
+	return nil
+end
+
+-- Caminho com desvio de obstáculos (PathfindingService); sem caminho, linha reta até o destino.
+local function computeWaypoints(destination: Vector3): ({ Vector3 }, { boolean })
+	local points: { Vector3 } = {}
+	local jumps: { boolean } = {}
+	local current = player.Character
+	local rootPart = current and current:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if rootPart then
+		local okPath, path = pcall(function()
+			local created = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+			created:ComputeAsync(rootPart.Position, destination)
+			return created
+		end)
+		if okPath and path.Status == Enum.PathStatus.Success then
+			for _, waypoint in path:GetWaypoints() do
+				table.insert(points, waypoint.Position)
+				table.insert(jumps, waypoint.Action == Enum.PathWaypointAction.Jump)
+			end
+		end
+	end
+	if #points == 0 then
+		points = { destination }
+		jumps = { false }
+	end
+	return points, jumps
+end
+
+-- Anda até a posição. Quem anda é o CLIENTE (Humanoid:Move a cada quadro); se ele não responder, cai para MoveTo.
+-- Devolve (chegou, { reached, distance, blocked } ou nil).
+local function walkToPosition(destination: Vector3, timeout: number?): (boolean, any)
+	local limit = timeout or 20
+	local points, jumps = computeWaypoints(destination)
+	local ok, info = ctx.act("walk", { waypoints = points, jumps = jumps, timeout = limit }, limit + 6)
+	if ok and type(info) == "table" then
+		return info.reached == true, info
+	end
+	return legacyMoveTo(destination, math.min(limit, 12)), nil
+end
+
+function ctx.moveTo(target: any, timeout: number?): boolean
+	local reached = walkToPosition(toPosition(target), timeout)
+	return reached
+end
+
+-- Procura uma instância por caminho, tag (a mais perto), nome exato ou parte do nome (a mais perto).
+local function findByName(name: string): Instance?
+	local byPath = resolvePath(name)
+	if byPath then
+		return byPath
+	end
+	local lower = string.lower(name)
+	if lower == "spawn" then
+		for _, descendant in workspace:GetDescendants() do
+			if descendant:IsA("SpawnLocation") then
+				return descendant
+			end
+		end
+	end
+	local origin = playerPosition()
+	local function nearest(list: { Instance }): Instance?
+		local best, bestDistance = nil, math.huge
+		for _, inst in list do
+			local position = positionOfInstance(inst)
+			if position and inst:IsDescendantOf(workspace) then
+				local distance = (position - origin).Magnitude
+				if distance < bestDistance then
+					best, bestDistance = inst, distance
+				end
+			end
+		end
+		return best
+	end
+	local tagged = nearest(CollectionService:GetTagged(name))
+	if tagged then
+		return tagged
+	end
+	local exact, partial = {}, {}
+	for _, inst in workspace:GetDescendants() do
+		if inst:IsA("BasePart") or inst:IsA("Model") then
+			local lowered = string.lower(inst.Name)
+			if lowered == lower then
+				table.insert(exact, inst)
+			elseif string.find(lowered, lower, 1, true) then
+				table.insert(partial, inst)
+			end
+		end
+	end
+	return nearest(exact) or nearest(partial)
+end
+
+-- Alvo -> posição (e a instância, quando veio de um nome/caminho). Aceita Vector3, {x,y,z}, caminho, tag ou nome.
+local function resolveTarget(spec: any): (Vector3?, Instance?)
+	if typeof(spec) == "Vector3" then
+		return spec, nil
+	elseif type(spec) == "table" then
+		return Vector3.new(spec[1] or 0, spec[2] or 0, spec[3] or 0), nil
+	elseif type(spec) == "string" then
+		local inst = findByName(spec)
+		if not inst then
+			return nil, nil
+		end
+		return toPosition(inst), inst
+	end
+	return nil, nil
+end
+
+-- Onde está o ponto em relação a para onde a câmera aponta (heading: 0 = norte (-Z), 90 = leste (+X)).
+local function relativeTo(from: Vector3, to: Vector3, heading: number?): string
+	local delta = to - from
+	local targetHeading = math.deg(math.atan2(delta.X, -delta.Z))
+	local diff = ((targetHeading - (heading or 0) + 540) % 360) - 180
+	if math.abs(diff) <= 30 then
+		return "à frente"
+	elseif diff > 30 and diff < 150 then
+		return "à direita"
+	elseif diff < -30 and diff > -150 then
+		return "à esquerda"
+	end
+	return "atrás"
+end
+
+-- O que há por perto: peças com as tags dos kits e prompts, do mais perto ao mais longe (até 10).
+local function describeNearby(radius: number, heading: number?): { string }
+	local origin = playerPosition()
+	local found = {}
+	local seen = {}
+	local function consider(label: string, kind: string, inst: Instance)
+		if seen[inst] or not inst:IsDescendantOf(workspace) then
+			return
+		end
+		local ancestor = inst.Parent
+		while ancestor and ancestor ~= workspace do
+			if seen[ancestor] then
+				return
+			end
+			ancestor = ancestor.Parent
+		end
+		local position = positionOfInstance(inst)
+		if not position then
+			return
+		end
+		local distance = (position - origin).Magnitude
+		if distance > radius then
+			return
+		end
+		seen[inst] = true
+		table.insert(found, { label = label, kind = kind, distance = distance, position = position })
+	end
+	for _, tag in TARGET_TAGS do
+		for _, inst in CollectionService:GetTagged(tag) do
+			consider(inst.Name, tag, inst)
+		end
+	end
+	local scanned = 0
+	for _, descendant in workspace:GetDescendants() do
+		if descendant:IsA("ProximityPrompt") and descendant.Enabled and descendant.Parent then
+			consider(descendant.Parent.Name, "prompt " .. descendant.ActionText, descendant.Parent)
+			scanned += 1
+			if scanned >= 80 then
+				break
+			end
+		end
+	end
+	table.sort(found, function(a, b)
+		return a.distance < b.distance
+	end)
+	local lines = {}
+	for i = 1, math.min(#found, 10) do
+		local item = found[i]
+		table.insert(
+			lines,
+			("%s (%s) a %d studs %s"):format(
+				item.label,
+				item.kind,
+				math.floor(item.distance + 0.5),
+				relativeTo(origin, item.position, heading)
+			)
+		)
+	end
+	return lines
+end
+
+-- Placar e atributos do jogador, para mostrar o que mudou depois de cada chamada.
+local function snapshotPlayer(): { [string]: string }
+	local data = {}
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if leaderstats then
+		for _, value in leaderstats:GetChildren() do
+			if value:IsA("ValueBase") then
+				data["placar " .. value.Name] = tostring((value :: any).Value)
+			end
+		end
+	end
+	for name, value in player:GetAttributes() do
+		local kind = type(value)
+		if (kind == "number" or kind == "string" or kind == "boolean") and not string.find(name, "^_") then
+			data["@" .. name] = tostring(value)
+		end
+	end
+	return data
+end
+
+local lastSnapshot: { [string]: string }? = nil
+local reportedErrors = 0
+
+local function buildState(radius: number): { [string]: any }
+	local current = player.Character
+	local rootPart = current and current:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local humanoid = current and current:FindFirstChildOfClass("Humanoid")
+	local state: { [string]: any } = {}
+	if rootPart then
+		local p = rootPart.Position
+		state.pos =
+			{ math.floor(p.X * 10 + 0.5) / 10, math.floor(p.Y * 10 + 0.5) / 10, math.floor(p.Z * 10 + 0.5) / 10 }
+	end
+	local okCamera, camera = ctx.act("state", nil, 3)
+	if okCamera and type(camera) == "table" then
+		state.heading = camera.heading
+		state.pitch = camera.pitch
+	end
+	if humanoid then
+		state.health = humanoid.Health
+		state.maxHealth = humanoid.MaxHealth
+	end
+	local tool = current and current:FindFirstChildWhichIsA("Tool")
+	if tool then
+		state.tool = tool.Name
+	end
+	local now = snapshotPlayer()
+	if lastSnapshot then
+		local changes = {}
+		for key, value in now do
+			if (lastSnapshot :: any)[key] ~= value then
+				table.insert(changes, ("%s %s→%s"):format(key, (lastSnapshot :: any)[key] or "-", value))
+			end
+		end
+		table.sort(changes)
+		state.changes = changes
+	end
+	lastSnapshot = now
+	state.nearby = describeNearby(radius, state.heading)
+	state.errorCount = #errors
+	local fresh = {}
+	for i = reportedErrors + 1, math.min(#errors, reportedErrors + 5) do
+		table.insert(fresh, string.sub(("%s: %s"):format(errors[i].source, errors[i].message), 1, 200))
+	end
+	reportedErrors = #errors
+	state.newErrors = fresh
+	return state
+end
+
+-- Passos do studio_play: cada um devolve (deu certo, detalhe).
+local ops: { [string]: (any) -> (boolean, string?) } = {}
+local aroundRadius = 40
+
+ops.walk = function(step)
+	local destination = resolveTarget(step.to)
+	if not destination then
+		return false, "alvo não encontrado: " .. tostring(step.to)
+	end
+	local reached, info = walkToPosition(destination, tonumber(step.timeout))
+	if reached then
+		return true, "chegou"
+	end
+	if type(info) == "table" then
+		if info.blocked then
+			return false, ("bloqueado por um obstáculo (faltam ~%s studs)"):format(tostring(info.distance))
+		end
+		return false, ("tempo esgotado (faltam ~%s studs)"):format(tostring(info.distance))
+	end
+	return false, "não chegou"
+end
+
+ops.move = function(step)
+	local ok, detail = ctx.act("move", { dir = step.dir, seconds = step.seconds }, (tonumber(step.seconds) or 1) + 5)
+	return ok, if ok then tostring(detail) else tostring(detail)
+end
+
+ops.turn = function(step)
+	local ok, detail = ctx.act("turn", { degrees = step.degrees }, 5)
+	return ok, tostring(detail)
+end
+
+ops.pitch = function(step)
+	local ok, detail = ctx.act("pitch", { degrees = step.degrees }, 5)
+	return ok, tostring(detail)
+end
+
+ops.look = function(step)
+	if step.reset then
+		local ok, detail = ctx.act("camera", { reset = true }, 4)
+		return ok, tostring(detail)
+	end
+	local position = resolveTarget(step.at)
+	if not position then
+		return false, "alvo não encontrado: " .. tostring(step.at)
+	end
+	local ok, detail = ctx.act("look", { at = position }, 5)
+	return ok, tostring(detail)
+end
+
+ops.jump = function(_)
+	local ok, detail = ctx.act("jump", nil, 4)
+	return ok, tostring(detail)
+end
+
+ops.use = function(step)
+	local current = player.Character
+	if not (current and current:FindFirstChildWhichIsA("Tool")) then
+		if not ctx.equip() then
+			return false, "nenhuma Tool na mochila"
+		end
+		task.wait(0.4)
+	end
+	local count = 0
+	for _ = 1, math.clamp(tonumber(step.times) or 1, 1, 10) do
+		local ok, detail = ctx.act("activate", nil, 4)
+		if not ok then
+			return false, tostring(detail)
+		end
+		count += 1
+		task.wait(0.35)
+	end
+	return true, ("usou %d vez(es)"):format(count)
+end
+
+-- Aperta um ProximityPrompt; se estiver longe, anda até ele antes.
+ops.prompt = function(step)
+	local inst = if type(step.target) == "string" then findByName(step.target) else nil
+	local prompt = findPrompt(inst or step.target)
+	if not prompt then
+		return false, "ProximityPrompt não encontrado em " .. tostring(step.target)
+	end
+	local holder = prompt.Parent
+	local position = if holder then positionOfInstance(holder) else nil
+	if position and (position - playerPosition()).Magnitude > prompt.MaxActivationDistance - 1 then
+		walkToPosition(position, 15)
+	end
+	local triggered, detail = ctx.prompt(prompt)
+	return triggered, if triggered then "disparou" else detail
+end
+
+ops.equip = function(step)
+	local ok = ctx.equip(step.name)
+	return ok, if ok then nil else "Tool não encontrada na mochila"
+end
+
+ops.touch = function(step)
+	local position, inst = resolveTarget(step.to)
+	if not position then
+		return false, "alvo não encontrado: " .. tostring(step.to)
+	end
+	ctx.touch(inst or position)
+	return true, "encostou"
+end
+
+ops.teleport = function(step)
+	local position, inst = resolveTarget(step.to)
+	if not position then
+		return false, "alvo não encontrado: " .. tostring(step.to)
+	end
+	ctx.teleport(inst or position)
+	task.wait(0.3)
+	return true, "teleportado"
+end
+
+ops.wait = function(step)
+	task.wait(math.clamp(tonumber(step.seconds) or 1, 0.1, 15))
+	return true, nil
+end
+
+ops.around = function(step)
+	aroundRadius = math.clamp(tonumber(step.radius) or 60, 5, 300)
+	return true, nil
+end
+
+ops.state = function(_)
+	return true, nil
+end
+
+local function runStep(step: any): (boolean, string?)
+	local op = ops[tostring(step.op)]
+	if not op then
+		return false, "passo desconhecido: " .. tostring(step.op)
+	end
+	local ok, success, detail = pcall(op, step)
+	if not ok then
+		return false, tostring(success)
+	end
+	return success == true, detail
+end
+
+-- Atalhos para as verificações (serverChecks): devolvem (ok, detalhe).
+function ctx.walk(target: any, timeout: number?): (boolean, string?)
+	return runStep({ op = "walk", to = target, timeout = timeout })
+end
+function ctx.turn(degrees: number): (boolean, string?)
+	return runStep({ op = "turn", degrees = degrees })
+end
+function ctx.look(target: any): (boolean, string?)
+	return runStep({ op = "look", at = target })
+end
+function ctx.move(direction: string, seconds: number?): (boolean, string?)
+	return runStep({ op = "move", dir = direction, seconds = seconds or 1 })
+end
+
+local function doSteps(steps: any): any
+	local results = {}
+	aroundRadius = 40
+	if type(steps) == "table" then
+		for _, step in steps do
+			local ok, detail = runStep(step)
+			table.insert(results, { op = tostring(step.op), ok = ok, detail = detail })
+		end
+	end
+	return { results = results, state = buildState(aroundRadius) }
+end
+
+-- Sessão interativa: o jogo fica conectado à ponte do servidor MCP (HttpService) e executa os passos que a IA manda.
+local function interactiveLoop()
+	local base = ("http://127.0.0.1:%d/play"):format(tonumber(args.port) or 44877)
+	local query = "?token=" .. HttpService:UrlEncode(tostring(args.token))
+	local function request(method: string, route: string, body: any?): (boolean, any)
+		return pcall(function()
+			return HttpService:RequestAsync({
+				Url = base .. route .. query,
+				Method = method,
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
+			})
+		end)
+	end
+
+	local connected, lastError = false, "sem resposta"
+	for _ = 1, 6 do
+		local ok, response = request("POST", "/hello", {})
+		if ok and response.Success then
+			connected = true
+			break
+		end
+		lastError = if ok then ("HTTP %d"):format(response.StatusCode) else tostring(response)
+		task.wait(1.5)
+	end
+	if not connected then
+		table.insert(
+			notes,
+			("o jogo não conseguiu falar com a ponte em 127.0.0.1:%s (%s): o HttpService precisa estar habilitado no jogo e a ponte aberta"):format(
+				tostring(args.port),
+				lastError
+			)
+		)
+		finish()
+		return
+	end
+
+	ctx.mark("sessão interativa conectada")
+	lastSnapshot = snapshotPlayer()
+	local idleLimit = tonumber(args.idleSeconds) or 300
+	local lastCommandAt = os.clock()
+	local failures = 0
+	while true do
+		if os.clock() - lastCommandAt > idleLimit then
+			table.insert(notes, ("sem comandos por %d s: o jogo foi encerrado"):format(idleLimit))
+			break
+		end
+		local ok, response = request("GET", "/poll")
+		if not ok then
+			failures += 1
+			if failures >= 5 then
+				table.insert(notes, "perdi a conexão com a ponte: " .. tostring(response))
+				break
+			end
+			task.wait(1)
+		elseif response.StatusCode == 200 then
+			failures = 0
+			lastCommandAt = os.clock()
+			local okDecode, command = pcall(HttpService.JSONDecode, HttpService, response.Body)
+			if okDecode and type(command) == "table" then
+				local finishing = command.op == "finish"
+				local result
+				if finishing then
+					result = { ok = true, data = { finishing = true } }
+				elseif command.op == "do" then
+					local steps = if type(command.args) == "table" then command.args.steps else nil
+					local okRun, data = pcall(doSteps, steps)
+					result = if okRun then { ok = true, data = data } else { ok = false, error = tostring(data) }
+				else
+					result = { ok = false, error = "comando desconhecido: " .. tostring(command.op) }
+				end
+				request(
+					"POST",
+					"/result",
+					{ id = command.id, ok = result.ok, data = result.data, error = result.error }
+				)
+				lastCommandAt = os.clock()
+				if finishing then
+					break
+				end
+			end
+		elseif response.StatusCode == 204 then
+			failures = 0
+		elseif response.StatusCode == 403 or response.StatusCode == 404 then
+			table.insert(notes, "a ponte encerrou a sessão")
+			break
+		else
+			failures += 1
+			if failures >= 5 then
+				table.insert(notes, ("a ponte respondeu HTTP %d repetidamente"):format(response.StatusCode))
+				break
+			end
+			task.wait(1)
+		end
+	end
+	finish()
+end
+
 -- Roda um módulo de verificações/exploração com o ctx; erros viram verificações que falham.
 local function runModule(label: string, moduleScript: Instance)
 	local okRequire, moduleFn = pcall(require, moduleScript)
@@ -396,6 +948,11 @@ local function runModule(label: string, moduleScript: Instance)
 	if not okRun then
 		addCheck("server", ("(erro em %s)"):format(label), false, err)
 	end
+end
+
+if args.interactive then
+	interactiveLoop()
+	return
 end
 
 local serverChecks = script.Parent:FindFirstChild("Checks")

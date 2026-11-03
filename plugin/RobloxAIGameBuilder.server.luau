@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.10.0"
+local VERSION = "0.12.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -1667,7 +1667,7 @@ handlers.perf = function()
 end
 
 -- Câmera e amostragem do mapa (studio_view).
-local savedCamera: { cframe: CFrame, focus: CFrame }? = nil
+local savedCamera: { cframe: CFrame, focus: CFrame, fov: number? }? = nil
 
 local function boundsOf(inst: Instance): (Vector3, Vector3)
 	if inst:IsA("Model") then
@@ -1718,7 +1718,18 @@ handlers.view_prepare = function(p)
 	end
 	local direction = VIEW_DIRECTIONS[p.angle or "iso"] or VIEW_DIRECTIONS.iso
 	local distance = p.distance or math.max(size.Magnitude * 1.1, 25)
-	camera.CFrame = CFrame.lookAt(center + direction * distance, center)
+	if type(p.fov) == "number" then
+		savedCamera.fov = savedCamera.fov or camera.FieldOfView
+		camera.FieldOfView = math.clamp(p.fov, 20, 120)
+	end
+	if type(p.from) == "table" then
+		-- Câmera em posição exata (para reproduzir o ponto de vista de uma imagem de referência).
+		local eye = toVector3(p.from)
+		distance = (center - eye).Magnitude
+		camera.CFrame = CFrame.lookAt(eye, center)
+	else
+		camera.CFrame = CFrame.lookAt(center + direction * distance, center)
+	end
 	camera.Focus = CFrame.new(center)
 	task.wait(0.4) -- deixa o Studio renderizar o novo ângulo
 	return { center = serialize(center), size = serialize(size), distance = round(distance, 1) }
@@ -1729,6 +1740,9 @@ handlers.view_restore = function()
 		local camera = workspace.CurrentCamera
 		camera.CFrame = savedCamera.cframe
 		camera.Focus = savedCamera.focus
+		if savedCamera.fov then
+			camera.FieldOfView = savedCamera.fov
+		end
 		savedCamera = nil
 		return { restored = true }
 	end
@@ -1899,12 +1913,103 @@ local function generateTerrain(p): any
 	}
 end
 
+-- Terreno a partir de uma matriz de alturas (e materiais) estimada de uma imagem de referência.
+local function sampleGrid(grid, u: number, v: number): number
+	local rows, cols = #grid, #grid[1]
+	local fx = math.clamp(u * (cols - 1), 0, cols - 1)
+	local fy = math.clamp(v * (rows - 1), 0, rows - 1)
+	local x0, y0 = math.floor(fx), math.floor(fy)
+	local x1, y1 = math.min(x0 + 1, cols - 1), math.min(y0 + 1, rows - 1)
+	local tx, ty = fx - x0, fy - y0
+	local function at(x: number, y: number): number
+		return tonumber(grid[y + 1][x + 1]) or 0
+	end
+	local top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx
+	local bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx
+	return top * (1 - ty) + bottom * ty
+end
+
+local function heightmapTerrain(p): any
+	local terrain = workspace.Terrain
+	local grid = p.heights
+	if type(grid) ~= "table" or #grid == 0 or type(grid[1]) ~= "table" or #grid[1] == 0 then
+		error("heights deve ser uma matriz de números (linhas de norte para sul)", 0)
+	end
+	local position = p.position or { 0, 0, 0 }
+	local sizeX = math.clamp(if type(p.size) == "table" then p.size[1] else (p.size or 256), 32, 2048)
+	local sizeZ = if type(p.size) == "table" and p.size[2] then math.clamp(p.size[2], 32, 2048) else sizeX
+	local baseY = position[2] or 0
+	local step = math.max(4, math.floor(math.max(sizeX, sizeZ) / 128 / 4 + 0.5) * 4)
+	local waterLevel = p.waterLevel
+	local materials = p.materials
+	local hasMaterials = type(materials) == "table" and #materials > 0 and type(materials[1]) == "table"
+	local minH, maxH, columns = math.huge, -math.huge, 0
+	local startX, startZ = position[1] - sizeX / 2, position[3] - sizeZ / 2
+	local bottom = baseY - 8
+	for x = startX, startX + sizeX - step, step do
+		for z = startZ, startZ + sizeZ - step, step do
+			local cx, cz = x + step / 2, z + step / 2
+			local u, v = (cx - startX) / sizeX, (cz - startZ) / sizeZ
+			local top = baseY + sampleGrid(grid, u, v)
+			local surface = Enum.Material.Grass
+			if hasMaterials then
+				local mrows, mcols = #materials, #materials[1]
+				local name = materials[math.clamp(math.floor(v * mrows) + 1, 1, mrows)][math.clamp(
+					math.floor(u * mcols) + 1,
+					1,
+					mcols
+				)]
+				surface = materialNamed(name)
+			elseif waterLevel and top < waterLevel + 2 then
+				surface = Enum.Material.Sand
+			end
+			if top > bottom + 1 then
+				local bodyTop = math.max(bottom + 1, top - 4)
+				terrain:FillBlock(
+					CFrame.new(cx, (bodyTop + bottom) / 2, cz),
+					Vector3.new(step, bodyTop - bottom, step),
+					Enum.Material.Ground
+				)
+				terrain:FillBlock(
+					CFrame.new(cx, (top + bodyTop) / 2, cz),
+					Vector3.new(step, top - bodyTop, step),
+					surface
+				)
+			end
+			if waterLevel and top < waterLevel then
+				local waterBottom = math.max(top, bottom)
+				terrain:FillBlock(
+					CFrame.new(cx, (waterLevel + waterBottom) / 2, cz),
+					Vector3.new(step, waterLevel - waterBottom, step),
+					Enum.Material.Water
+				)
+			end
+			minH = math.min(minH, top)
+			maxH = math.max(maxH, top)
+			columns += 1
+			if columns % 400 == 0 then
+				task.wait()
+			end
+		end
+	end
+	return {
+		columns = columns,
+		step = step,
+		minHeight = round(minH, 1),
+		maxHeight = round(maxH, 1),
+		waterLevel = if waterLevel then round(waterLevel, 1) else nil,
+	}
+end
+
 handlers.terrain = function(p)
 	assertEditable()
 	local terrain = workspace.Terrain
 	return withHistory("terreno", function()
 		if p.action == "generate" then
 			return generateTerrain(p)
+		end
+		if p.action == "heightmap" then
+			return heightmapTerrain(p)
 		end
 		local position = toVector3(p.position or { 0, 0, 0 })
 		local size = toVector3(p.size or { 16, 16, 16 })
@@ -1938,7 +2043,7 @@ handlers.terrain = function(p)
 			terrain:ReplaceMaterial(region, 4, from, to)
 			return { action = "paint", from = from.Name, to = to.Name }
 		end
-		error("action inválida (block, ball, cylinder, wedge, clear, paint, generate)", 0)
+		error("action inválida (block, ball, cylinder, wedge, clear, paint, generate, heightmap)", 0)
 	end)
 end
 
@@ -2216,6 +2321,11 @@ handlers.run_playtest = function(p)
 			hasClientChecks = type(p.clientChecks) == "string",
 			players = math.clamp(p.players or 1, 1, 8),
 			explore = p.explore == true,
+			-- Sessão interativa (studio_play): o jogo conversa com a ponte por HTTP usando este token.
+			interactive = p.interactive == true,
+			token = if type(p.token) == "string" then p.token else nil,
+			port = if type(p.port) == "number" then p.port else nil,
+			idleSeconds = if type(p.idleSeconds) == "number" then p.idleSeconds else nil,
 		})
 		argsValue.Parent = sharedFolder
 		local reportEvent = Instance.new("RemoteEvent")
@@ -2242,6 +2352,30 @@ handlers.run_playtest = function(p)
 		error("falha ao preparar o playtest: " .. tostring(setupError), 0)
 	end
 
+	-- A sessão interativa precisa de HttpService no jogo (o jogo fala com a ponte em 127.0.0.1). O valor original é
+	-- restaurado quando o teste termina.
+	local previousHttp: boolean? = nil
+	if p.interactive == true then
+		local okHttp, previous = pcall(function()
+			local before = HttpService.HttpEnabled
+			HttpService.HttpEnabled = true
+			return before
+		end)
+		if not okHttp then
+			removePlaytestHarness()
+			error("não consegui habilitar o HttpService para a sessão interativa: " .. tostring(previous), 0)
+		end
+		previousHttp = previous
+	end
+	local function restoreHttp()
+		if previousHttp ~= nil then
+			pcall(function()
+				HttpService.HttpEnabled = previousHttp :: boolean
+			end)
+			previousHttp = nil
+		end
+	end
+
 	-- ExecutePlayModeAsync só retorna quando o servidor do teste chama EndTest; o timeout protege
 	-- contra testes que nunca terminam (ex.: EndTest ignorado em algumas versões do Studio).
 	local finished, okRun, value = false, false, nil
@@ -2263,6 +2397,7 @@ handlers.run_playtest = function(p)
 	end
 	-- O teste roda numa cópia do lugar; remover o harness aqui não afeta um teste em andamento.
 	removePlaytestHarness()
+	restoreHttp()
 
 	if not finished then
 		error(

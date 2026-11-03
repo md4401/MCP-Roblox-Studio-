@@ -19,6 +19,8 @@ Não corrige código nem altera o mapa.
    **Teste automático:** `explore: true` visita checkpoints, prompts, coletáveis etc., age em cada um e mostra o que
    mudou. **Prints do jogo:** `screenshots: [12, 18, 24]` (precisa de "Capturas de tela pela IA" ligado; o relatório cruza
    cada print com a linha do tempo). Olhe os prints: erros visuais (peças fora do lugar, interface cortada) não aparecem no Output.
+   **Jogar de verdade:** `studio_play` (`start`, `do` com `["look X","walk X","prompt X","shot"]`, `stop`; `studio_help play`)
+   para andar, virar a câmera, apertar prompts e ver o resultado de cada passo; encerre com `stop` antes de editar.
    Sem suporte a playtest: `studio_start_simulation` + roteiro manual.
 3. **Física/mapa/desempenho:** `studio_summarize_place` com `perf: true`; `studio_view` (`map`/`screenshot`)
    para buracos e objetos fora do lugar; com `studio_run_luau`, falta de `SpawnLocation` e objetos abaixo do limite.

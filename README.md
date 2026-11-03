@@ -152,10 +152,10 @@ npm.cmd run install-agents
 ```
 
 Instala 6 subagentes (game designer, construtor de mundos, programador, designer de interface, testador e
-especialista em correções) e os comandos `/criar-jogo` e `/continuar-jogo` em `%USERPROFILE%\.claude`
+especialista em correções) e os comandos `/criar-jogo`, `/continuar-jogo` e `/replicar` em `%USERPROFILE%\.claude`
 (vale para todos os projetos). Para instalar só em um jogo: `npm.cmd run install-agents -- --project "<pasta do jogo>"`.
 
-✅ **Deu certo se** a saída termina com `8 arquivos instalados em …`. Sem isso o servidor funciona do mesmo
+✅ **Deu certo se** a saída termina com `9 arquivos instalados em …`. Sem isso o servidor funciona do mesmo
 jeito, mas a IA principal faz tudo sozinha (veja [Como usar](#como-usar)).
 
 ### Passo 4 — Registrar o servidor no Claude Code
@@ -323,7 +323,7 @@ Se instalou os especialistas (passo 3):
 ```powershell
 $agentes = "construtor-de-mundos", "designer-de-interface", "especialista-em-correcoes", "game-designer", "programador", "testador"
 foreach ($a in $agentes) { Remove-Item "$env:USERPROFILE\.claude\agents\$a.md" -ErrorAction SilentlyContinue }
-foreach ($c in "criar-jogo", "continuar-jogo") { Remove-Item "$env:USERPROFILE\.claude\commands\$c.md" -ErrorAction SilentlyContinue }
+foreach ($c in "criar-jogo", "continuar-jogo", "replicar") { Remove-Item "$env:USERPROFILE\.claude\commands\$c.md" -ErrorAction SilentlyContinue }
 ```
 
 No macOS, os arquivos ficam em `~/Documents/Roblox/Plugins/RobloxAIGameBuilder.lua` e em `~/.claude/agents` e
@@ -396,7 +396,8 @@ No Claude Code, na pasta do seu jogo:
 /criar-jogo Um RPG de anime com mundo aberto, poderes especiais, NPCs, chefes, missões, inventário, lojas e evolução de personagem
 ```
 
-Para retomar outro dia: **`/continuar-jogo`** (opcionalmente com novas instruções).
+Para retomar outro dia: **`/continuar-jogo`** (opcionalmente com novas instruções). Para copiar uma imagem de referência:
+**`/replicar minha-imagem.png`** (veja [Replicar uma imagem de referência](#replicar-uma-imagem-de-referência)).
 
 Sem os subagentes instalados, use os prompts do MCP **`novo_jogo`** / **`continuar_jogo`**
 (`/mcp__roblox-ai-game-builder__novo_jogo`) — a IA principal faz tudo sozinha, seguindo o mesmo fluxo.
@@ -456,6 +457,7 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, ver, terreno, prefabs, kits, sync |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes + verificações Luau |
+| `studio_play` | **Jogar de verdade**: sessão ao vivo em que o Claude anda, vira a câmera, aperta prompts, usa ferramentas e tira prints, vendo o resultado de cada passo (`start` / `do` / `stop`) |
 | `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo no modo Run (sem jogador) para testes rápidos do servidor |
 | `studio_get_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack); `clear` esvazia o buffer |
 | `studio_selection` | Lê a seleção do usuário ou seleciona instâncias para ele ver |
@@ -504,7 +506,7 @@ Exemplo de `studio_build`:
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`), captura e devolve a **imagem**; `screen`: captura **como está agora**, sem mexer na câmera (para quando você mesmo está jogando); `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
+| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`; ou `from` = posição exata da câmera + `fov`, para reproduzir o ponto de vista de uma imagem), captura e devolve a **imagem**; `screen`: captura **como está agora**, sem mexer na câmera (para quando você mesmo está jogando); `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
 
 A captura de tela é **opcional e desligada por padrão**: só funciona depois que você liga **Capturas de tela pela
 IA** no painel do plugin. Antes de capturar, o servidor **traz o Roblox Studio para a frente** (senão o print sairia do
@@ -518,9 +520,10 @@ macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduz
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `studio_terrain` | Formas (`block`, `ball`, `cylinder`, `wedge`), `clear`, `paint` (troca material numa região) e `generate`: ilha, montanhas, planície ou lago com ruído por semente, materiais por altura e água |
+| `studio_terrain` | Formas (`block`, `ball`, `cylinder`, `wedge`), `clear`, `paint` (troca material numa região) `generate`: ilha, montanhas, planície ou lago com ruído por semente, materiais por altura e água, e `heightmap`: relevo a partir de uma matriz de alturas/materiais (para copiar o mapa de uma imagem) |
 | `studio_lighting` | Presets de iluminação: dia, entardecer, noite, nublado, neblina, neon (Lighting, Atmosphere, cor e bloom) |
 | `studio_prefab` | Objetos prontos gerados pelo servidor: árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre; `count` espalha N com variação numa área; sempre assentados no chão |
+| `studio_structure` | **Prédio** com andares, janelas e porta de verdade (as paredes são montadas ao redor das aberturas, dá para entrar), **torre**, **muralha** com ameias, **arco** e **escada**, em 6 estilos (medieval, rustico, moderno, cartoon, scifi, deserto) |
 | `studio_asset` | Creator Store: `search` por palavra e `insert` por ID |
 
 **Modelos da Creator Store** podem trazer scripts maliciosos (backdoors). Por isso todo modelo inserido é
@@ -579,6 +582,66 @@ Requer uma versão recente do Studio (com `StudioTestService`). O teste tem um l
 `durationSeconds + 75` s: se o Studio não encerrar o Play sozinho (há relatos de `EndTest` ignorado em
 algumas versões), a ferramenta avisa e é preciso clicar em **Stop**. Por segurança, os parâmetros vão numa
 instância injetada em vez de `GetTestArgs`, que tem relatos de devolver `nil`.
+
+### Jogar o jogo (andar, virar a câmera, prints)
+
+`studio_run_playtest` roda um teste fechado e só devolve o relatório no fim. Para o Claude **jogar de verdade** use
+`studio_play`: ele abre o modo Play e fica nele, controlando um jogador e vendo o resultado de cada passo.
+
+| Ação | O que faz |
+| --- | --- |
+| `start` | Abre o Play (10–20 s) e conecta. Devolve posição, para onde a câmera aponta e o que há por perto |
+| `do` | Executa até 12 passos (texto) e devolve ✓/✗ por passo + estado; `shot: true` tira um print no fim |
+| `stop` | Encerra o Play e devolve o relatório final (erros, Output). Sem comandos por 5 min, encerra sozinho |
+
+| Passo | Exemplo | O que faz |
+| --- | --- | --- |
+| `walk` | `walk Workspace/Loja`, `walk 10 0 -5` | Anda com desvio de obstáculos (alvo = caminho, tag, nome ou parte do nome) |
+| `move` | `move forward 2` | Anda na direção da câmera por alguns segundos |
+| `turn` / `pitch` | `turn right 90`, `pitch up 20` | Vira / inclina a câmera |
+| `look` | `look Loja`, `look reset` | Aponta a câmera para um alvo / volta ao normal |
+| `jump`, `use`, `equip` | `use 3` | Pula, usa a Tool (equipa uma se precisar) |
+| `prompt`, `touch`, `teleport` | `prompt Vendedor` | Aperta o ProximityPrompt (anda até ele), toca uma peça, teletransporta |
+| `wait`, `around`, `state` | `around 120` | Espera, lista o que há por perto (distância e lado), mostra o estado |
+| `shot` | `shot` | Tira um print da janela do Studio naquele ponto |
+
+Exemplo: `start`; `do ["look Loja","walk Loja","prompt Loja","wait 1","shot"]`; `do ["turn 90","move forward 3","shot"]`; `stop`.
+
+**Cuidados:** durante a sessão o Studio fica "dentro do jogo": comandos de edição são recusados até o `stop`. Para os
+prints ligue **Capturas de tela pela IA** *antes* do `start`. O plugin liga o `HttpService` durante a sessão (o jogo fala
+com o servidor MCP em `127.0.0.1`, com um token novo a cada sessão) e o desliga no fim. **Experimental:** andar, a câmera
+própria, o desvio de obstáculos e os prompts dependem de APIs do Roblox que variam por jogo e não foram testados em um
+Studio real nesta versão; se o `start` falhar, use `studio_run_playtest` com `explore`.
+
+### Replicar uma imagem de referência
+
+Mande uma imagem (cenário, construção, interface ou o visual de outro jogo) e use **`/replicar <imagem>`**. O Claude
+**mede** em vez de adivinhar e corrige em ciclos:
+
+| Ferramenta | Para quê |
+| --- | --- |
+| `studio_reference` `analyze` | Lê a imagem e devolve a **paleta** (cor, nome e % da área), um **mapa de cores** em letras, o **horizonte** e o brilho |
+| `studio_reference` `compare` | Compara o jogo com a referência e devolve um **painel lado a lado** (referência, jogo e diferença em vermelho) e um relatório: semelhança 0–100, cores que faltam, brilho, horizonte e as regiões mais diferentes (com `x%`, `y%`) |
+| `studio_structure` | Prédios, torres, muralhas, arcos e escadas por medidas, nos estilos acima |
+| `studio_terrain` `heightmap` | Relevo e materiais estimados da imagem |
+| `studio_ui` | Tela inteira a partir de **frações medidas** na imagem (posição, tamanho, cor, cantos, contorno, degradê, texto, barras) dentro de uma moldura com a proporção da referência |
+| `studio_view` `from` + `fov` | Câmera na mesma posição e abertura da imagem, para a comparação ser justa |
+
+O ciclo: **levantar** (paleta, inventário de elementos, escala, luz, câmera) → **construir em passes** (terreno, luz,
+volumes, detalhes, interface) → **comparar** com `studio_reference compare` → **corrigir a maior diferença** → repetir
+até a semelhança estabilizar (80 ou mais já é bem fiel). Os prints do jogo rodando (`studio_play` com `shot`) também
+entram na comparação, passando o arquivo em `shot`.
+
+**Como passar a imagem:** salve o arquivo na pasta do projeto ou em `.roblox-ai/references/` (PNG ou JPEG, até 25 MB) e
+diga o nome; só colar no chat não cria um arquivo que as ferramentas consigam ler. Para o `compare` use o campo `crop`
+(frações `[esquerda, topo, direita, base]`) para tirar do print os painéis do Studio (Explorer, Properties).
+
+**Limites, sem rodeios:** é **fiel, não idêntico pixel a pixel**. O plugin não cria texturas nem malhas próprias (precisaria
+enviar assets ao Roblox), então o Claude usa peças, materiais, cores, terreno, iluminação e modelos prontos da Creator Store.
+A medição de proporção a partir de uma foto única é aproximada, e o Roblox renderiza luz e sombra de um jeito próprio. A
+comparação mede cor e distribuição de claro/escuro por região; ela não "entende" objetos, quem interpreta é o Claude olhando
+o painel. Nada disso foi testado em um Studio real nesta versão (as estruturas, o terreno por grade e o `from`/`fov` são
+gerados e conferidos por testes automáticos de geometria, mas não vistos rodando).
 
 ### Testar o jogo e tirar prints
 
@@ -751,8 +814,12 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 | O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso quando o Studio perguntar. Se negou, ajuste a permissão do plugin nas configurações de plugins do Studio (o painel mostra "requisições HTTP bloqueadas" se negado) |
 | Mensagem de plugin/protocolo desatualizado | Rode `npm.cmd run build` e `npm.cmd run install-plugin`, depois reinicie o Studio ou reconecte |
 | "Desconectado: outra janela do Studio assumiu" | Só uma janela fica conectada; clique em Conectar na janela que quer usar |
+| `studio_reference` diz *"não achei a imagem"* | Salve o arquivo (PNG/JPEG) na pasta do projeto ou em `.roblox-ai/references/` e passe o nome ou o caminho completo |
+| A comparação sai ruim por causa dos painéis do Studio | Use `crop` (frações das bordas) ou esconda Explorer/Properties; deixe a câmera com `from`/`fov` iguais aos da imagem |
 | Captura de tela falha | Ligue **Capturas de tela pela IA** no Painel; no Linux instale `imagemagick` ou `gnome-screenshot` |
 | O print sai do terminal / de outra janela | Deixe o Studio aberto e **não minimizado**: o servidor o traz para a frente antes de capturar. Se ainda sair errado, atualize o plugin (`npm.cmd run install-plugin`) |
+| `studio_play start` diz *"não consegui entrar no jogo"* | Atualize o plugin (`npm.cmd run install-plugin`) e reconecte; confirme que o Studio permitiu requisições a `127.0.0.1`; sem `StudioTestService`/Play travado use `studio_run_playtest` com `explore` |
+| Durante o `studio_play` os outros comandos dizem *"sessão de jogo"* | É esperado: o Studio está dentro do Play. Encerre com `studio_play stop` (ou clique em Stop no Studio) |
 | O print mostra o jogo ainda carregando | O Play leva 6–12 s para abrir: peça `screenshots` mais tarde (ex.: `[12, 18]`); o relatório diz "antes do jogo abrir" quando isso acontece |
 | `explore` diz "o prompt não disparou" / "ação sem efeito" | Ações de jogador são experimentais: o prompt pode estar fora de alcance, desabilitado ou bloqueado por uma regra do jogo; confira o print e o Output |
 | Chat sem resposta | O Claude Code foi aberto com `npm.cmd run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio))? O terminal está aberto? Em Team/Enterprise, um admin precisa ativar channels |
@@ -797,7 +864,7 @@ src/project/store.ts     memória persistente
 src/prompts.ts           prompts novo_jogo / continuar_jogo
 plugin/                  plugin do Roblox Studio (Luau, arquivo único)
 .claude/agents/          subagentes especialistas
-.claude/commands/        /criar-jogo e /continuar-jogo (IA principal)
+.claude/commands/        /criar-jogo, /continuar-jogo e /replicar (IA principal)
 scripts/                 install-plugin.mjs, install-agents.mjs
 ```
 

@@ -95,6 +95,15 @@ export function renderMap(m: MapSample): string {
   ].join("\n");
 }
 
+/** true se o usuário ligou "Capturas de tela pela IA" (false também se não der para perguntar ao plugin). */
+export async function screenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+  try {
+    return ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
 export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
   let allowed: boolean;
@@ -122,6 +131,8 @@ export function registerViewTool(
         mode: z.enum(["screenshot", "screen", "map", "focus"]),
         target: z.string().optional(),
         position: z.array(z.number()).length(3).optional(),
+        from: z.array(z.number()).length(3).optional(),
+        fov: z.number().min(20).max(120).optional(),
         angle: z.enum(["iso", "top", "front"]).default("iso"),
         center: z.array(z.number()).length(2).optional(),
         size: z.number().min(8).max(4096).default(200),
@@ -152,12 +163,14 @@ export function registerViewTool(
           ],
         };
       }
-      const framing = { target: args.target, position: args.position, angle: args.angle };
+      const framing = { target: args.target, position: args.position, angle: args.angle, from: args.from, fov: args.fov };
       const prepared = (await bridge.call("view_prepare", {
         ...framing,
         forScreenshot: args.mode === "screenshot",
       })) as { center: number[]; distance: number };
-      const where = `câmera em ${args.target ?? JSON.stringify(args.position)} (${args.angle}, distância ${prepared.distance})`;
+      const where = args.from
+        ? `câmera em ${JSON.stringify(args.from)} olhando para ${args.target ?? JSON.stringify(args.position)}${args.fov ? ` (campo de visão ${args.fov}°)` : ""}`
+        : `câmera em ${args.target ?? JSON.stringify(args.position)} (${args.angle}, distância ${prepared.distance})`;
       if (args.mode === "focus") return text(`Câmera apontada: ${where}.`);
       try {
         const data = await capture({ focus: true });

@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { STRUCTURE_HELP } from "../structures.js";
+import { UI_HELP } from "../uiLayout.js";
 import { safe, text } from "./util.js";
 
 /**
@@ -51,6 +53,7 @@ players (1–8): com mais de 1, roda servidor local com N clientes; ctx.players 
 Servidor: ctx.player, ctx.players, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), ctx.find(caminho),
   ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(alvo), ctx.wait(s), ctx.log(...),
   ctx.mark(nome) (marca na linha do tempo), ctx.timeLeft(), ctx.errorCount(), ctx.equip(nomeDaTool?) -> bool,
+  ctx.walk(alvo, timeout?), ctx.turn(graus), ctx.look(alvo), ctx.move(direção, segundos?) -> (ok, detalhe),
   ctx.prompt(alvo) -> (disparou, motivo), ctx.act(op, dados?, timeout?) -> (ok, detalhe), ctx.report(chave, valor)
 Cliente: ctx.player, ctx.character, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminho RemoteFunction, ...),
   ctx.fire(caminho RemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log,
@@ -71,6 +74,25 @@ Exemplos:
 Retorno: resumo, verificações (✓/✗), erros agrupados do servidor e do cliente, avisos/erros do Output
 (includeOutput=true traz tudo). Requer Studio com StudioTestService; se o Play não fechar, clique em Stop.`,
 
+  play: `studio_play — jogar como um jogador, passo a passo (sessão ao vivo; o Claude vê o resultado de cada passo)
+action start: abre o Play e conecta (10–20 s); já pode mandar steps. Devolve posição, para onde a câmera aponta e o que há por perto.
+action do: executa steps (até 12) e devolve ✓/✗ por passo + estado: posição, câmera, vida, o que mudou (placar), o que há
+  por perto (distância e lado), erros novos. shot: true tira um print no fim.
+action stop: encerra o Play e devolve o relatório final (erros, Output). Sem comandos por 5 min o jogo se encerra sozinho.
+Durante a sessão o Studio fica "no jogo": comandos de edição esperam; encerre com stop antes de editar.
+steps (um texto por passo):
+  walk <alvo>|x y z [timeout]   anda com desvio de obstáculos; alvo = caminho, tag, nome ou parte do nome ("spawn" = nascimento)
+  move forward|back|left|right [s]   anda na direção da câmera por s segundos
+  turn [left|right] <graus>   vira a câmera (direita = positivo)   pitch [up|down] <graus>   inclina
+  look <alvo>|x y z   aponta a câmera   look reset   volta à câmera normal
+  jump   use [vezes] (usa a Tool; equipa a primeira se precisar)   equip [nome]
+  prompt <alvo>   aperta o ProximityPrompt (anda até ele se estiver longe)   touch <alvo>   teleport <alvo>
+  wait <s>   around [raio]   state   shot (print agora)
+Orientação: 0° = norte (-Z), 90° = leste (+X). "Por perto" diz à frente/à direita/à esquerda/atrás em relação à câmera.
+Exemplo: start; do ["look Loja","walk Loja","prompt Loja","wait 1","shot"]; do ["turn 90","move forward 3","shot"]; stop.
+Dicas: um "wait 1" antes do "shot" deixa a câmera assentar; "around 120" lista mais longe; precisa de "Capturas de tela pela IA" ligado para shot.
+Se start falhar com HttpService/ponte: use studio_run_playtest (explore) como alternativa.`,
+
   ver: `studio_view — a IA ver o lugar
 - screenshot: aponta a câmera para target (caminho) ou position [x,y,z] e devolve uma imagem da tela.
   angle: iso (padrão), top ou front; a distância vem do tamanho do alvo. A câmera volta depois.
@@ -88,6 +110,9 @@ Retorno: resumo, verificações (✓/✗), erros agrupados do servidor e do clie
 - generate: kind island|mountains|plains|lake, position [x, altura base, z] (centro), size [lado] (até 2048),
   height (altura máx.), seed. Ilha e lago já vêm com água. Materiais por altura (areia na água, rocha/neve no
   alto). Mais água depois: action block com material Water.
+- heightmap: terreno a partir de uma matriz — heights (linhas de norte para sul, colunas de oeste para leste, em studs acima de
+  position[1]; até 64x64, interpolada), materials opcional (mesma forma, nomes), size [lado] ou [x, z], waterLevel opcional.
+  Use para copiar o relevo de uma imagem de referência (estime as alturas por região; compare com studio_view map).
 Depois de gerar, confira com studio_view (map ou screenshot).`,
 
   prefabs: `studio_prefab e studio_lighting
@@ -107,6 +132,32 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
 - Recompensas em moedas usam Currency.AddBoosted: renascimento e pets multiplicam tudo sem código extra.
 - Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
   progressão = renascimento + pets. Ferramentas: Tool com @FerramentaColeta / @FerramentaLimpeza.`,
+
+  estruturas: STRUCTURE_HELP,
+
+  ui: UI_HELP,
+
+  replicar: `Replicar uma imagem de referência (cenário, construção, interface ou um jogo inteiro)
+Objetivo: chegar o mais perto possível medindo, não "a olho". Salve a imagem na pasta do projeto (ou em .roblox-ai/references) e
+use o caminho nas ferramentas. Limite honesto: sem texturas/malhas próprias (só peças, materiais, cores, terreno, luz e assets
+prontos da Creator Store); é fiel, não idêntico pixel a pixel.
+1. LEVANTAR: studio_reference analyze (paleta com %, mapa de cores em letras, horizonte). Olhe a imagem e escreva um INVENTÁRIO
+   em project_update_doc (design): elementos (nome, onde na imagem em % x/y, tamanho relativo, cor, material), tipo de luz
+   (hora do dia, sombras, neblina), câmera (altura, inclinação, campo de visão), estilo (paleta de studio_structure mais parecida).
+2. ESCALA: personagem ≈ 5 studs, porta ≈ 8, andar ≈ 11. Escolha um elemento conhecido da imagem e converta o resto por proporção.
+3. CONSTRUIR EM PASSES (do grande ao pequeno), conferindo cada um:
+   a) terreno: studio_terrain heightmap (estime alturas/materiais por região) ou generate; água com waterLevel.
+   b) luz/atmosfera: studio_lighting (preset mais perto) e depois ajuste Brightness, ClockTime, Ambient, Atmosphere, Bloom por cor.
+   c) volumes: studio_structure (prédios, torres, muralhas, arcos, escadas) e studio_prefab (árvores, pedras, cercas); posições
+      por proporção da imagem; studio_clone_instance para repetir.
+   d) detalhes e props: studio_build/studio_batch; modelos prontos com studio_asset (search); cores exatas por "#RRGGBB".
+   e) interface: studio_ui (frações medidas na imagem, refSize = pixels dela).
+4. COMPARAR: coloque a câmera igual à da imagem — studio_view screenshot com target/position, from [x,y,z] (posição da câmera) e
+   fov — e rode studio_reference compare (crop [esq,topo,dir,base] em frações tira painéis do Studio do print). Para UI/jogo
+   rodando use studio_play (shot) e passe o arquivo em shot. Leia o relatório: cores que faltam, brilho, horizonte, regiões mais
+   diferentes (x%,y%) — corrija a MAIOR diferença primeiro, rode de novo. Pare quando a semelhança estabilizar (≥ 80 já é bem fiel)
+   ou depois de ~5 voltas; avise o que não deu para igualar (texturas, malhas).
+5. Registre em project_update_doc (world/ui) os caminhos criados e o que ficou diferente.`,
 
   sync: `Scripts no disco (studio-src/ ou RAGB_SCRIPTS_DIR)
 - Script -> Nome.server.luau, LocalScript -> Nome.client.luau, ModuleScript -> Nome.luau; pastas = hierarquia.

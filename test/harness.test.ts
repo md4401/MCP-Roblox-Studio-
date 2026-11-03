@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { HARNESS_OPS } from "../src/play.js";
 import { loadHarness, wrapChecks } from "../src/harness.js";
 import { HELP_TOPICS } from "../src/tools/help.js";
 
@@ -88,6 +89,29 @@ describe("harness do playtest", () => {
     for (const tag of ["Checkpoint", "ObjetivoMissao", "PontoDeVenda", "Coletavel", "Recurso", "OvoPet", "NPCDialogo", "SpawnRoubo", "Inimigo"]) {
       expect(harness.explore, tag).toContain(tag);
     }
+  });
+
+
+  it("studio_play: os passos do servidor MCP, o Runner, o Reporter, as rotas e os argumentos do plugin combinam", () => {
+    // Todo passo que o servidor envia (HARNESS_OPS) tem um tratador em ops.<nome> no Runner.
+    for (const op of HARNESS_OPS) expect(harness.server, `Runner ops.${op}`).toMatch(new RegExp(`ops\\.${op} = function`));
+    // O Runner só pede ao cliente ações que existem no Reporter (andar, câmera, estado…).
+    const asked = new Set([...harness.server.matchAll(/ctx\.act\("([a-z]+)"/g)].map((m) => m[1]));
+    for (const op of ["walk", "move", "turn", "pitch", "look", "state"]) asked.add(op);
+    for (const op of asked) expect(harness.client, `ação ${op}`).toMatch(new RegExp(`function actions\\.${op}\\(`));
+    // Rotas da ponte e argumentos entregues pelo plugin.
+    expect(harness.server).toContain('"http://127.0.0.1:%d/play"');
+    for (const route of ["/hello", "/poll", "/result"]) expect(harness.server, route).toContain(`"${route}"`);
+    for (const key of ["interactive", "token", "port", "idleSeconds"]) {
+      expect(plugin, `plugin: ${key}`).toContain(`${key} = `);
+      expect(harness.server, `Runner: args.${key}`).toContain(`args.${key}`);
+    }
+    // O Play precisa de HttpService ligado: o plugin liga antes e restaura depois.
+    expect(plugin).toContain("HttpEnabled");
+    // ctx.walk/turn/look/move documentados no playtest existem.
+    const server = ctxMembers(harness.server);
+    for (const name of ["walk", "turn", "look", "move"]) expect(server, `ctx.${name}`).toContain(name);
+    expect(HELP_TOPICS.play).toContain("studio_play");
   });
 
   it("embrulha as verificações como módulo que devolve function(ctx)", () => {
