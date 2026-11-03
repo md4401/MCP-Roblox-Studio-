@@ -86,11 +86,12 @@ export function registerPlayTool(server: McpServer, bridge: StudioBridge, captur
     "studio_play",
     {
       title: "Jogar o jogo",
-      description: "Joga como jogador, passo a passo: start, do (steps como 'walk Loja', 'turn 90', 'shot'), stop. studio_help play.",
+      description:
+        "Joga o jogo como um jogador de verdade, numa sessão ao vivo dentro do modo Play. action start: abre o Play e conecta (10–20 s) e devolve posição, câmera e o que há por perto. action do: executa até 12 passos em texto (walk Loja, move forward 2, turn right 90, pitch up 20, look Loja, jump, use, equip, prompt Vendedor, touch, teleport, wait 1, around 120, state, shot) e devolve ✓/✗ por passo + estado (posição, câmera, vida, placar, erros novos); shot tira um print da janela do Studio. action stop: encerra e devolve o relatório final (erros e Output). Durante a sessão os comandos de edição ficam bloqueados. Precisa de 'Capturas de tela pela IA' ligado para os prints. Detalhes e exemplos: studio_help play.",
       inputSchema: {
-        action: z.enum(["start", "do", "stop"]),
-        steps: z.array(z.string()).max(12).optional(),
-        shot: z.boolean().default(false),
+        action: z.enum(["start", "do", "stop"]).describe("start abre o Play; do executa passos; stop encerra e devolve o relatório"),
+        steps: z.array(z.string()).max(12).optional().describe('passos em texto, ex.: ["look Loja", "walk Loja", "prompt Loja", "wait 1", "shot"]'),
+        shot: z.boolean().default(false).describe("tira um print da tela no fim dos passos"),
       },
     },
     safe(async ({ action, steps: lines, shot }): Promise<CallToolResult> => {

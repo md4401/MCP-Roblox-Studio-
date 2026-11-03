@@ -126,7 +126,8 @@ export function registerViewTool(
   server.registerTool(
     "studio_view",
     {
-      description: "Ver o lugar: screenshot (câmera), screen (tela atual), map (texto) ou focus. studio_help ver.",
+      description:
+        "A IA vê o lugar. screenshot: aponta a câmera para um target (caminho) ou position e devolve uma imagem (angle iso/top/front; ou from = posição exata da câmera + fov, para reproduzir o ponto de vista de uma imagem); a câmera volta depois. screen: captura a janela do Studio como está agora, sem mexer na câmera. map: planta vista de cima em texto (materiais e alturas), sem precisar de permissão. focus: só aponta a câmera. Imagens exigem 'Capturas de tela pela IA' ligado. Detalhes: studio_help ver.",
       inputSchema: {
         mode: z.enum(["screenshot", "screen", "map", "focus"]),
         target: z.string().optional(),

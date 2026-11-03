@@ -137,6 +137,55 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
 
   ui: UI_HELP,
 
+  design: `Direção de arte: melhorar o design do mapa e da interface (use com /melhorar-design)
+Regra de ouro: olhe antes de mexer e olhe depois de cada mudança (studio_view screenshot/screen, map, studio_play shot).
+Critique em ordem de impacto e corrija um problema por vez, comparando antes e depois.
+
+MAPA — checklist (do que mais muda o visual para o que menos muda):
+1. Luz e atmosfera: preset de studio_lighting que combine com o clima (entardecer e neblina costumam melhorar tudo); depois
+   ClockTime/Brightness/ExposureCompensation, Ambient/OutdoorAmbient, Atmosphere (Density 0.25–0.4, Haze), Bloom discreto
+   (Intensity 0.3–0.6), ColorCorrection leve, Sky. Sombras longas e luz quente dão profundidade; tudo claro e chapado parece vazio.
+2. Relevo: terreno plano é o maior vício. studio_terrain generate (mountains/island) ou heightmap; vales, colinas, água; materiais
+   por altura (areia perto da água, rocha e neve no alto) e Grass/Ground/Mud variando em manchas (paint).
+3. Composição: um ponto focal por vista (castelo, árvore grande, fonte), caminhos que guiam o olhar, primeiro/segundo/terceiro plano,
+   silhueta reconhecível ao longe. Evite tudo no mesmo nível e espaçado igual.
+4. Escala: personagem ≈ 5 studs; porta ≥ 8 de altura; corredores ≥ 6; andar ≈ 11; árvore ≈ 8–16; torre ≥ 30. Escala errada
+   é o que mais denuncia "mapa de iniciante".
+5. Paleta: 3–4 cores dominantes + 1 de destaque; materiais coerentes (um estilo por área: studio_structure style). Evite
+   Plastic puro e cores saturadas demais; varie o tom da mesma cor entre peças (±5–10% de brilho).
+6. Variação e repetição: nunca a mesma árvore/pedra cem vezes igual: studio_prefab com count e seed varia tamanho e giro; misture
+   2–3 tipos; agrupe em bosques com clareiras em vez de espalhar uniforme.
+7. Densidade de detalhes: onde o jogador passa tem props (caixotes, bancos, postes, cercas, vegetação rasteira, pedras pequenas);
+   áreas vazias grandes pedem um motivo (praça) ou desaparecem (relevo/névoa).
+8. Gameplay legível: pontos de interesse visíveis, spawns e checkpoints destacados, caminhos largos o bastante, nada que prenda
+   o personagem (confira studio_play: ande pelos caminhos principais).
+9. Desempenho: poucas peças grandes em vez de milhares pequenas; decoração sem colisão (CanCollide/CanTouch/CanQuery = false),
+   Anchored; conferir com studio_summarize_place perf: true.
+
+INTERFACE (GUI) — checklist:
+1. Hierarquia: o mais importante é maior, mais contrastado e fica no lugar natural (vida e moedas no topo, ações embaixo, menus no
+   centro). Um destaque por tela.
+2. Contraste e legibilidade: texto claro sobre fundo escuro (ou o contrário) com razão alta; tamanho ≥ 14 (títulos 20–28); fonte
+   consistente (GothamBold para títulos, Gotham para corpo); nunca texto sobre imagem colorida sem contorno (UIStroke) ou sombra.
+3. Paleta: 3–4 cores, uma de ação (verde/azul), uma de perigo (vermelho), neutros escuros; degradê sutil (UIGradient) e cantos
+   arredondados (UICorner 8–16) dão acabamento; contorno fino (UIStroke 1–3).
+4. Espaçamento e alinhamento: margens iguais (UIPadding), grades e listas com UIListLayout/UIGridLayout, nada colado na borda;
+   múltiplos de 4/8 px; elementos relacionados agrupados.
+5. Escala e dispositivos: UDim2 em escala + AnchorPoint; UIAspectRatioConstraint e UITextSizeConstraint; botão ≥ 44 px de toque;
+   nada importante nos cantos superiores (barra do Roblox) nem sob o polegar no celular.
+6. Feedback: hover/clique (TweenService curto, 0,1–0,25 s), estados desabilitados, números que sobem com animação, mensagens de
+   erro claras. A UI só exibe e pede; quem decide é o servidor.
+7. Consistência: mesmos botões, cores, cantos e espaçamentos em todas as telas; ícones do mesmo estilo; títulos no mesmo lugar.
+8. Conferência: studio_view screen ou studio_play shot (com a tela aberta); em tela pequena e grande; texto cortado, sobreposição
+   e botões fora da tela são defeitos a corrigir.
+
+ESTILOS (studio_structure style): medieval (pedra cinza, telhado vermelho-escuro), rustico (madeira), moderno (concreto claro e
+vidro), cartoon (cores vivas e lisas), scifi (metal e neon ciano), deserto (arenito). Escolha um por área e mantenha.
+
+Ciclo recomendado: 1) snapshot (studio_history) 2) prints do estado atual 3) crítica com os 5 maiores problemas 4) corrigir um
+por vez, com print depois de cada correção 5) repetir até o ganho acabar (~4 voltas) 6) entregar antes/depois e o que ficou de fora.
+Limite: sem texturas nem malhas próprias; o acabamento vem de luz, cor, escala, variação e modelos prontos (studio_asset).`,
+
   replicar: `Replicar uma imagem de referência (cenário, construção, interface ou um jogo inteiro)
 Objetivo: chegar o mais perto possível medindo, não "a olho". Salve a imagem na pasta do projeto (ou em .roblox-ai/references) e
 use o caminho nas ferramentas. Limite honesto: sem texturas/malhas próprias (só peças, materiais, cores, terreno, luz e assets

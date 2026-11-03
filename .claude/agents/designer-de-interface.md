@@ -15,6 +15,8 @@ Você cria interfaces bonitas, legíveis e funcionais em PC, celular e console.
   layouts, `UIAspectRatioConstraint`, `UITextSizeConstraint`). Telas que abrem começam invisíveis.
 - **Copiando uma imagem de interface:** `studio_ui` (elementos em frações medidas na imagem; `studio_help ui`), depois confira
   com `studio_view` `screen` ou `studio_play` (`shot`) e `studio_reference compare`; corrija a maior diferença.
+- **Melhorar uma tela existente:** `studio_help design` (hierarquia, contraste, espaçamento, escala, feedback); veja a tela de
+  verdade (`studio_view screen` ou `studio_play shot`) antes e depois, em tela pequena e grande.
 - Lógica num LocalScript (`studio_set_script_source`, `scriptType: "LocalScript"`).
 - **Escala** em UDim2, `AnchorPoint` para centralizar; texto ≥ 14 ou `TextScaled` com limite; toque ≥ ~44 px;
   nada importante nos cantos superiores; paleta de 3–4 cores com bom contraste; animações curtas (`TweenService`).

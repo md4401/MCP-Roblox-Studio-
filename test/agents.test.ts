@@ -6,6 +6,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { StudioBridge } from "../src/bridge/server.js";
 import { ProjectStore, ROLES } from "../src/project/store.js";
 import { createMcpServer } from "../src/server.js";
+import { HELP_TOPICS } from "../src/tools/help.js";
+import { WORKFLOW } from "../src/prompts.js";
 
 const root = join(import.meta.dirname, "..", ".claude");
 
@@ -90,12 +92,30 @@ describe("subagentes e comandos do Claude Code", () => {
   });
 
   it("os comandos de coordenação citam todos os subagentes", () => {
-    expect(commands.map((c) => c.file).sort()).toEqual(["continuar-jogo.md", "criar-jogo.md", "replicar.md"]);
+    expect(commands.map((c) => c.file).sort()).toEqual(["continuar-jogo.md", "criar-jogo.md", "melhorar-design.md", "replicar.md"]);
     for (const c of commands) {
       expect(c.meta.description).toBeTruthy();
       expect(c.body).toContain("$ARGUMENTS");
-      const needed = c.file === "replicar.md" ? ["construtor-de-mundos", "designer-de-interface"] : Object.values(ROLE_AGENT);
+      const needed = c.file === "replicar.md" || c.file === "melhorar-design.md" ? ["construtor-de-mundos", "designer-de-interface"] : Object.values(ROLE_AGENT);
       for (const agent of needed) expect(c.body, c.file).toContain(agent);
     }
+  });
+
+  it("os tópicos de ajuda citados pelos comandos e agentes existem, e o design tem o checklist", () => {
+    for (const f of [...agents, ...commands]) {
+      for (const [, topic] of f.body.matchAll(/studio_help`? `?([a-zç]+)`?/g)) {
+        if (["design", "replicar", "estruturas", "ui", "terreno", "prefabs", "play", "playtest", "ver"].includes(topic)) {
+          expect(Object.keys(HELP_TOPICS), `${f.file}: tópico ${topic}`).toContain(topic);
+        }
+      }
+    }
+    const design = commands.find((c) => c.file === "melhorar-design.md")!;
+    expect(design.body).toContain("studio_help");
+    expect(design.body).toContain("design");
+    for (const word of ["Luz e atmosfera", "Relevo", "Composição", "Escala", "Paleta", "Hierarquia", "Contraste", "Espaçamento"]) {
+      expect(HELP_TOPICS.design, word).toContain(word);
+    }
+    expect(WORKFLOW).toContain("/melhorar-design");
+    expect(WORKFLOW).toContain("NÃO é uma preocupação");
   });
 });

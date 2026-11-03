@@ -14,7 +14,8 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
   server.registerTool(
     "studio_terrain",
     {
-      description: "Terreno: forma, clear, paint ou generate (studio_help terreno).",
+      description:
+        "Terreno do Roblox (um Ctrl+Z por chamada). block/ball/cylinder/wedge preenchem uma forma com um material; clear apaga uma região; paint troca um material por outro; generate cria ilha, montanhas, planície ou lago com relevo por semente, materiais por altura e água; heightmap monta o relevo a partir de uma matriz de alturas (e materiais) estimada de uma imagem. Formatos e exemplos: studio_help terreno.",
       inputSchema: {
         action: z.enum(["block", "ball", "cylinder", "wedge", "clear", "paint", "generate", "heightmap"]),
         material: z.string().optional(),
@@ -44,7 +45,8 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
   server.registerTool(
     "studio_lighting",
     {
-      description: "Aplica um preset de iluminação (Lighting, Atmosphere, cor e bloom). Sem preset: lista.",
+      description:
+        "Aplica um preset de iluminação e atmosfera (Lighting, Atmosphere, cores, bloom, neblina): dia, entardecer, noite, nublado, neblina ou neon. Sem preset: lista os disponíveis com a descrição. A luz é o que mais muda o visual de um mapa; depois do preset, ajuste os detalhes com studio_set_properties.",
       inputSchema: { preset: z.string().optional() },
     },
     safe(async ({ preset }) => {
@@ -64,7 +66,8 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
   server.registerTool(
     "studio_prefab",
     {
-      description: "Objetos prontos (N espalhados) no chão. Sem name: lista (studio_help prefabs).",
+      description:
+        "Objetos de cenário prontos gerados pelo servidor (árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre), sempre assentados no chão. count + radius espalham N com variação de tamanho e giro numa área; seed repete o resultado. Sem name: lista os objetos. Detalhes: studio_help prefabs.",
       inputSchema: {
         name: z.string().optional(),
         position: vec3.default([0, 0, 0]),
@@ -97,7 +100,8 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
   server.registerTool(
     "studio_structure",
     {
-      description: "Prédio/torre/muralha/arco/escada com janelas e porta reais. Sem kind: lista. studio_help estruturas.",
+      description:
+        "Estruturas paramétricas por medidas: building (andares, janelas, porta de verdade, telhado), tower, wall, arch e stairs, em 6 estilos (medieval, rustico, moderno, cartoon, scifi, deserto). As paredes são montadas ao redor das aberturas, então dá para entrar. position [x,y,z] é o pé; y = 0 assenta no chão. Sem kind: lista tipos e estilos. Medidas de cada tipo: studio_help estruturas.",
       inputSchema: {
         kind: z.enum(STRUCTURE_KINDS).optional(),
         style: z.string().default("medieval"),
