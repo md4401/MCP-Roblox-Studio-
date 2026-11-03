@@ -1,0 +1,119 @@
+import { existsSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import type { StudioBridge } from "../bridge/server.js";
+import { formatBuild, type BuildResult } from "./format.js";
+import { parseElements, uiNodes } from "../uiLayout.js";
+import { analyze, compareImages, cropFractions, decodeImage, formatAnalysis, type Raster } from "../imageCompare.js";
+import { saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
+import { safe } from "./util.js";
+import { ensureScreenshotsAllowed } from "./view.js";
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg"]);
+
+/**
+ * Acha o arquivo de imagem: caminho absoluto, relativo à pasta do projeto ou só o nome
+ * (procura em .roblox-ai/references e .roblox-ai/screenshots).
+ */
+export function resolveImagePath(input: string, storeDir: string): string {
+  const root = dirname(storeDir);
+  const candidates = isAbsolute(input)
+    ? [input]
+    : [resolve(root, input), join(storeDir, "references", input), join(storeDir, "screenshots", input), resolve(input)];
+  const found = candidates.find((p) => existsSync(p));
+  if (!found) {
+    throw new Error(
+      `não achei a imagem "${input}". Salve a referência na pasta do projeto ou em ${join(storeDir, "references")} e passe o caminho completo.`,
+    );
+  }
+  if (!IMAGE_EXTENSIONS.has(extname(found).toLowerCase())) throw new Error("só PNG ou JPEG (.png, .jpg, .jpeg)");
+  return found;
+}
+
+async function loadImage(path: string): Promise<Raster> {
+  const info = await stat(path);
+  if (!info.isFile()) throw new Error(`${path} não é um arquivo`);
+  if (info.size > MAX_FILE_BYTES) throw new Error("imagem grande demais (máximo 25 MB)");
+  return decodeImage(await readFile(path));
+}
+
+const crop4 = z.array(z.number().min(0).max(0.9)).length(4);
+
+export function registerReferenceTool(
+  server: McpServer,
+  bridge: StudioBridge,
+  storeDir: string,
+  capture: CaptureFn = takeScreenshot,
+): void {
+  server.registerTool(
+    "studio_reference",
+    {
+      description: "Imagem de referência: analyze (paleta) e compare (jogo × referência). studio_help replicar.",
+      inputSchema: {
+        action: z.enum(["analyze", "compare"]),
+        image: z.string(),
+        shot: z.string().optional(),
+        crop: crop4.optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    safe(async ({ action, image, shot, crop }): Promise<CallToolResult> => {
+      const refPath = resolveImagePath(image, storeDir);
+      const ref = await loadImage(refPath);
+
+      if (action === "analyze") {
+        return { content: [{ type: "text", text: formatAnalysis(analyze(ref)) }] };
+      }
+
+      let got: Raster;
+      let source: string;
+      if (shot) {
+        const shotPath = resolveImagePath(shot, storeDir);
+        got = await loadImage(shotPath);
+        source = shotPath;
+      } else {
+        await ensureScreenshotsAllowed(bridge);
+        got = decodeImage(Buffer.from(await capture({ focus: true }), "base64"));
+        source = "captura agora da janela do Studio";
+      }
+      if (crop) got = cropFractions(got, crop as [number, number, number, number]);
+
+      const result = compareImages(ref, got);
+      const file = await saveScreenshot(join(storeDir, "screenshots"), "comparacao", result.sideBySide.toString("base64"));
+      return {
+        content: [
+          { type: "image", data: result.sideBySide.toString("base64"), mimeType: "image/png" },
+          {
+            type: "text",
+            text:
+              `Comparação (esquerda: referência, meio: jogo, direita: diferença em vermelho). Jogo: ${source}${crop ? `, recortado ${JSON.stringify(crop)}` : ""}.\n` +
+              `${result.report}\nArquivo: ${file}`,
+          },
+        ],
+      };
+    }),
+  );
+}
+
+export function registerUiTool(server: McpServer, bridge: StudioBridge): void {
+  server.registerTool(
+    "studio_ui",
+    {
+      description: "ScreenGui a partir de medidas (frações) de uma imagem. studio_help ui.",
+      inputSchema: {
+        name: z.string().default("HUD"),
+        refSize: z.array(z.number().positive()).length(2),
+        elements: z.array(z.record(z.string(), z.unknown())).min(1).max(60),
+      },
+    },
+    safe(async ({ name, refSize, elements }) => {
+      const nodes = uiNodes({ name, refSize: refSize as [number, number], elements: parseElements(elements) });
+      const built = (await bridge.call("build", { parent: "StarterGui", nodes, replaceExisting: true }, 60_000)) as BuildResult;
+      return { content: [{ type: "text", text: formatBuild(built, false) }] };
+    }),
+  );
+}

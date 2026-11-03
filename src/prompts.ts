@@ -11,7 +11,8 @@ corrigir -> task_update e documentos. Servidor sempre autoritativo; nunca confie
 
 Economia de tokens (sem perder qualidade):
 - Jogo de gênero comum? project_from_template. Sistema comum? kit_list e studio_install_kit, não do zero.
-- Confira com studio_view; teste com studio_run_playtest (explore, screenshots) ou jogue com studio_play (andar, virar, prints); studio_history snapshot antes de mudanças grandes.
+- Confira com studio_view; teste com studio_run_playtest ou studio_play; studio_history snapshot antes de mudanças grandes.
+- Copiar uma imagem de referência: studio_help replicar.
 - Várias mudanças: studio_build ou studio_batch numa chamada, não várias pequenas.
 - Código: studio_search_scripts e leitura por intervalo de linhas; studio_edit_script para mudar trechos;
   trabalho grande: studio_pull_scripts + ferramentas de arquivo + studio_push_scripts.

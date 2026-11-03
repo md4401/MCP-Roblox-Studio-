@@ -2,6 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { StudioBridge } from "../bridge/server.js";
 import { PREFABS, prefabNodes } from "../prefabs.js";
+import { PALETTES } from "../presets/palettes.js";
+import { ROOFS, SIDES, STRUCTURE_KINDS, structureNodes, type StructureRequest } from "../structures.js";
 import { LIGHTING_PRESETS, lightingOps } from "../presets/lighting.js";
 import { formatBuild, type BuildResult } from "./format.js";
 import { json, safe, text } from "./util.js";
@@ -14,7 +16,7 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
     {
       description: "Terreno: forma, clear, paint ou generate (studio_help terreno).",
       inputSchema: {
-        action: z.enum(["block", "ball", "cylinder", "wedge", "clear", "paint", "generate"]),
+        action: z.enum(["block", "ball", "cylinder", "wedge", "clear", "paint", "generate", "heightmap"]),
         material: z.string().optional(),
         from: z.string().optional(),
         position: vec3.optional(),
@@ -22,13 +24,17 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
         kind: z.enum(["island", "mountains", "plains", "lake"]).optional(),
         height: z.number().optional(),
         seed: z.number().int().optional(),
+        heights: z.array(z.array(z.number())).max(64).optional(),
+        materials: z.array(z.array(z.string())).max(64).optional(),
+        waterLevel: z.number().optional(),
       },
     },
     safe(async (args) => {
+      if (args.action === "heightmap" && !args.heights?.length) throw new Error("heightmap pede heights (matriz de alturas, linha 0 = norte)");
       const r = (await bridge.call("terrain", args, 180_000)) as Record<string, unknown>;
-      if (args.action !== "generate") return json(r);
+      if (args.action !== "generate" && args.action !== "heightmap") return json(r);
       return text(
-        `Terreno ${String(r.kind)}: ${String(r.columns)} colunas de ${String(r.step)} studs, altura ${String(r.minHeight)} a ${String(r.maxHeight)}` +
+        `Terreno ${String(r.kind ?? "mapa de alturas")}: ${String(r.columns)} colunas de ${String(r.step)} studs, altura ${String(r.minHeight)} a ${String(r.maxHeight)}` +
           (r.waterLevel !== undefined ? `, água em ${String(r.waterLevel)}` : "") +
           ". Confira com studio_view.",
       );
@@ -83,6 +89,44 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
           moved: number;
         };
         snapped = `\nAssentados no chão: ${r.moved}/${modelNames.length}.`;
+      }
+      return text(formatBuild(built, false) + snapped);
+    }),
+  );
+
+  server.registerTool(
+    "studio_structure",
+    {
+      description: "Prédio/torre/muralha/arco/escada com janelas e porta reais. Sem kind: lista. studio_help estruturas.",
+      inputSchema: {
+        kind: z.enum(STRUCTURE_KINDS).optional(),
+        style: z.string().default("medieval"),
+        position: vec3.default([0, 0, 0]),
+        parent: z.string().default("Workspace"),
+        size: z.array(z.number().positive()).min(1).max(3).optional(),
+        floors: z.number().int().min(1).max(12).optional(),
+        roof: z.string().optional(),
+        windows: z.number().int().min(0).max(12).optional(),
+        door: z.string().optional(),
+        color: z.string().optional(),
+        rotation: z.number().optional(),
+        name: z.string().optional(),
+      },
+    },
+    safe(async ({ kind, parent, ...req }) => {
+      if (!kind) {
+        return text(
+          `Tipos: ${STRUCTURE_KINDS.join(", ")}. Estilos: ${Object.entries(PALETTES).map(([n, p]) => `${n} (${p.description})`).join("; ")}.`,
+        );
+      }
+      if (req.roof && !(ROOFS as readonly string[]).includes(req.roof)) throw new Error(`roof inválido (${ROOFS.join(", ")})`);
+      if (req.door && !(SIDES as readonly string[]).includes(req.door)) throw new Error(`door inválido (${SIDES.join(", ")})`);
+      const { nodes, modelName, groundSnap } = structureNodes({ kind, ...req, position: req.position as [number, number, number] } as StructureRequest);
+      const built = (await bridge.call("build", { parent, nodes }, 120_000)) as BuildResult;
+      let snapped = "";
+      if (groundSnap) {
+        const r = (await bridge.call("snap_to_ground", { paths: [`${parent}/${modelName}`] }, 30_000)) as { moved: number };
+        snapped = r.moved ? "\nAssentado no chão." : "\nNão achei chão embaixo (fica na altura 0).";
       }
       return text(formatBuild(built, false) + snapped);
     }),

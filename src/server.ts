@@ -9,6 +9,7 @@ import { slimToolList } from "./slim.js";
 import { registerHelpTool } from "./tools/help.js";
 import { registerHistoryTool } from "./tools/history.js";
 import { registerChatTool } from "./tools/chat.js";
+import { registerReferenceTool, registerUiTool } from "./tools/reference.js";
 import { registerPlayTool } from "./tools/play.js";
 import { registerKitTools } from "./tools/kits.js";
 import { registerProjectTools } from "./tools/project.js";
@@ -49,6 +50,8 @@ export function createMcpServer(
   registerTemplateTool(server, bridge, store, opts.kitsDir);
   registerChatTool(server, chat);
   registerPlayTool(server, bridge, opts.captureScreen, join(store.dir, "screenshots"));
+  registerReferenceTool(server, bridge, store.dir, opts.captureScreen);
+  registerUiTool(server, bridge);
   registerHelpTool(server);
   registerPrompts(server);
   slimToolList(server);

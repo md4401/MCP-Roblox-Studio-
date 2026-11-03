@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { STRUCTURE_HELP } from "../structures.js";
+import { UI_HELP } from "../uiLayout.js";
 import { safe, text } from "./util.js";
 
 /**
@@ -108,6 +110,9 @@ Se start falhar com HttpService/ponte: use studio_run_playtest (explore) como al
 - generate: kind island|mountains|plains|lake, position [x, altura base, z] (centro), size [lado] (até 2048),
   height (altura máx.), seed. Ilha e lago já vêm com água. Materiais por altura (areia na água, rocha/neve no
   alto). Mais água depois: action block com material Water.
+- heightmap: terreno a partir de uma matriz — heights (linhas de norte para sul, colunas de oeste para leste, em studs acima de
+  position[1]; até 64x64, interpolada), materials opcional (mesma forma, nomes), size [lado] ou [x, z], waterLevel opcional.
+  Use para copiar o relevo de uma imagem de referência (estime as alturas por região; compare com studio_view map).
 Depois de gerar, confira com studio_view (map ou screenshot).`,
 
   prefabs: `studio_prefab e studio_lighting
@@ -127,6 +132,32 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
 - Recompensas em moedas usam Currency.AddBoosted: renascimento e pets multiplicam tudo sem código extra.
 - Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
   progressão = renascimento + pets. Ferramentas: Tool com @FerramentaColeta / @FerramentaLimpeza.`,
+
+  estruturas: STRUCTURE_HELP,
+
+  ui: UI_HELP,
+
+  replicar: `Replicar uma imagem de referência (cenário, construção, interface ou um jogo inteiro)
+Objetivo: chegar o mais perto possível medindo, não "a olho". Salve a imagem na pasta do projeto (ou em .roblox-ai/references) e
+use o caminho nas ferramentas. Limite honesto: sem texturas/malhas próprias (só peças, materiais, cores, terreno, luz e assets
+prontos da Creator Store); é fiel, não idêntico pixel a pixel.
+1. LEVANTAR: studio_reference analyze (paleta com %, mapa de cores em letras, horizonte). Olhe a imagem e escreva um INVENTÁRIO
+   em project_update_doc (design): elementos (nome, onde na imagem em % x/y, tamanho relativo, cor, material), tipo de luz
+   (hora do dia, sombras, neblina), câmera (altura, inclinação, campo de visão), estilo (paleta de studio_structure mais parecida).
+2. ESCALA: personagem ≈ 5 studs, porta ≈ 8, andar ≈ 11. Escolha um elemento conhecido da imagem e converta o resto por proporção.
+3. CONSTRUIR EM PASSES (do grande ao pequeno), conferindo cada um:
+   a) terreno: studio_terrain heightmap (estime alturas/materiais por região) ou generate; água com waterLevel.
+   b) luz/atmosfera: studio_lighting (preset mais perto) e depois ajuste Brightness, ClockTime, Ambient, Atmosphere, Bloom por cor.
+   c) volumes: studio_structure (prédios, torres, muralhas, arcos, escadas) e studio_prefab (árvores, pedras, cercas); posições
+      por proporção da imagem; studio_clone_instance para repetir.
+   d) detalhes e props: studio_build/studio_batch; modelos prontos com studio_asset (search); cores exatas por "#RRGGBB".
+   e) interface: studio_ui (frações medidas na imagem, refSize = pixels dela).
+4. COMPARAR: coloque a câmera igual à da imagem — studio_view screenshot com target/position, from [x,y,z] (posição da câmera) e
+   fov — e rode studio_reference compare (crop [esq,topo,dir,base] em frações tira painéis do Studio do print). Para UI/jogo
+   rodando use studio_play (shot) e passe o arquivo em shot. Leia o relatório: cores que faltam, brilho, horizonte, regiões mais
+   diferentes (x%,y%) — corrija a MAIOR diferença primeiro, rode de novo. Pare quando a semelhança estabilizar (≥ 80 já é bem fiel)
+   ou depois de ~5 voltas; avise o que não deu para igualar (texturas, malhas).
+5. Registre em project_update_doc (world/ui) os caminhos criados e o que ficou diferente.`,
 
   sync: `Scripts no disco (studio-src/ ou RAGB_SCRIPTS_DIR)
 - Script -> Nome.server.luau, LocalScript -> Nome.client.luau, ModuleScript -> Nome.luau; pastas = hierarquia.

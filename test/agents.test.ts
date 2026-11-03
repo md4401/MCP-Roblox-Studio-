@@ -90,11 +90,12 @@ describe("subagentes e comandos do Claude Code", () => {
   });
 
   it("os comandos de coordenação citam todos os subagentes", () => {
-    expect(commands.map((c) => c.file).sort()).toEqual(["continuar-jogo.md", "criar-jogo.md"]);
+    expect(commands.map((c) => c.file).sort()).toEqual(["continuar-jogo.md", "criar-jogo.md", "replicar.md"]);
     for (const c of commands) {
       expect(c.meta.description).toBeTruthy();
       expect(c.body).toContain("$ARGUMENTS");
-      for (const agent of Object.values(ROLE_AGENT)) expect(c.body, c.file).toContain(agent);
+      const needed = c.file === "replicar.md" ? ["construtor-de-mundos", "designer-de-interface"] : Object.values(ROLE_AGENT);
+      for (const agent of needed) expect(c.body, c.file).toContain(agent);
     }
   });
 });
