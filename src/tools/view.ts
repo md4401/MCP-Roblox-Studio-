@@ -95,6 +95,15 @@ export function renderMap(m: MapSample): string {
   ].join("\n");
 }
 
+/** true se o usuário ligou "Capturas de tela pela IA" (false também se não der para perguntar ao plugin). */
+export async function screenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+  try {
+    return ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
 export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
   let allowed: boolean;

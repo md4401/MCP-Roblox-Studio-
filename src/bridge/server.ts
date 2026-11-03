@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import { PlayChannel } from "./play.js";
 import {
   DEFAULT_PORT,
   PROTOCOL_VERSION,
@@ -75,6 +76,8 @@ export class StudioBridge {
   startError: string | null = null;
   /** Quem recebe as mensagens do painel de chat (definido pelo ChatChannel). */
   onChat: ChatHandler | null = null;
+  /** Canal ao vivo com o jogo em execução (studio_play). */
+  readonly play: PlayChannel;
 
   constructor(opts: BridgeOptions = {}) {
     this.host = opts.host ?? "127.0.0.1";
@@ -84,6 +87,7 @@ export class StudioBridge {
     this.defaultCallTimeoutMs = opts.defaultCallTimeoutMs ?? 30_000;
     this.maxBodyBytes = opts.maxBodyBytes ?? 20 * 1024 * 1024;
     this.log = opts.log ?? (() => {});
+    this.play = new PlayChannel(Math.min(this.pollTimeoutMs, 12_000), 1024 * 1024);
   }
 
   get port(): number {
@@ -142,6 +146,7 @@ export class StudioBridge {
   }
 
   async stop(): Promise<void> {
+    this.play.close("Ponte encerrada.");
     for (const w of this.waiters) {
       clearTimeout(w.timer);
       if (!w.res.writableEnded && !w.res.destroyed) w.res.writeHead(204).end();
@@ -165,6 +170,12 @@ export class StudioBridge {
   /** Envia um comando ao plugin e espera o resultado. */
   call<T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     if (this.startError) return Promise.reject(new BridgeError(this.startError));
+    // Durante uma sessão de jogo (studio_play) o plugin está ocupado dentro do run_playtest: um comando novo ficaria preso.
+    if (this.play.active && type !== "run_playtest") {
+      return Promise.reject(
+        new BridgeError("O Studio está dentro de uma sessão de jogo (studio_play): encerre com studio_play stop para voltar a editar."),
+      );
+    }
     if (!this.isConnected()) {
       return Promise.reject(
         new BridgeError(
@@ -251,6 +262,8 @@ export class StudioBridge {
 
     const url = new URL(req.url ?? "/", "http://localhost");
     const route = `${req.method} ${url.pathname}`;
+
+    if (await this.play.handle(route, url, req, res, readJson)) return;
 
     switch (route) {
       case "GET /health":

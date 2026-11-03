@@ -51,6 +51,7 @@ players (1–8): com mais de 1, roda servidor local com N clientes; ctx.players 
 Servidor: ctx.player, ctx.players, ctx.character, ctx.humanoid, ctx.check(nome, condição, detalhe?), ctx.find(caminho),
   ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(alvo), ctx.wait(s), ctx.log(...),
   ctx.mark(nome) (marca na linha do tempo), ctx.timeLeft(), ctx.errorCount(), ctx.equip(nomeDaTool?) -> bool,
+  ctx.walk(alvo, timeout?), ctx.turn(graus), ctx.look(alvo), ctx.move(direção, segundos?) -> (ok, detalhe),
   ctx.prompt(alvo) -> (disparou, motivo), ctx.act(op, dados?, timeout?) -> (ok, detalhe), ctx.report(chave, valor)
 Cliente: ctx.player, ctx.character, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminho RemoteFunction, ...),
   ctx.fire(caminho RemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log,
@@ -70,6 +71,25 @@ Exemplos:
   clientChecks: local r = ctx.invoke("ReplicatedStorage/Loja/Comprar", "espada") ctx.check("compra", r ~= nil, r and r.message)
 Retorno: resumo, verificações (✓/✗), erros agrupados do servidor e do cliente, avisos/erros do Output
 (includeOutput=true traz tudo). Requer Studio com StudioTestService; se o Play não fechar, clique em Stop.`,
+
+  play: `studio_play — jogar como um jogador, passo a passo (sessão ao vivo; o Claude vê o resultado de cada passo)
+action start: abre o Play e conecta (10–20 s); já pode mandar steps. Devolve posição, para onde a câmera aponta e o que há por perto.
+action do: executa steps (até 12) e devolve ✓/✗ por passo + estado: posição, câmera, vida, o que mudou (placar), o que há
+  por perto (distância e lado), erros novos. shot: true tira um print no fim.
+action stop: encerra o Play e devolve o relatório final (erros, Output). Sem comandos por 5 min o jogo se encerra sozinho.
+Durante a sessão o Studio fica "no jogo": comandos de edição esperam; encerre com stop antes de editar.
+steps (um texto por passo):
+  walk <alvo>|x y z [timeout]   anda com desvio de obstáculos; alvo = caminho, tag, nome ou parte do nome ("spawn" = nascimento)
+  move forward|back|left|right [s]   anda na direção da câmera por s segundos
+  turn [left|right] <graus>   vira a câmera (direita = positivo)   pitch [up|down] <graus>   inclina
+  look <alvo>|x y z   aponta a câmera   look reset   volta à câmera normal
+  jump   use [vezes] (usa a Tool; equipa a primeira se precisar)   equip [nome]
+  prompt <alvo>   aperta o ProximityPrompt (anda até ele se estiver longe)   touch <alvo>   teleport <alvo>
+  wait <s>   around [raio]   state   shot (print agora)
+Orientação: 0° = norte (-Z), 90° = leste (+X). "Por perto" diz à frente/à direita/à esquerda/atrás em relação à câmera.
+Exemplo: start; do ["look Loja","walk Loja","prompt Loja","wait 1","shot"]; do ["turn 90","move forward 3","shot"]; stop.
+Dicas: um "wait 1" antes do "shot" deixa a câmera assentar; "around 120" lista mais longe; precisa de "Capturas de tela pela IA" ligado para shot.
+Se start falhar com HttpService/ponte: use studio_run_playtest (explore) como alternativa.`,
 
   ver: `studio_view — a IA ver o lugar
 - screenshot: aponta a câmera para target (caminho) ou position [x,y,z] e devolve uma imagem da tela.

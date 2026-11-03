@@ -7,6 +7,7 @@
 local LogService = game:GetService("LogService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ScriptContext = game:GetService("ScriptContext")
 
 local MAX_MESSAGES = 300
@@ -93,6 +94,80 @@ local function resolvePath(path: string): Instance?
 	return current
 end
 
+-- ------------------------------------------------------------------ andar e câmera (studio_play)
+-- Quem anda é o cliente (dono do personagem): Humanoid:Move a cada quadro, DEPOIS dos controles do jogador
+-- (prioridade Last), então o movimento vence o "sem teclas apertadas" dos controles padrão.
+local rig = { active = false, yaw = 0, pitch = -0.25, distance = 14, height = 3 }
+
+local function characterParts(): (BasePart?, Humanoid?)
+	local current = player.Character
+	if not current then
+		return nil, nil
+	end
+	return current:FindFirstChild("HumanoidRootPart") :: BasePart?, current:FindFirstChildOfClass("Humanoid")
+end
+
+local function unbindStep(name: string)
+	pcall(RunService.UnbindFromRenderStep, RunService, name)
+end
+
+-- Para onde a câmera aponta: 0 = norte (-Z), 90 = leste (+X); pitch positivo = olhando para cima.
+local function cameraHeading(): (number, number)
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return 0, 0
+	end
+	local look = camera.CFrame.LookVector
+	return math.deg(math.atan2(look.X, -look.Z)) % 360, math.deg(math.asin(math.clamp(look.Y, -1, 1)))
+end
+
+-- Liga a câmera "orbital" controlada por script (segue o personagem; yaw/pitch mudam só por comando).
+local function startRig()
+	if rig.active then
+		return
+	end
+	local camera = workspace.CurrentCamera
+	if not camera then
+		error("sem câmera", 0)
+	end
+	local look = camera.CFrame.LookVector
+	rig.yaw = math.atan2(-look.X, -look.Z)
+	rig.pitch = math.asin(math.clamp(look.Y, -1, 1))
+	local rootPart = characterParts()
+	if rootPart then
+		rig.distance = math.clamp((camera.CFrame.Position - rootPart.Position).Magnitude, 6, 40)
+	end
+	rig.active = true
+	camera.CameraType = Enum.CameraType.Scriptable
+	unbindStep("RAGBRig")
+	RunService:BindToRenderStep("RAGBRig", Enum.RenderPriority.Camera.Value + 1, function()
+		local cam = workspace.CurrentCamera
+		local part = characterParts()
+		if not cam or not part then
+			return
+		end
+		local focus = part.Position + Vector3.new(0, rig.height, 0)
+		cam.CFrame = CFrame.new(focus)
+			* CFrame.Angles(0, rig.yaw, 0)
+			* CFrame.Angles(rig.pitch, 0, 0)
+			* CFrame.new(0, 0, rig.distance)
+	end)
+end
+
+local function stopRig()
+	unbindStep("RAGBRig")
+	rig.active = false
+	local camera = workspace.CurrentCamera
+	if camera then
+		camera.CameraType = Enum.CameraType.Custom
+	end
+end
+
+local function describeHeading(): string
+	local heading, pitch = cameraHeading()
+	return ("câmera para %d° (pitch %d°)"):format(math.floor(heading + 0.5), math.floor(pitch + 0.5))
+end
+
 -- Ações do jogador (pedidas pelo servidor do teste via RemoteEvent Act, ou chamadas direto nas verificações do
 -- cliente). Experimental: usam APIs do cliente do Roblox; cada uma explica por que não funcionou.
 local actions: { [string]: (any) -> any } = {}
@@ -157,6 +232,7 @@ function actions.camera(payload: any): any
 		error("sem câmera", 0)
 	end
 	if type(payload) == "table" and payload.reset then
+		stopRig()
 		camera.CameraType = Enum.CameraType.Custom
 		return "câmera normal"
 	end
@@ -166,6 +242,169 @@ function actions.camera(payload: any): any
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.CFrame = CFrame.lookAt(payload.position, payload.lookAt)
 	return "câmera apontada"
+end
+
+-- payload = { waypoints = { Vector3… }, jumps = { bool… }, timeout = s }. Devolve { reached, distance, blocked }.
+function actions.walk(payload: any): any
+	local points = if type(payload) == "table" then payload.waypoints else nil
+	if type(points) ~= "table" or #points == 0 then
+		error("sem pontos para andar", 0)
+	end
+	local jumps = payload.jumps or {}
+	local rootPart, humanoid = characterParts()
+	if not rootPart or not humanoid then
+		error("sem personagem", 0)
+	end
+	local deadline = os.clock() + math.clamp(tonumber(payload.timeout) or 20, 1, 90)
+	local index = 1
+	local steering = true
+	local blocked = false
+	unbindStep("RAGBWalk")
+	RunService:BindToRenderStep("RAGBWalk", Enum.RenderPriority.Last.Value, function()
+		if not steering then
+			return
+		end
+		local target = points[index]
+		local current = characterParts()
+		if not target or not current then
+			return
+		end
+		local delta = target - current.Position
+		local flat = Vector3.new(delta.X, 0, delta.Z)
+		humanoid:Move(if flat.Magnitude > 0.2 then flat.Unit else Vector3.zero, false)
+	end)
+	local lastPosition, lastProgress, stuckJumps = rootPart.Position, os.clock(), 0
+	while os.clock() < deadline and index <= #points do
+		task.wait(0.05)
+		local current = characterParts()
+		if not current then
+			break
+		end
+		local target = points[index]
+		local delta = target - current.Position
+		local flat = Vector3.new(delta.X, 0, delta.Z).Magnitude
+		local isLast = index == #points
+		if flat < (if isLast then 3.5 else 2.5) and math.abs(delta.Y) < 8 then
+			if jumps[index] then
+				humanoid.Jump = true
+			end
+			index += 1
+			lastPosition, lastProgress, stuckJumps = current.Position, os.clock(), 0
+		else
+			if jumps[index] and flat < 6 then
+				humanoid.Jump = true
+			end
+			if (current.Position - lastPosition).Magnitude > 0.8 then
+				lastPosition, lastProgress = current.Position, os.clock()
+			elseif os.clock() - lastProgress > 1.2 then
+				-- Parado: tenta pular um obstáculo; se continuar, desiste.
+				stuckJumps += 1
+				if stuckJumps > 3 then
+					blocked = true
+					break
+				end
+				humanoid.Jump = true
+				lastProgress = os.clock()
+			end
+		end
+	end
+	steering = false
+	unbindStep("RAGBWalk")
+	humanoid:Move(Vector3.zero, false)
+	local finalRoot = characterParts()
+	local last = points[#points]
+	local distance = -1
+	if finalRoot then
+		distance = (Vector3.new(last.X, 0, last.Z) - Vector3.new(finalRoot.Position.X, 0, finalRoot.Position.Z)).Magnitude
+	end
+	return { reached = index > #points, distance = math.floor(distance * 10 + 0.5) / 10, blocked = blocked }
+end
+
+-- payload = { dir = "forward"|"back"|"left"|"right", seconds = n }: anda na direção da câmera.
+function actions.move(payload: any): string
+	local rootPart, humanoid = characterParts()
+	if not rootPart or not humanoid then
+		error("sem personagem", 0)
+	end
+	local dirName = tostring(type(payload) == "table" and payload.dir or "forward")
+	if dirName ~= "forward" and dirName ~= "back" and dirName ~= "left" and dirName ~= "right" then
+		error("direção inválida: " .. dirName, 0)
+	end
+	local seconds = math.clamp(tonumber(type(payload) == "table" and payload.seconds or 1) or 1, 0.1, 10)
+	local startPosition = rootPart.Position
+	local steering = true
+	unbindStep("RAGBMove")
+	RunService:BindToRenderStep("RAGBMove", Enum.RenderPriority.Last.Value, function()
+		if not steering then
+			return
+		end
+		local camera = workspace.CurrentCamera
+		local look = if camera then camera.CFrame.LookVector else Vector3.new(0, 0, -1)
+		local forward = Vector3.new(look.X, 0, look.Z)
+		forward = if forward.Magnitude < 0.05 then Vector3.new(0, 0, -1) else forward.Unit
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+		local direction = forward
+		if dirName == "back" then
+			direction = -forward
+		elseif dirName == "left" then
+			direction = -right
+		elseif dirName == "right" then
+			direction = right
+		end
+		humanoid:Move(direction, false)
+	end)
+	local started = os.clock()
+	while os.clock() - started < seconds do
+		task.wait(0.05)
+	end
+	steering = false
+	unbindStep("RAGBMove")
+	humanoid:Move(Vector3.zero, false)
+	local finalRoot = characterParts()
+	local moved = if finalRoot then (finalRoot.Position - startPosition).Magnitude else 0
+	return ("andou %d studs para %s"):format(math.floor(moved + 0.5), dirName)
+end
+
+-- payload = { degrees = n }: positivo vira para a direita.
+function actions.turn(payload: any): string
+	startRig()
+	rig.yaw -= math.rad(tonumber(type(payload) == "table" and payload.degrees or 0) or 0)
+	task.wait(0.1)
+	return describeHeading()
+end
+
+-- payload = { degrees = n }: positivo olha para cima.
+function actions.pitch(payload: any): string
+	startRig()
+	rig.pitch =
+		math.clamp(rig.pitch + math.rad(tonumber(type(payload) == "table" and payload.degrees or 0) or 0), -1.35, 1.35)
+	task.wait(0.1)
+	return describeHeading()
+end
+
+-- payload = { at = Vector3 }: aponta a câmera para um ponto.
+function actions.look(payload: any): string
+	if type(payload) ~= "table" or typeof(payload.at) ~= "Vector3" then
+		error("look precisa de at (Vector3)", 0)
+	end
+	startRig()
+	local rootPart = characterParts()
+	local focus = if rootPart
+		then rootPart.Position + Vector3.new(0, rig.height, 0)
+		else workspace.CurrentCamera.CFrame.Position
+	local delta = (payload.at :: Vector3) - focus
+	if delta.Magnitude < 0.5 then
+		error("o ponto está em cima do jogador", 0)
+	end
+	rig.yaw = math.atan2(-delta.X, -delta.Z)
+	rig.pitch = math.clamp(math.asin(math.clamp(delta.Y / delta.Magnitude, -1, 1)), -1.2, 1.2)
+	task.wait(0.1)
+	return describeHeading()
+end
+
+function actions.state(_: any): any
+	local heading, pitch = cameraHeading()
+	return { heading = heading, pitch = pitch, rig = rig.active }
 end
 
 if actEvent and actEvent:IsA("RemoteEvent") then
@@ -178,7 +417,12 @@ if actEvent and actEvent:IsA("RemoteEvent") then
 			else
 				ok, detail = false, "ação desconhecida: " .. tostring(op)
 			end
-			send("act", { id = id, ok = ok, detail = if detail ~= nil then tostring(detail) else nil })
+			-- Tabelas (ex.: { reached = true }) vão como estão; o resto vira texto.
+			local sent = detail
+			if type(detail) ~= "table" then
+				sent = if detail ~= nil then tostring(detail) else nil
+			end
+			send("act", { id = id, ok = ok, detail = sent })
 		end)
 	end)
 end

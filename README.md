@@ -456,6 +456,7 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, ver, terreno, prefabs, kits, sync |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes + verificações Luau |
+| `studio_play` | **Jogar de verdade**: sessão ao vivo em que o Claude anda, vira a câmera, aperta prompts, usa ferramentas e tira prints, vendo o resultado de cada passo (`start` / `do` / `stop`) |
 | `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo no modo Run (sem jogador) para testes rápidos do servidor |
 | `studio_get_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack); `clear` esvazia o buffer |
 | `studio_selection` | Lê a seleção do usuário ou seleciona instâncias para ele ver |
@@ -579,6 +580,36 @@ Requer uma versão recente do Studio (com `StudioTestService`). O teste tem um l
 `durationSeconds + 75` s: se o Studio não encerrar o Play sozinho (há relatos de `EndTest` ignorado em
 algumas versões), a ferramenta avisa e é preciso clicar em **Stop**. Por segurança, os parâmetros vão numa
 instância injetada em vez de `GetTestArgs`, que tem relatos de devolver `nil`.
+
+### Jogar o jogo (andar, virar a câmera, prints)
+
+`studio_run_playtest` roda um teste fechado e só devolve o relatório no fim. Para o Claude **jogar de verdade** use
+`studio_play`: ele abre o modo Play e fica nele, controlando um jogador e vendo o resultado de cada passo.
+
+| Ação | O que faz |
+| --- | --- |
+| `start` | Abre o Play (10–20 s) e conecta. Devolve posição, para onde a câmera aponta e o que há por perto |
+| `do` | Executa até 12 passos (texto) e devolve ✓/✗ por passo + estado; `shot: true` tira um print no fim |
+| `stop` | Encerra o Play e devolve o relatório final (erros, Output). Sem comandos por 5 min, encerra sozinho |
+
+| Passo | Exemplo | O que faz |
+| --- | --- | --- |
+| `walk` | `walk Workspace/Loja`, `walk 10 0 -5` | Anda com desvio de obstáculos (alvo = caminho, tag, nome ou parte do nome) |
+| `move` | `move forward 2` | Anda na direção da câmera por alguns segundos |
+| `turn` / `pitch` | `turn right 90`, `pitch up 20` | Vira / inclina a câmera |
+| `look` | `look Loja`, `look reset` | Aponta a câmera para um alvo / volta ao normal |
+| `jump`, `use`, `equip` | `use 3` | Pula, usa a Tool (equipa uma se precisar) |
+| `prompt`, `touch`, `teleport` | `prompt Vendedor` | Aperta o ProximityPrompt (anda até ele), toca uma peça, teletransporta |
+| `wait`, `around`, `state` | `around 120` | Espera, lista o que há por perto (distância e lado), mostra o estado |
+| `shot` | `shot` | Tira um print da janela do Studio naquele ponto |
+
+Exemplo: `start`; `do ["look Loja","walk Loja","prompt Loja","wait 1","shot"]`; `do ["turn 90","move forward 3","shot"]`; `stop`.
+
+**Cuidados:** durante a sessão o Studio fica "dentro do jogo": comandos de edição são recusados até o `stop`. Para os
+prints ligue **Capturas de tela pela IA** *antes* do `start`. O plugin liga o `HttpService` durante a sessão (o jogo fala
+com o servidor MCP em `127.0.0.1`, com um token novo a cada sessão) e o desliga no fim. **Experimental:** andar, a câmera
+própria, o desvio de obstáculos e os prompts dependem de APIs do Roblox que variam por jogo e não foram testados em um
+Studio real nesta versão; se o `start` falhar, use `studio_run_playtest` com `explore`.
 
 ### Testar o jogo e tirar prints
 
@@ -753,6 +784,8 @@ reduzir a qualidade (os subagentes continuam no modelo principal):
 | "Desconectado: outra janela do Studio assumiu" | Só uma janela fica conectada; clique em Conectar na janela que quer usar |
 | Captura de tela falha | Ligue **Capturas de tela pela IA** no Painel; no Linux instale `imagemagick` ou `gnome-screenshot` |
 | O print sai do terminal / de outra janela | Deixe o Studio aberto e **não minimizado**: o servidor o traz para a frente antes de capturar. Se ainda sair errado, atualize o plugin (`npm.cmd run install-plugin`) |
+| `studio_play start` diz *"não consegui entrar no jogo"* | Atualize o plugin (`npm.cmd run install-plugin`) e reconecte; confirme que o Studio permitiu requisições a `127.0.0.1`; sem `StudioTestService`/Play travado use `studio_run_playtest` com `explore` |
+| Durante o `studio_play` os outros comandos dizem *"sessão de jogo"* | É esperado: o Studio está dentro do Play. Encerre com `studio_play stop` (ou clique em Stop no Studio) |
 | O print mostra o jogo ainda carregando | O Play leva 6–12 s para abrir: peça `screenshots` mais tarde (ex.: `[12, 18]`); o relatório diz "antes do jogo abrir" quando isso acontece |
 | `explore` diz "o prompt não disparou" / "ação sem efeito" | Ações de jogador são experimentais: o prompt pode estar fora de alcance, desabilitado ou bloqueado por uma regra do jogo; confira o print e o Output |
 | Chat sem resposta | O Claude Code foi aberto com `npm.cmd run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio))? O terminal está aberto? Em Team/Enterprise, um admin precisa ativar channels |

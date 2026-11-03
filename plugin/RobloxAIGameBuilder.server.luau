@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.10.0"
+local VERSION = "0.11.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -2216,6 +2216,11 @@ handlers.run_playtest = function(p)
 			hasClientChecks = type(p.clientChecks) == "string",
 			players = math.clamp(p.players or 1, 1, 8),
 			explore = p.explore == true,
+			-- Sessão interativa (studio_play): o jogo conversa com a ponte por HTTP usando este token.
+			interactive = p.interactive == true,
+			token = if type(p.token) == "string" then p.token else nil,
+			port = if type(p.port) == "number" then p.port else nil,
+			idleSeconds = if type(p.idleSeconds) == "number" then p.idleSeconds else nil,
 		})
 		argsValue.Parent = sharedFolder
 		local reportEvent = Instance.new("RemoteEvent")
@@ -2242,6 +2247,30 @@ handlers.run_playtest = function(p)
 		error("falha ao preparar o playtest: " .. tostring(setupError), 0)
 	end
 
+	-- A sessão interativa precisa de HttpService no jogo (o jogo fala com a ponte em 127.0.0.1). O valor original é
+	-- restaurado quando o teste termina.
+	local previousHttp: boolean? = nil
+	if p.interactive == true then
+		local okHttp, previous = pcall(function()
+			local before = HttpService.HttpEnabled
+			HttpService.HttpEnabled = true
+			return before
+		end)
+		if not okHttp then
+			removePlaytestHarness()
+			error("não consegui habilitar o HttpService para a sessão interativa: " .. tostring(previous), 0)
+		end
+		previousHttp = previous
+	end
+	local function restoreHttp()
+		if previousHttp ~= nil then
+			pcall(function()
+				HttpService.HttpEnabled = previousHttp :: boolean
+			end)
+			previousHttp = nil
+		end
+	end
+
 	-- ExecutePlayModeAsync só retorna quando o servidor do teste chama EndTest; o timeout protege
 	-- contra testes que nunca terminam (ex.: EndTest ignorado em algumas versões do Studio).
 	local finished, okRun, value = false, false, nil
@@ -2263,6 +2292,7 @@ handlers.run_playtest = function(p)
 	end
 	-- O teste roda numa cópia do lugar; remover o harness aqui não afeta um teste em andamento.
 	removePlaytestHarness()
+	restoreHttp()
 
 	if not finished then
 		error(
