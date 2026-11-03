@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.12.0"
+local VERSION = "0.14.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -709,7 +709,80 @@ local COMMON_PROPS = {
 	{ "Attachment", { "Position", "Orientation" } },
 	{ "SpawnLocation", { "Duration", "Neutral", "TeamColor" } },
 	{ "ProximityPrompt", { "ActionText", "ObjectText", "HoldDuration", "MaxActivationDistance", "KeyboardKeyCode" } },
-	{ "ParticleEmitter", { "Enabled", "Rate", "Lifetime", "Speed", "Color", "Texture" } },
+	{
+		"ParticleEmitter",
+		{
+			"Enabled",
+			"Rate",
+			"Lifetime",
+			"Speed",
+			"Color",
+			"Texture",
+			"Size",
+			"Transparency",
+			"SpreadAngle",
+			"Acceleration",
+			"Drag",
+			"LightEmission",
+			"LightInfluence",
+			"Rotation",
+			"RotSpeed",
+			"Squash",
+			"ZOffset",
+			"TimeScale",
+			"LockedToPart",
+			"EmissionDirection",
+			"Shape",
+			"ShapeStyle",
+			"ShapeInOut",
+			"Orientation",
+		},
+	},
+	{
+		"Trail",
+		{
+			"Enabled",
+			"Color",
+			"Transparency",
+			"WidthScale",
+			"Lifetime",
+			"MinLength",
+			"LightEmission",
+			"FaceCamera",
+			"Texture",
+			"Attachment0",
+			"Attachment1",
+		},
+	},
+	{
+		"Beam",
+		{
+			"Enabled",
+			"Color",
+			"Transparency",
+			"Width0",
+			"Width1",
+			"Segments",
+			"CurveSize0",
+			"CurveSize1",
+			"LightEmission",
+			"FaceCamera",
+			"TextureSpeed",
+			"Attachment0",
+			"Attachment1",
+		},
+	},
+	{ "Highlight", { "Enabled", "FillColor", "OutlineColor", "FillTransparency", "OutlineTransparency", "DepthMode" } },
+	{ "Fire", { "Enabled", "Color", "SecondaryColor", "Heat", "Size" } },
+	{ "Smoke", { "Enabled", "Color", "Opacity", "RiseVelocity", "Size" } },
+	{ "Sparkles", { "Enabled", "SparkleColor" } },
+	{ "ForceField", { "Visible" } },
+	{ "BloomEffect", { "Enabled", "Intensity", "Size", "Threshold" } },
+	{ "ColorCorrectionEffect", { "Enabled", "Brightness", "Contrast", "Saturation", "TintColor" } },
+	{ "BlurEffect", { "Enabled", "Size" } },
+	{ "SunRaysEffect", { "Enabled", "Intensity", "Spread" } },
+	{ "DepthOfFieldEffect", { "Enabled", "FarIntensity", "FocusDistance", "InFocusRadius", "NearIntensity" } },
+	{ "Atmosphere", { "Density", "Offset", "Color", "Decay", "Glare", "Haze" } },
 	{
 		"Lighting",
 		{ "ClockTime", "Brightness", "Ambient", "OutdoorAmbient", "FogEnd", "FogColor", "GlobalShadows", "Technology" },
@@ -2048,6 +2121,72 @@ handlers.terrain = function(p)
 end
 
 -- Assenta modelos/peças no chão logo abaixo deles (usado ao espalhar prefabs).
+-- Efeitos visuais (studio_effect): peça onde prender o efeito e pré-visualização no editor.
+local function largestPart(root: Instance): BasePart?
+	local best: BasePart? = nil
+	local bestVolume = -1
+	for _, d in root:GetDescendants() do
+		if d:IsA("BasePart") then
+			local size = (d :: BasePart).Size
+			local volume = size.X * size.Y * size.Z
+			if volume > bestVolume then
+				best, bestVolume = d :: BasePart, volume
+			end
+		end
+	end
+	return best
+end
+
+handlers.effect_anchor = function(p)
+	local inst = resolve(p.path)
+	local part: Instance? = nil
+	if inst:IsA("BasePart") or inst:IsA("Attachment") then
+		part = inst
+	elseif inst:IsA("Model") then
+		part = inst:FindFirstChild("HumanoidRootPart") or (inst :: Model).PrimaryPart or largestPart(inst)
+	elseif inst:IsA("Tool") then
+		part = inst:FindFirstChild("Handle") or largestPart(inst)
+	else
+		part = largestPart(inst)
+	end
+	if not part then
+		error(("'%s' não tem nenhuma peça para prender o efeito"):format(pathOf(inst)), 0)
+	end
+	local size = if part:IsA("BasePart") then serialize((part :: BasePart).Size) else { 1, 1, 1 }
+	return { path = pathOf(part), className = part.ClassName, size = size }
+end
+
+handlers.effect_preview = function(p)
+	local root = resolve(p.path)
+	local count = math.clamp(tonumber(p.count) or 30, 1, 200)
+	local result = { emitters = 0, trails = 0, beams = 0, lights = 0, count = count }
+	for _, d in root:GetDescendants() do
+		if d:IsA("ParticleEmitter") then
+			local emitter = d :: ParticleEmitter
+			emitter.Enabled = true
+			local ok = pcall(function()
+				emitter:Emit(count)
+			end)
+			if ok then
+				result.emitters += 1
+			end
+		elseif d:IsA("Trail") then
+			(d :: Trail).Enabled = true
+			result.trails += 1
+		elseif d:IsA("Beam") then
+			(d :: Beam).Enabled = true
+			result.beams += 1
+		elseif d:IsA("Light") then
+			(d :: Light).Enabled = true
+			result.lights += 1
+		end
+	end
+	if result.emitters + result.trails + result.beams + result.lights == 0 then
+		error(("nenhum efeito (emissor, trilha, raio ou luz) dentro de '%s'"):format(pathOf(root)), 0)
+	end
+	return result
+end
+
 handlers.snap_to_ground = function(p)
 	assertEditable()
 	return withHistory("assentar no chão", function()
@@ -2995,6 +3134,8 @@ do
 		map_sample = "desenhando o mapa",
 		terrain = "gerando terreno",
 		snap_to_ground = "assentando objetos no chão",
+		effect_anchor = "preparando um efeito",
+		effect_preview = "mostrando o efeito",
 		insert_asset = "inserindo um modelo",
 		run_luau = "rodando Luau",
 		get_output = "lendo o Output",

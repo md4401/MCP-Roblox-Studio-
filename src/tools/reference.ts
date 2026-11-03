@@ -52,12 +52,13 @@ export function registerReferenceTool(
   server.registerTool(
     "studio_reference",
     {
-      description: "Imagem de referência: analyze (paleta) e compare (jogo × referência). studio_help replicar.",
+      description:
+        "Trabalha com uma imagem de referência (PNG/JPEG salvo em arquivo). analyze: lê a imagem e devolve a paleta (cor, nome e % da área), um mapa de cores em letras, o horizonte e o brilho. compare: compara o jogo com a referência (captura a janela do Studio agora, ou usa o arquivo de print em shot) e devolve um painel lado a lado (referência | jogo | diferença em vermelho) e um relatório com semelhança 0–100, cores que faltam, brilho, horizonte e as regiões mais diferentes. Protocolo completo de replicação: studio_help replicar.",
       inputSchema: {
         action: z.enum(["analyze", "compare"]),
-        image: z.string(),
-        shot: z.string().optional(),
-        crop: crop4.optional(),
+        image: z.string().describe("arquivo da referência: caminho completo, relativo à pasta do projeto, ou só o nome (procura em .roblox-ai/references)"),
+        shot: z.string().optional().describe("compare: arquivo de um print já salvo do jogo; sem isso, captura a janela do Studio agora"),
+        crop: crop4.optional().describe("compare: bordas do print a descartar, em frações [esquerda, topo, direita, base] (tira Explorer/Properties)"),
       },
       annotations: { readOnlyHint: true },
     },
@@ -103,11 +104,12 @@ export function registerUiTool(server: McpServer, bridge: StudioBridge): void {
   server.registerTool(
     "studio_ui",
     {
-      description: "ScreenGui a partir de medidas (frações) de uma imagem. studio_help ui.",
+      description:
+        "Monta uma ScreenGui em StarterGui a partir de medidas feitas numa imagem de referência: cada elemento tem x, y, w, h em frações (0–1) do pai, mais cor, cantos, contorno, degradê, texto, imagem ou barra de progresso, e pode ter filhos. A tela fica numa moldura com a proporção da referência. Substitui a ScreenGui de mesmo nome. Formato completo e como medir: studio_help ui.",
       inputSchema: {
-        name: z.string().default("HUD"),
-        refSize: z.array(z.number().positive()).length(2),
-        elements: z.array(z.record(z.string(), z.unknown())).min(1).max(60),
+        name: z.string().default("HUD").describe("nome da ScreenGui"),
+        refSize: z.array(z.number().positive()).length(2).describe("tamanho em pixels da imagem de referência: [largura, altura]"),
+        elements: z.array(z.record(z.string(), z.unknown())).min(1).max(60).describe("elementos {type, x, y, w, h, color, text, radius, stroke, gradient, children...}; ordem = camadas"),
       },
     },
     safe(async ({ name, refSize, elements }) => {

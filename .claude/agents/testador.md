@@ -26,6 +26,8 @@ Não corrige código nem altera o mapa.
    para buracos e objetos fora do lugar; com `studio_run_luau`, falta de `SpawnLocation` e objetos abaixo do limite.
 4. **Código:** `studio_search_scripts` por padrões de risco (`wait(`, `spawn(`, `OnServerEvent` sem validação,
    moedas/dano no cliente, DataStore sem `pcall`, `while true` sem `task.wait`); leia só os trechos suspeitos.
+4b. **Efeitos:** `studio_play` (`start`, andar, `shot`) para ver partículas, trilhas, auras e clima em movimento; `studio_summarize_place`
+   `perf: true` avisa quando passam de ~1500 partículas/s.
 5. Liste um **roteiro manual** só para o que o playtest não cobre (sensação, visual, entradas reais).
 
 ## Bugs e fim

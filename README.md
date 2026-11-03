@@ -31,7 +31,7 @@ Claude Code ──stdio (MCP)──> servidor Node ──HTTP 127.0.0.1:44877─
   [Atualizar](#atualizar) · [Desinstalar](#desinstalar)
 - [Chat dentro do Studio](#chat-dentro-do-studio) · [Como usar](#como-usar) ·
   [A equipe virtual](#a-equipe-virtual-subagentes) · [Ferramentas](#ferramentas)
-- [Economia de tokens](#economia-de-tokens) · [Solução de problemas](#solução-de-problemas) ·
+- [Custo em tokens](#custo-em-tokens) · [Solução de problemas](#solução-de-problemas) ·
   [Desenvolvimento](#desenvolvimento) · [Segurança](#segurança) · [Roadmap](#próximos-passos-roadmap)
 
 ## Início rápido
@@ -152,10 +152,10 @@ npm.cmd run install-agents
 ```
 
 Instala 6 subagentes (game designer, construtor de mundos, programador, designer de interface, testador e
-especialista em correções) e os comandos `/criar-jogo`, `/continuar-jogo` e `/replicar` em `%USERPROFILE%\.claude`
+especialista em correções) e os comandos `/criar-jogo`, `/continuar-jogo`, `/replicar` e `/melhorar-design` em `%USERPROFILE%\.claude`
 (vale para todos os projetos). Para instalar só em um jogo: `npm.cmd run install-agents -- --project "<pasta do jogo>"`.
 
-✅ **Deu certo se** a saída termina com `9 arquivos instalados em …`. Sem isso o servidor funciona do mesmo
+✅ **Deu certo se** a saída termina com `10 arquivos instalados em …`. Sem isso o servidor funciona do mesmo
 jeito, mas a IA principal faz tudo sozinha (veja [Como usar](#como-usar)).
 
 ### Passo 4 — Registrar o servidor no Claude Code
@@ -323,7 +323,7 @@ Se instalou os especialistas (passo 3):
 ```powershell
 $agentes = "construtor-de-mundos", "designer-de-interface", "especialista-em-correcoes", "game-designer", "programador", "testador"
 foreach ($a in $agentes) { Remove-Item "$env:USERPROFILE\.claude\agents\$a.md" -ErrorAction SilentlyContinue }
-foreach ($c in "criar-jogo", "continuar-jogo", "replicar") { Remove-Item "$env:USERPROFILE\.claude\commands\$c.md" -ErrorAction SilentlyContinue }
+foreach ($c in "criar-jogo", "continuar-jogo", "replicar", "melhorar-design") { Remove-Item "$env:USERPROFILE\.claude\commands\$c.md" -ErrorAction SilentlyContinue }
 ```
 
 No macOS, os arquivos ficam em `~/Documents/Roblox/Plugins/RobloxAIGameBuilder.lua` e em `~/.claude/agents` e
@@ -397,7 +397,8 @@ No Claude Code, na pasta do seu jogo:
 ```
 
 Para retomar outro dia: **`/continuar-jogo`** (opcionalmente com novas instruções). Para copiar uma imagem de referência:
-**`/replicar minha-imagem.png`** (veja [Replicar uma imagem de referência](#replicar-uma-imagem-de-referência)).
+**`/replicar minha-imagem.png`** (veja [Replicar uma imagem de referência](#replicar-uma-imagem-de-referência)). Para deixar o mapa e a
+interface mais bonitos: **`/melhorar-design`** (veja [Melhorar o design](#melhorar-o-design-do-mapa-e-da-interface)).
 
 Sem os subagentes instalados, use os prompts do MCP **`novo_jogo`** / **`continuar_jogo`**
 (`/mcp__roblox-ai-game-builder__novo_jogo`) — a IA principal faz tudo sozinha, seguindo o mesmo fluxo.
@@ -514,7 +515,7 @@ terminal que está por cima) e, no **Windows, captura só a janela do Studio** (
 principal); no macOS captura a tela principal depois de ativar o Studio. O Studio não pode estar minimizado. A câmera
 volta à posição anterior depois do `screenshot`. Usa PowerShell no Windows, `screencapture`/`sips` + `osascript` no
 macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduzida para no máximo 1280 px e salva em
-`.roblox-ai/screenshots/` (os 60 mais novos). O modo `map` não precisa de permissão e é bem mais barato em tokens.
+`.roblox-ai/screenshots/` (os 60 mais novos). O modo `map` não precisa de permissão.
 
 ### Mundo
 
@@ -524,6 +525,7 @@ macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduz
 | `studio_lighting` | Presets de iluminação: dia, entardecer, noite, nublado, neblina, neon (Lighting, Atmosphere, cor e bloom) |
 | `studio_prefab` | Objetos prontos gerados pelo servidor: árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre; `count` espalha N com variação numa área; sempre assentados no chão |
 | `studio_structure` | **Prédio** com andares, janelas e porta de verdade (as paredes são montadas ao redor das aberturas, dá para entrar), **torre**, **muralha** com ameias, **arco** e **escada**, em 6 estilos (medieval, rustico, moderno, cartoon, scifi, deserto) |
+| `studio_effect` | **Efeitos visuais** (58 prontos e ajustáveis): partículas (fogo, fumaça, faíscas, brilho, magia, cura, gelo, explosão, confete...), aura de corpo, trilhas, raios entre dois pontos, contorno/escudo/luz, clima (chuva, neve, neblina, folhas, vaga-lumes...) e animação de objetos por tag (girar, flutuar, pulsar...); `list`, `add`, `preview`, `remove` |
 | `studio_asset` | Creator Store: `search` por palavra e `insert` por ID |
 
 **Modelos da Creator Store** podem trazer scripts maliciosos (backdoors). Por isso todo modelo inserido é
@@ -612,6 +614,57 @@ prints ligue **Capturas de tela pela IA** *antes* do `start`. O plugin liga o `H
 com o servidor MCP em `127.0.0.1`, com um token novo a cada sessão) e o desliga no fim. **Experimental:** andar, a câmera
 própria, o desvio de obstáculos e os prompts dependem de APIs do Roblox que variam por jogo e não foram testados em um
 Studio real nesta versão; se o `start` falhar, use `studio_run_playtest` com `explore`.
+
+### Melhorar o design do mapa e da interface
+
+**`/melhorar-design [mapa|gui|tudo] [estilo]`** faz o Claude olhar o que existe, criticar e corrigir em ciclos:
+
+1. salva um `studio_history snapshot` (dá para voltar);
+2. **olha**: prints do mapa em 3 ângulos (`iso`, `front`, `top`) mais `map` e `perf`; a interface com `studio_view screen` ou jogando
+   com `studio_play` e `shot`;
+3. **critica** com o checklist de direção de arte (`studio_help design`) e lista os 5 maiores problemas em ordem de impacto;
+4. **corrige um por vez** (`construtor-de-mundos` para o mapa, `designer-de-interface` para a GUI), com um print novo depois de cada correção;
+5. **compara** antes e depois com `studio_reference compare` e repete até o ganho acabar (cerca de 4 voltas);
+6. entrega antes e depois, o que mudou e o que ficou de fora.
+
+O checklist cobre, no **mapa**: luz e atmosfera, relevo, composição e ponto focal, escala, paleta, variação e repetição, densidade
+de detalhes, legibilidade para o jogador e desempenho; na **interface**: hierarquia, contraste e tamanho de texto, paleta,
+espaçamento e alinhamento, escala para celular, feedback e consistência.
+
+Exemplos: `/melhorar-design mapa medieval`, `/melhorar-design gui cartoon colorido`, `/melhorar-design tudo`. Para o ciclo dar
+resultado, ligue **Capturas de tela pela IA** no Painel. Sem prints, a crítica fica só em texto (o `map` continua funcionando).
+**Limite:** o Claude não cria texturas nem malhas próprias; o acabamento vem de luz, cor, escala, variação e modelos prontos
+da Creator Store. O resultado visual ainda não foi visto em um Studio real nesta versão.
+
+### Efeitos visuais (partículas, aura, trilha, clima, tela e animação)
+
+`studio_effect` põe efeitos prontos e ajustáveis no mapa; o kit **`efeitos`** cuida do que acontece **durante o jogo**.
+
+| Categoria | Efeitos (exemplos) | Como entra |
+| --- | --- | --- |
+| Partículas | fogo, fumaça, faíscas, brilho, estrelas, magia, cura, veneno, gelo, explosão, poeira, bolhas, vapor, energia, dano, moedas, confete | `studio_effect add` em uma peça ou posição; em jogo `Efeitos.Tocar` |
+| Aura (corpo) | fogo, gelo, sombra, luz, elétrica, arco-íris, ouro | `add ... forPlayers` ou atributo `Aura` do jogador |
+| Trilha | rastro, neon, fogo, luz, vento | em Tool/projétil/NPC, ou atributo `Trilha` do jogador |
+| Raio | elétrico, laser, corrente de energia | entre dois alvos ou posições |
+| Luz | brilho de luz, contorno (Highlight), escudo (ForceField) | no objeto |
+| Clima | chuva, neve, neblina, folhas, vaga-lumes, poeira no ar, cinzas | região no mapa, ou `Efeitos.Clima` (segue a câmera) |
+| Animação | girar, flutuar, pulsar, balançar, brilho pulsante | tag + atributos no objeto |
+| Tela e interface | flash, vinheta de dano, tremor, desfoque, transição, nível acima, confete, brilho em botão, aviso, número flutuante, anel de impacto | só em jogo (`Efeitos.Tela`, `Efeitos.Interface`) |
+
+Exemplos de pedido: *"coloque fogo nas tochas e uma luz quente"*, *"aura dourada nos jogadores VIP"*, *"chuva fraca sobre a floresta"*,
+*"confete e um aviso quando o jogador subir de nível"*, *"moedas girando e flutuando"*. O Claude vê o resultado com `studio_effect preview`
+(rajada no editor) e `studio_view`, e em movimento com `studio_play`.
+
+Com o kit instalado (`studio_install_kit efeitos`; a ferramenta instala sozinha quando precisa), ele se **liga aos outros kits**:
+explosão ao derrotar inimigo, estrelas e aviso ao subir de nível, brilho ao coletar, moedas ao comprar ou vender, confete ao concluir
+missão ou conquista, anel ao renascer, estrelas ao chocar pet. Tudo configurável (`kit_list efeitos`): qualidade das partículas
+(baixa/média/alta), máximo de efeitos simultâneos, auras e trilhas padrão, clima inicial, ciclo de dia e noite.
+
+**Limites e cuidados:** texturas só as embutidas do Roblox (brilho, fumaça, fogo) ou um ID de imagem seu (`texture`); sem sons e sem
+upload automático. Aparência, cores e taxas são estimativas: ajuste com `color`, `scale` e `intensity`. Celular sofre com muitas
+partículas (o `perf: true` do `studio_summarize_place` avisa acima de ~1500/s). A animação por tag é só visual (no cliente) e não
+muda a colisão. **Não testado em um Studio real nesta versão:** a aparência dos efeitos, o caminho das texturas embutidas, o
+`Emit`/pré-visualização no editor, trilhas e raios, o clima seguindo a câmera e o desempenho no celular.
 
 ### Replicar uma imagem de referência
 
@@ -732,6 +785,7 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `pets` | Ovos no mapa com chances por raridade; pets salvos seguem o jogador e multiplicam moedas; janela (tecla P) | moedas |
 | `coleta` | **"Corte/minere/quebre um…"**: objetos com vida golpeados com ferramenta (Machado incluso), barra de vida, recompensa e reaparecimento | — (integra `mochila`, `melhorias`, `moedas`) |
 | `limpeza` | **"Limpe um…"**: manchas que somem com o esfregão (incluso), moedas proporcionais, regeneração, zonas que liberam a próxima com barreiras | — (integra `dados`, `moedas`, `melhorias`) |
+| `efeitos` | **Efeitos em jogo**: `Efeitos.Tocar/Anexar/Raio/Anel/Numero`, auras e trilhas por atributo do jogador, clima que segue a câmera, efeitos de tela (flash, vinheta, tremor, desfoque, transição) e de interface (confete, brilho, aviso), animação por tag e ligação automática com os outros kits (abate, nível, coleta, compra, missão...) | — |
 | `roubo` | **"Roube um…"**: base por jogador com vagas, loja de itens que rendem moedas/s, roubo com entrega, devolução e tranca da base | moedas |
 
 Os multiplicadores são do kit `moedas`: `Currency.AddBoosted(jogador, base)` aplica todos os registrados
@@ -761,26 +815,18 @@ A memória fica em `.roblox-ai/` (`project.json` + `docs/*.md`), legível por hu
 recomeçar com `project_init` e `overwrite=true`, o projeto anterior é movido para `.roblox-ai/archive/<data>/`.
 IDs de tarefa aceitam `T-001`, `t-1` ou só `1`.
 
-## Economia de tokens
+## Custo em tokens
 
-O custo de usar a IA vem de três lugares; o servidor foi desenhado para cortar desperdício nos três sem
-reduzir a qualidade (os subagentes continuam no modelo principal):
+**Desde a v0.13.0 o projeto não otimiza mais o uso de tokens: qualidade vem primeiro.** As descrições das
+ferramentas e as instruções do servidor são completas (com exemplos, formatos e avisos), a IA principal é orientada a
+olhar mais (vários prints, comparar antes e depois), jogar e testar mais, e a ler os scripts inteiros antes de editar.
+O teste de orçamento (`test/budget.test.ts`) virou só um limite de sanidade, bem folgado, para pegar acidentes (por exemplo,
+um texto gigante colado por engano). `npm run token-report` continua mostrando os números.
 
-1. **Custo fixo por requisição** — definições das ferramentas e instruções vão em *toda* chamada da conversa
-   e de cada subagente. Descrições curtas, referência detalhada só sob demanda (`studio_help`) e campos que o
-   modelo não usa (`$schema`, `title`, `execution`) removidos da lista: de ≈ 8.200 para ≈ 4.600 tokens
-   (−44%) e, com as 7 ferramentas da 0.7.0 (ver, mundo, histórico, templates), ≈ 5.190 — ferramentas
-   agrupadas por `action` e listas sob demanda em vez de uma ferramenta por função. Um teste de orçamento impede que volte a crescer
-   (`npm run token-report` mostra os números).
-2. **Saídas das ferramentas** — texto denso em vez de JSON com chaves repetidas (árvore indentada, uma linha
-   por resultado), mensagens e erros iguais agrupados (`×37`), só avisos e erros do Output por padrão
-   (`includeOutput` para tudo), resultados de construção só com contagens e erros (`verbose` para listar),
-   leitura de scripts por intervalo de linhas, `kit_list` em resumo e `project_get_context` filtrado por
-   `sections`/`role`.
-3. **Número de turnos** — cada chamada é um turno em que o modelo relê o contexto: `studio_build` e
-   `studio_batch` fazem muitas mudanças numa chamada; kits instalam sistemas inteiros sem o código passar
-   pelo modelo; a IA principal manda o contexto necessário ao delegar, agrupa tarefas pequenas e faz as
-   triviais ela mesma (cada subagente começa com um contexto novo).
+O que continua existindo, mas por outro motivo (menos turnos e mais rapidez, não economia): `studio_build` e
+`studio_batch` fazem muitas mudanças numa chamada, os kits instalam sistemas inteiros sem o código passar pelo modelo, as
+saídas das ferramentas são texto denso e agrupado (`×37`), e a referência detalhada de formatos fica em `studio_help`.
+Se você usa um plano com limite de uso, o consumo sobe: use `/melhorar-design`, `/replicar` e o `studio_play` quando valer a pena.
 
 ## Solução de problemas
 
@@ -864,7 +910,7 @@ src/project/store.ts     memória persistente
 src/prompts.ts           prompts novo_jogo / continuar_jogo
 plugin/                  plugin do Roblox Studio (Luau, arquivo único)
 .claude/agents/          subagentes especialistas
-.claude/commands/        /criar-jogo, /continuar-jogo e /replicar (IA principal)
+.claude/commands/        /criar-jogo, /continuar-jogo, /replicar e /melhorar-design (IA principal)
 scripts/                 install-plugin.mjs, install-agents.mjs
 ```
 

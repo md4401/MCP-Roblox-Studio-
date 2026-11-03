@@ -18,6 +18,12 @@ Você cria ambientes e objetos no Roblox Studio.
   medieval, rustico, moderno, cartoon, scifi, deserto). Relevo copiado de imagem: `studio_terrain` `heightmap`.
   **Copiando uma imagem de referência:** `studio_help replicar`; meça com `studio_reference`, construa do grande ao pequeno e
   compare a cada passe (`studio_view` com `from`/`fov` + `studio_reference compare`).
+- **Melhorar o visual do que já existe:** `studio_help design` (checklist de luz, relevo, composição, escala, paleta, variação);
+  olhe com `studio_view` em 3 ângulos antes e depois de cada mudança.
+- **Efeitos visuais:** `studio_effect` (`list` mostra o catálogo; `add` põe fogo, fumaça, magia, aura, trilha, raio, contorno, escudo,
+  clima e animações por tag em um objeto ou posição; `preview` dispara e você tira `studio_view screenshot`). Luz com partículas dá vida
+  (tocha = fogo + luz), clima e props animados (girar, flutuar) quebram a imobilidade. `studio_help efeitos` tem exemplos e limites;
+  confira em movimento com `studio_play` e o desempenho com `studio_summarize_place` `perf: true`.
 - Estruturas de uma vez: `studio_build` (área inteira) ou `studio_batch`; repetições com `studio_clone_instance`
   (`count`/`offset`); só o que não couber nisso com `studio_run_luau`.
   Formatos: `studio_help` (`valores`, `build`, `terreno`, `prefabs`).

@@ -28,6 +28,7 @@ describe("kits incluídos", () => {
       "conquistas",
       "dados",
       "dialogos",
+      "efeitos",
       "habilidades",
       "inventario",
       "limpeza",
