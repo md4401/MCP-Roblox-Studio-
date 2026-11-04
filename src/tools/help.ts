@@ -104,7 +104,8 @@ Se start falhar com HttpService/ponte: use studio_run_playtest (explore) como al
   ver: `studio_view — a IA ver o lugar
 - screenshot: aponta a câmera para target (caminho) ou position [x,y,z] e devolve uma imagem da tela.
   angle: iso (padrão), top ou front; a distância vem do tamanho do alvo. A câmera volta depois.
-  Precisa que o usuário ligue "Capturas de tela pela IA" no painel do plugin (captura a tela inteira).
+  Precisa que o usuário ligue "Capturas de tela pela IA" no painel do plugin. Traz o Studio para a frente e, no Windows,
+  captura só a janela dele (no macOS e no Linux, a tela principal).
 - map: mapa visto de cima em texto — center [x,z], size (studs), resolution (até 64). Materiais com legenda
   (~ água, , grama, . areia, ^ rocha, # e letras = peças) e alturas 0–9. Não precisa de permissão.
 - screen: captura a tela como está agora, sem mexer na câmera (use quando o usuário está jogando). Traz o Studio para a frente

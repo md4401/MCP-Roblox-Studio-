@@ -12,11 +12,17 @@ ReplicatedStorage:WaitForChild("Mochila"):SetAttribute("MostrarInterface", Confi
 
 local lastSale: { [Player]: number } = {}
 
+local configuredPoints: { [Instance]: boolean } = {}
+
 local function setupSellPoint(part: Instance)
-	-- Cópias guardadas fora do Workspace (ex.: snapshots em ServerStorage) não vendem.
-	if not part:IsA("BasePart") or not part:IsDescendantOf(workspace) then
+	-- Cópias guardadas fora do Workspace (ex.: snapshots em ServerStorage) não vendem; um ponto só é ligado uma vez.
+	if not part:IsA("BasePart") or not part:IsDescendantOf(workspace) or configuredPoints[part] then
 		return
 	end
+	configuredPoints[part] = true
+	part.Destroying:Connect(function()
+		configuredPoints[part] = nil
+	end)
 	part.Touched:Connect(function(hit: BasePart)
 		local character = hit:FindFirstAncestorOfClass("Model")
 		local player = character and Players:GetPlayerFromCharacter(character)

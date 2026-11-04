@@ -62,12 +62,20 @@ local function count(list: { [string]: Entry }, equippedOnly: boolean): number
 end
 
 function PetService.Multiplier(player: Player): number
-	local total = 1
+	-- Só os EQUIP_MAX melhores equipados contam (saves antigos podem ter mais equipados que o limite atual).
+	local bonuses = {}
 	for _, entry in PetService.List(player) do
 		local pet = Catalog.pets[entry.id]
 		if entry.eq and pet then
-			total += pet.bonus
+			table.insert(bonuses, pet.bonus)
 		end
+	end
+	table.sort(bonuses, function(a, b)
+		return a > b
+	end)
+	local total = 1
+	for i = 1, math.min(#bonuses, Config.EQUIP_MAX) do
+		total += bonuses[i]
 	end
 	return total
 end
@@ -227,7 +235,11 @@ function PetService.Hatch(player: Player, eggId: string): (string?, string)
 	if not Currency.Spend(player, egg.price) then
 		return nil, ("%s custa %d moedas."):format(egg.name, egg.price)
 	end
-	PetService.Give(player, petId)
+	if not PetService.Give(player, petId) then
+		-- Não deveria acontecer (o espaço foi conferido acima), mas se acontecer as moedas voltam.
+		Currency.Add(player, egg.price)
+		return nil, "Não foi possível chocar agora; suas moedas foram devolvidas."
+	end
 	hatchedEvent:Fire(player, petId)
 	return petId, ("Você chocou: %s (%s)!"):format(Catalog.pets[petId].name, Catalog.pets[petId].rarity)
 end

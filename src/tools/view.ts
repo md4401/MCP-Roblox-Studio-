@@ -95,26 +95,25 @@ export function renderMap(m: MapSample): string {
   ].join("\n");
 }
 
-/** true se o usuário ligou "Capturas de tela pela IA" (false também se não der para perguntar ao plugin). */
-export async function screenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+/** Pergunta ao plugin se o usuário ligou "Capturas de tela pela IA". Lança o erro da ponte (plugin antigo explicado). */
+async function askScreenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
   try {
     return ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
-  } catch {
-    return false;
-  }
-}
-
-/** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
-export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
-  let allowed: boolean;
-  try {
-    allowed = ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (/desconhecido/.test(message)) throw new Error("o plugin do Studio é antigo e não tem esta função: rode npm run install-plugin e reabra o Studio");
     throw err;
   }
-  if (!allowed) throw new Error(SCREENSHOT_BLOCKED);
+}
+
+/** true se o usuário ligou "Capturas de tela pela IA" (false também se não der para perguntar ao plugin). */
+export async function screenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+  return askScreenshotsAllowed(bridge).catch(() => false);
+}
+
+/** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
+export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
+  if (!(await askScreenshotsAllowed(bridge))) throw new Error(SCREENSHOT_BLOCKED);
 }
 
 export function registerViewTool(

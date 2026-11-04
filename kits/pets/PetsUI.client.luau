@@ -95,12 +95,12 @@ local function render(pets: { [string]: { id: string, eq: boolean } })
 	local entries = {}
 	local equipped = 0
 	for uid, entry in pets do
+		-- Pet que saiu do catálogo continua aparecendo (com bônus 0) para poder ser apagado: senão ocupa vaga para sempre.
 		local pet = Catalog.pets[entry.id]
-		if pet then
-			table.insert(entries, { uid = uid, entry = entry, pet = pet })
-			if entry.eq then
-				equipped += 1
-			end
+			or { name = ("%s (removido do jogo)"):format(tostring(entry.id)), rarity = "?", bonus = 0 }
+		table.insert(entries, { uid = uid, entry = entry, pet = pet })
+		if entry.eq and Catalog.pets[entry.id] then
+			equipped += 1
 		end
 	end
 	table.sort(entries, function(a, b)

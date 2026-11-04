@@ -21,7 +21,7 @@ export interface BulkRule {
 /** Papéis das peças geradas pelo studio_structure / studio_city e o nome que começam. */
 export const ROLE_PATTERNS: Record<"wall" | "trim" | "roof" | "floor" | "door" | "glass", string[]> = {
   wall: ["^Muro", "^Empena", "^Parede"],
-  trim: ["^Fundacao", "^Friso", "^Peitoril", "^Ameia", "^Plat", "^Passarela", "^Degrau", "^Aduela", "^Coroa"],
+  trim: ["^Fundacao", "^Friso", "^Peitoril", "^Ameia", "^Plat", "^Passarela", "^Degrau", "^Aduela", "^Coroa", "^Rodape"],
   roof: ["^Telhado", "^Teto", "^Cupula", "^Cone"],
   floor: ["^Piso"],
   door: ["^Verga", "^Porta"],

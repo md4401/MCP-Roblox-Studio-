@@ -277,7 +277,6 @@ export class ProjectStore {
     return data.tasks.filter((t) => t.status === "todo" && t.dependsOn.every((d) => done.has(d)));
   }
 
-  /** Resumo em Markdown para a IA retomar o trabalho. */
   /**
    * Resumo em Markdown para a IA retomar o trabalho.
    * `sections` limita os documentos; `role` limita as tarefas às daquele papel (subagentes leem só o que usam).

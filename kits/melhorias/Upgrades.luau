@@ -8,6 +8,7 @@
 	  Upgrades.Buy(jogador, id) -> (ok, mensagem)
 	  Upgrades.Reset(jogador)   volta tudo ao nível 0 (usado pelo kit Renascimento)
 	Evento (servidor): ServerScriptService/Melhorias/Comprada:Fire(jogador, id, nível)
+	  (nível 0 = Reset do renascimento: recalcule valores, mas não trate como compra)
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -38,7 +39,12 @@ end
 function Upgrades.Level(player: Player, id: string): number
 	local levels = PlayerData.Get(player, Config.DATA_KEY)
 	local level = type(levels) == "table" and levels[id] or 0
-	return if type(level) == "number" then level else 0
+	if type(level) ~= "number" or level ~= level then
+		return 0
+	end
+	-- Se o max do catálogo baixou, quem já estava acima volta ao novo máximo.
+	local item = byId[id]
+	return math.clamp(math.floor(level), 0, if item then item.max else level)
 end
 
 function Upgrades.Value(player: Player, id: string): number?

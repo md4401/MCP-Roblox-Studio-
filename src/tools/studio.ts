@@ -79,6 +79,12 @@ export function registerStudioTools(
       } else if (pluginVersion && pluginVersion !== SERVER_VERSION) {
         warning = `O plugin está na versão ${pluginVersion} e o servidor na ${SERVER_VERSION}; ferramentas novas podem falhar. Atualize o plugin com npm run install-plugin e reinicie o Studio.`;
       }
+      if (base.session?.replacedPrevious) {
+        const note =
+          `Esta conexão (${base.session.placeName ?? "?"}, desde ${base.session.connectedAt}) substituiu outra que estava ativa. ` +
+          "Se o usuário não conectou outra janela do Studio, peça para clicar em Conectar na janela certa.";
+        warning = warning ? `${warning} ${note}` : note;
+      }
       return json({ ...base, studio, warning });
     }),
   );

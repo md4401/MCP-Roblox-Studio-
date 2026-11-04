@@ -318,6 +318,7 @@ export class StudioBridge {
         }
         const b = body as Record<string, unknown>;
         const previous = this._session;
+        const previousAlive = previous !== null && this.isConnected();
         this._session = {
           sessionId: randomUUID(),
           placeName: typeof b.placeName === "string" ? b.placeName : undefined,
@@ -326,6 +327,7 @@ export class StudioBridge {
           pluginVersion: typeof b.pluginVersion === "string" ? b.pluginVersion : undefined,
           protocolVersion: typeof b.protocolVersion === "number" ? b.protocolVersion : undefined,
           connectedAt: new Date().toISOString(),
+          ...(previousAlive ? { replacedPrevious: true } : {}),
         };
         this.lastSeen = Date.now();
         // Polls abertos de uma sessão anterior (outra janela do Studio) são encerrados.

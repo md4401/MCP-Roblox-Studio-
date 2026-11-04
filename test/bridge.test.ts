@@ -134,6 +134,26 @@ describe("StudioBridge", () => {
     bridge.play.close();
   });
 
+  it("marca a sessão que substituiu outra ainda ativa (aparece no studio_status)", async () => {
+    await new FakePlugin(base).hello();
+    expect(bridge.session?.replacedPrevious).toBeUndefined();
+    await new FakePlugin(base).hello();
+    expect(bridge.session?.replacedPrevious).toBe(true);
+  });
+
+  it("rotas do canal de jogo exigem o método certo (405) e o token da sessão (403)", async () => {
+    const { token, hello } = bridge.play.open(5000);
+    hello.catch(() => undefined);
+    const wrongMethod = await fetch(`${base}/play/result?token=${token}`);
+    expect(wrongMethod.status).toBe(405);
+    const wrongToken = await fetch(`${base}/play/hello?token=outro`, { method: "POST", body: "{}" });
+    expect(wrongToken.status).toBe(403);
+    const ok = await fetch(`${base}/play/hello?token=${token}`, { method: "POST", body: "{}" });
+    expect(ok.status).toBe(200);
+    await expect(hello).resolves.toBeUndefined();
+    bridge.play.close();
+  });
+
   it("encerrar a ponte desconecta a sessão", async () => {
     await new FakePlugin(base).hello();
     expect(bridge.isConnected()).toBe(true);

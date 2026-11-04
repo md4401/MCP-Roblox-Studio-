@@ -77,7 +77,7 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
     "studio_prefab",
     {
       description:
-        "Objetos de cenário prontos gerados pelo servidor (árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre), sempre assentados no chão. count + radius espalham N com variação de tamanho e giro numa área; seed repete o resultado. Sem name: lista os objetos. Detalhes: studio_help prefabs.",
+        "Objetos de cenário prontos gerados pelo servidor (27: árvores, arbustos, flores, pedras, casa, postes, semáforo, cercas, muros, portão, bancos, mesas, barraca, lixeira, hidrante, placas, carro, ponte, torre, caixa d'água, estátua...), sempre assentados no chão. minDistance e avoid evitam sobreposição e ruas. count + radius espalham N com variação de tamanho e giro numa área; seed repete o resultado. Sem name: lista os objetos. Detalhes: studio_help prefabs.",
       inputSchema: {
         name: z.string().optional(),
         position: vec3.default([0, 0, 0]),

@@ -37,6 +37,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(data);
 }
 
+/** Rotas do canal de jogo e o método de cada uma (qualquer outro método responde 405). */
+const PLAY_ROUTES: Record<string, string> = { "/play/hello": "POST", "/play/poll": "GET", "/play/result": "POST" };
+
 export class PlayChannel {
   private token: string | null = null;
   private ready = false;
@@ -134,7 +137,12 @@ export class PlayChannel {
 
   /** Trata /play/*. Devolve false se a rota não for deste canal. */
   async handle(route: string, url: URL, req: IncomingMessage, res: ServerResponse, read: Reader): Promise<boolean> {
-    if (!route.endsWith(" /play/hello") && !route.endsWith(" /play/poll") && !route.endsWith(" /play/result")) return false;
+    const method = PLAY_ROUTES[url.pathname];
+    if (!method) return false;
+    if (route !== `${method} ${url.pathname}`) {
+      sendJson(res, 405, { error: `use ${method} ${url.pathname}` });
+      return true;
+    }
     const token = url.searchParams.get("token");
     if (!this.token || token !== this.token) {
       sendJson(res, 403, { error: "token inválido ou sessão de jogo encerrada" });

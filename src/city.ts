@@ -465,4 +465,4 @@ Planejamento: grade de blocos com ruas de mão dupla (faixa amarela dupla) → c
 prédios mais altos perto do centro e casas na periferia, com a porta virada para a calçada → praça central → árvores e postes alternados nas calçadas.
 Pastas: Ruas, Calcadas, Praca, Predios, Natureza, Postes, Carros. O resultado vem com um mapa em texto da divisão (andares por lote) e a contagem de peças.
 Depois: studio_lighting (entardecer/noite), studio_effect (fonte já tem jatos; vaga-lumes, neblina), studio_interior (mobiliar prédios), studio_view top/iso para conferir,
-studio_region (escalar, trocar o estilo, regenerar uma área). Cuidado com desempenho: ~2.500 a 6.000 peças para 240x240 (use density baixa em celular).`;
+studio_region (escalar, trocar o estilo, regenerar uma área). Cuidado com desempenho: ~2.400 (density baixa) a 4.000 (alta) peças para 240x240 (use density baixa em celular).`;

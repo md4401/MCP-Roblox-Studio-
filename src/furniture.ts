@@ -68,7 +68,7 @@ export const FURNITURE: Record<string, { description: string; build: Builder }> 
     description: "poltrona",
     build: (st, rng) => {
       const c = pick(rng, FABRICS);
-      return { w: 3.4, d: 3.4, h: 3.4, parts: [box("Assento", [3.2, 1.2, 3.2], [0, 1.4, 0], c), box("Encosto", [3.2, 2.2, 0.8], [0, 2.7, -1.2], c), box("BracoEsq", [0.7, 1.8, 3.2], [-1.25, 2, 0], c), box("BracoDir", [0.7, 1.8, 3.2], [1.25, 2, 0], c), box("Base", [3, 0.8, 3], [0, 0.4, 0], st.metal, "Metal")] };
+      return { w: 3.4, d: 3.4, h: 3.4, parts: [box("Assento", [3.2, 1.2, 3.2], [0, 1.4, 0], c), box("Encosto", [3.2, 2.2, 0.8], [0, 2.7, -1.2], c), box("BracoEsq", [0.7, 1.8, 3.2], [-1.25, 2, 0], c), box("BracoDir", [0.7, 1.8, 3.2], [1.25, 2, 0], c), box("Pe", [3, 0.8, 3], [0, 0.4, 0], st.metal, "Metal")] };
     },
   },
   mesa_de_centro: {
@@ -88,7 +88,7 @@ export const FURNITURE: Record<string, { description: string; build: Builder }> 
   },
   banco_alto: {
     description: "banco alto de balcão ou bar",
-    build: (st) => ({ w: 1.6, d: 1.6, h: 3.4, parts: [cyl("Assento", 1.6, 0.35, [0, 3.2, 0], st.accent), cyl("Haste", 0.3, 3, [0, 1.5, 0], st.metal, "Metal"), cyl("Base", 1.4, 0.2, [0, 0.1, 0], st.metal, "Metal")] }),
+    build: (st) => ({ w: 1.6, d: 1.6, h: 3.4, parts: [cyl("Assento", 1.6, 0.35, [0, 3.2, 0], st.accent), cyl("Haste", 0.3, 3, [0, 1.5, 0], st.metal, "Metal"), cyl("Pe", 1.4, 0.2, [0, 0.1, 0], st.metal, "Metal")] }),
   },
   cama_de_casal: {
     description: "cama de casal com cabeceira, colchão e travesseiros (cabeceira em -Z)",
@@ -156,7 +156,7 @@ export const FURNITURE: Record<string, { description: string; build: Builder }> 
   },
   cadeira_de_escritorio: {
     description: "cadeira giratória de escritório",
-    build: (st) => ({ w: 2, d: 2, h: 4.2, parts: [cyl("Assento", 1.9, 0.4, [0, 2, 0], "#1f2937"), box("Encosto", [1.7, 2, 0.3], [0, 3.2, -0.8], "#1f2937"), cyl("Haste", 0.3, 1.6, [0, 1.1, 0], st.metal, "Metal"), cyl("Base", 1.9, 0.2, [0, 0.2, 0], st.metal, "Metal")] }),
+    build: (st) => ({ w: 2, d: 2, h: 4.2, parts: [cyl("Assento", 1.9, 0.4, [0, 2, 0], "#1f2937"), box("Encosto", [1.7, 2, 0.3], [0, 3.2, -0.8], "#1f2937"), cyl("Haste", 0.3, 1.6, [0, 1.1, 0], st.metal, "Metal"), cyl("Pe", 1.9, 0.2, [0, 0.2, 0], st.metal, "Metal")] }),
   },
   geladeira: {
     description: "geladeira de duas portas",
@@ -211,7 +211,7 @@ export const FURNITURE: Record<string, { description: string; build: Builder }> 
   },
   mesa_redonda: {
     description: "mesa redonda de restaurante",
-    build: (st) => ({ w: 3.4, d: 3.4, h: 3, parts: [cyl("Tampo", 3.4, 0.3, [0, 2.85, 0], st.wood.color, st.wood.material), cyl("Haste", 0.4, 2.7, [0, 1.35, 0], st.metal, "Metal"), cyl("Base", 1.8, 0.2, [0, 0.1, 0], st.metal, "Metal")] }),
+    build: (st) => ({ w: 3.4, d: 3.4, h: 3, parts: [cyl("Tampo", 3.4, 0.3, [0, 2.85, 0], st.wood.color, st.wood.material), cyl("Haste", 0.4, 2.7, [0, 1.35, 0], st.metal, "Metal"), cyl("Pe", 1.8, 0.2, [0, 0.1, 0], st.metal, "Metal")] }),
   },
   tapete: {
     description: "tapete retangular (plano, decorativo)",
@@ -227,7 +227,7 @@ export const FURNITURE: Record<string, { description: string; build: Builder }> 
   },
   luminaria_de_chao: {
     description: "luminária de chão com luz",
-    build: (st) => ({ w: 1.4, d: 1.4, h: 5.6, parts: [cyl("Base", 1.2, 0.2, [0, 0.1, 0], st.metal, "Metal"), cyl("Haste", 0.2, 4.6, [0, 2.5, 0], st.metal, "Metal"), lightNode("Cupula", [1.2, 1, 1.2], [0, 5.1, 0], "#fde68a", 20, 1.3)] }),
+    build: (st) => ({ w: 1.4, d: 1.4, h: 5.6, parts: [cyl("Pe", 1.2, 0.2, [0, 0.1, 0], st.metal, "Metal"), cyl("Haste", 0.2, 4.6, [0, 2.5, 0], st.metal, "Metal"), lightNode("Cupula", [1.2, 1, 1.2], [0, 5.1, 0], "#fde68a", 20, 1.3)] }),
   },
   lustre: {
     description: "luminária de teto (acende)",
@@ -238,6 +238,7 @@ export const FURNITURE: Record<string, { description: string; build: Builder }> 
     build: (st, rng) => ({ w: 3, d: 2, h: 2.4, parts: [box("Caixa", [3, 1.4, 2], [0, 0.7, 0], st.accent), ...[0, 1, 2].map((i) => box(`Cubo${i + 1}`, [0.8, 0.8, 0.8], [-0.9 + i * 0.9, 1.8, (rng() - 0.5) * 0.6], pick(rng, ["#ef4444", "#facc15", "#3b82f6", "#22c55e"])))] }),
   },
 };
+
 
 function shadeHex(hex: string, factor: number): string {
   const n = parseInt(hex.slice(1), 16);

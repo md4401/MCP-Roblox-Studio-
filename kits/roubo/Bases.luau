@@ -162,6 +162,33 @@ local function clearPrompts(item: Item)
 	end
 end
 
+-- O RequiresLineOfSight do prompt só vale no cliente: um cliente alterado dispara o prompt através da parede.
+-- Aqui o servidor confere a visão com um raio do personagem até o item (peças sem colisão não bloqueiam).
+local function canSee(player: Player, item: Item): boolean
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return false
+	end
+	local origin = root.Position + Vector3.new(0, 1.5, 0)
+	local target = item.anchor.Position
+	local ignore: { Instance } = { character :: Model, item.instance }
+	for _ = 1, 4 do
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = ignore
+		local hit = workspace:Raycast(origin, target - origin, params)
+		if not hit then
+			return true
+		end
+		if hit.Instance.CanCollide then
+			return false
+		end
+		table.insert(ignore, hit.Instance)
+	end
+	return true
+end
+
 local function addPrompt(item: Item, name: string, action: string, object: string, audience: string, hold: number)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = name
@@ -297,9 +324,16 @@ local function setSpeedFactor(player: Player, factor: number)
 	if not humanoid then
 		return
 	end
-	humanoid:SetAttribute("FatorVelocidade", factor)
 	local base = humanoid:GetAttribute("VelocidadeBase")
-	humanoid.WalkSpeed = (if type(base) == "number" then base else 16) * factor
+	if type(base) ~= "number" then
+		-- Sem o kit Melhorias (que mantém VelocidadeBase): guarda a velocidade atual como base, em vez de 16 fixo,
+		-- para não apagar a velocidade definida pelo jogo.
+		local previous = humanoid:GetAttribute("FatorVelocidade")
+		base = humanoid.WalkSpeed / (if type(previous) == "number" and previous > 0 then previous else 1)
+		humanoid:SetAttribute("VelocidadeBase", base)
+	end
+	humanoid:SetAttribute("FatorVelocidade", factor)
+	humanoid.WalkSpeed = (base :: number) * factor
 end
 
 local function stopCarry(thief: Player): Carry?
@@ -396,6 +430,9 @@ onStealPrompt = function(item: Item, thief: Player)
 	end
 	if Bases.IsLocked(base.model) then
 		notify(thief, "Essa base está trancada.")
+		return
+	end
+	if not canSee(thief, item) then
 		return
 	end
 	local character = thief.Character
@@ -629,7 +666,13 @@ function Bases.AssignBase(player: Player)
 	end)
 	local base = free[1]
 	if not base then
-		notify(player, "Todas as bases estão ocupadas neste servidor.")
+		-- Adiado: na entrada o cliente ainda não está ouvindo o aviso.
+		task.delay(
+			5,
+			notify,
+			player,
+			"Todas as bases estão ocupadas neste servidor: você recebe a próxima que vagar."
+		)
 		return
 	end
 	base.owner = player
@@ -777,6 +820,9 @@ function Bases.SpawnShopItem()
 			return
 		end
 		local base = baseOf[buyer]
+		if not canSee(buyer, item) then
+			return
+		end
 		if not base or not freeSlot(base) then
 			notify(buyer, "Sua base está cheia.")
 			return

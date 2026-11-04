@@ -149,7 +149,12 @@ if Config.LIGACOES then
 		end
 	end
 	ligar("Loja", "ItemComprado", aoComprar)
-	ligar("Melhorias", "Comprada", aoComprar)
+	ligar("Melhorias", "Comprada", function(jogador: any, _id: any, nivel: any)
+		-- Nível 0 é o reset do renascimento (uma vez por melhoria), não uma compra: sem efeito.
+		if nivel ~= 0 then
+			aoComprar(jogador)
+		end
+	end)
 	ligar("Roubo", "ItemComprado", aoComprar)
 
 	local function aoVencer(jogador: any)

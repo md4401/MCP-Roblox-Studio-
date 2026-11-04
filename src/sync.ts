@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
@@ -135,7 +135,8 @@ export async function readManifest(dir: string): Promise<Manifest> {
 export async function writeManifest(dir: string, manifest: Manifest): Promise<void> {
   manifest.updatedAt = new Date().toISOString();
   await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `${MANIFEST_FILE}.${process.pid}.tmp`);
+  // Sufixo aleatório: dois syncs ao mesmo tempo (no mesmo processo) não escrevem no mesmo arquivo temporário.
+  const tmp = join(dir, `${MANIFEST_FILE}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
   await writeFile(tmp, JSON.stringify(manifest, null, 2) + "\n", "utf8");
   await rename(tmp, join(dir, MANIFEST_FILE));
 }

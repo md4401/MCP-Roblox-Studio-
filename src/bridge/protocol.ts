@@ -36,6 +36,8 @@ export interface StudioSession {
   pluginVersion?: string;
   protocolVersion?: number;
   connectedAt: string;
+  /** Esta sessão substituiu outra que ainda estava ativa (outra janela do Studio, ou outro processo local). */
+  replacedPrevious?: boolean;
 }
 
 /** Motivos de um 409 no /poll. */

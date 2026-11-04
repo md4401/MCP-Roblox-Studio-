@@ -116,6 +116,8 @@ local function refresh()
 			row.buy.Text = "Máximo"
 			row.buy.AutoButtonColor = false
 		else
+			-- Depois de um renascimento o nível volta: o botão volta a reagir ao clique.
+			row.buy.AutoButtonColor = true
 			row.buy.Text = ("%d moedas"):format(Formulas.Cost(item, level))
 		end
 	end

@@ -43,6 +43,16 @@ for _, player in Players:GetPlayers() do
 	task.spawn(onPlayer, player)
 end
 
+-- Quem continua no jogo depois da meia-noite (UTC) recebe a recompensa do dia novo sem precisar sair e voltar.
+task.spawn(function()
+	while true do
+		task.wait(60)
+		for _, player in Players:GetPlayers() do
+			task.spawn(Achievements.ClaimDaily, player)
+		end
+	end
+end)
+
 local abate = event("Combate", "Abate")
 if abate then
 	abate.Event:Connect(function(victim: Model, killer: Player?)

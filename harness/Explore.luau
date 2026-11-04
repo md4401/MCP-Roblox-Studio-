@@ -23,6 +23,19 @@ local TAGS = {
 	Inimigo = "ferramenta",
 }
 
+-- Ordem fixa das famílias (o dicionário TAGS não tem ordem garantida: o mesmo lugar daria visitas diferentes).
+local TAG_ORDER = {
+	"Checkpoint",
+	"ObjetivoMissao",
+	"PontoDeVenda",
+	"SpawnRoubo",
+	"Coletavel",
+	"OvoPet",
+	"NPCDialogo",
+	"Recurso",
+	"Inimigo",
+}
+
 local MAX_TARGETS = 10
 local MAX_PER_KEY = 2
 local DWELL = 1.5 -- pausa em cada alvo: é a "janela" para o print
@@ -108,31 +121,40 @@ return function(ctx)
 		return false
 	end
 
-	local function add(key: string, kind: string, inst: Instance)
+	local function add(key: string, kind: string, inst: Instance): boolean
 		if seen[inst] or seenAbove(inst) or not inst:IsDescendantOf(workspace) then
-			return
+			return false
 		end
 		local position = positionOf(inst)
 		if not position then
-			return
+			return false
 		end
 		seen[inst] = true
 		table.insert(found, { key = key, name = inst.Name, kind = kind, instance = inst, position = position })
+		return true
 	end
 
-	for tag, kind in TAGS do
+	for _, tag in TAG_ORDER do
 		for _, inst in CollectionService:GetTagged(tag) do
-			add(tag .. "|" .. string.gsub(inst.Name, "%d+$", ""), kind, inst)
+			add(tag .. "|" .. (string.gsub(inst.Name, "%d+$", "")), TAGS[tag], inst)
 		end
 	end
-	local scanned = 0
+	local accepted = 0
 	for _, descendant in workspace:GetDescendants() do
 		if descendant:IsA("ProximityPrompt") and descendant.Enabled and descendant.Parent then
-			add("prompt|" .. string.gsub(descendant.Parent.Name, "%d+$", ""), "prompt", descendant.Parent)
-			scanned += 1
-			if scanned >= MAX_PROMPTS_SCAN then
-				break
+			-- Conta só os prompts aceitos: repetidos (já vistos por uma tag) não gastam o limite.
+			if add("prompt|" .. (string.gsub(descendant.Parent.Name, "%d+$", "")), "prompt", descendant.Parent) then
+				accepted += 1
+				if accepted >= MAX_PROMPTS_SCAN then
+					break
+				end
 			end
+		end
+	end
+	-- Um alvo cujo ancestral também virou alvo (filho marcado antes do pai) seria visitado duas vezes.
+	for i = #found, 1, -1 do
+		if seenAbove(found[i].instance) then
+			table.remove(found, i)
 		end
 	end
 

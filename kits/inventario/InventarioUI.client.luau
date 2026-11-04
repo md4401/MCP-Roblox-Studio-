@@ -59,8 +59,28 @@ padding.PaddingLeft = UDim.new(0, 12)
 padding.PaddingRight = UDim.new(0, 12)
 padding.Parent = window
 
+-- Fechar: no celular não há tecla I, e no controle o ButtonY abre mas não havia como fechar tocando.
+local closeButton = Instance.new("TextButton")
+closeButton.Name = "Fechar"
+closeButton.AnchorPoint = Vector2.new(1, 0)
+closeButton.Position = UDim2.new(1, 0, 0, 0)
+closeButton.Size = UDim2.fromOffset(32, 32)
+closeButton.BackgroundColor3 = Color3.fromRGB(150, 55, 55)
+closeButton.TextColor3 = Color3.new(1, 1, 1)
+closeButton.FontFace = Font.fromEnum(Enum.Font.GothamBold)
+closeButton.TextSize = 18
+closeButton.Text = "X"
+closeButton.ZIndex = 2
+closeButton.Parent = window
+Instance.new("UICorner").Parent = closeButton
+closeButton.Activated:Connect(function()
+	window.Visible = false
+end)
+
 local grid = Instance.new("ScrollingFrame")
-grid.Size = UDim2.fromScale(1, 1)
+-- Espaço no topo para o botão de fechar.
+grid.Position = UDim2.fromOffset(0, 40)
+grid.Size = UDim2.new(1, 0, 1, -40)
 grid.BackgroundTransparency = 1
 grid.ScrollBarThickness = 6
 grid.AutomaticCanvasSize = Enum.AutomaticSize.Y

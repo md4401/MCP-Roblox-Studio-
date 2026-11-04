@@ -12,7 +12,7 @@ Roblox Studio. Com ele, o **Claude Code** consegue:
 - **montar mundos**: terreno procedural, presets de iluminação, objetos prontos e modelos da Creator Store
   (com remoção de scripts suspeitos);
 - **começar de um template** (obby, simulador, RPG, arena, "roube", "corte", "limpe") ou de **kits prontos**
-  (19 sistemas: dados, moedas, combate, missões, pets, renascimento, roubo…);
+  (20 sistemas: dados, moedas, combate, missões, pets, renascimento, roubo…);
 - **ver o que construiu**: mapa em texto e capturas de tela (opcional);
 - **testar**: playtest com um ou vários jogadores, Output estruturado, desfazer e snapshots;
 - **lembrar do projeto**: design, decisões e um quadro de tarefas por papel, salvos em `.roblox-ai/`;
@@ -451,7 +451,7 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_get_script_source` / `studio_set_script_source` | Ler (inteiro ou por intervalo de linhas, numerado) e escrever scripts (cria se não existir); a sintaxe é checada ao gravar |
 | `studio_edit_script` | Troca só trechos exatos de um script (mais barato e seguro que reenviar o arquivo) |
 | `studio_search_scripts` | Busca texto (ou padrão Lua) em todos os scripts: caminho, linha e trecho |
-| `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível |
+| `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível; `uniqueNames` dá um sufixo (`_2`) quando o nome já existe no pai, e `replaceExisting` apaga todos os homônimos antes |
 | `studio_batch` | Várias operações (criar, alterar, apagar, mover, clonar, script, editar, construir) numa chamada e num só Ctrl+Z; atômico por padrão |
 | `studio_history` | `undo`/`redo` (N passos) e snapshots: `snapshot` copia uma pasta/modelo, `restore` volta a ele, `list`, `delete` |
 | `studio_chat_reply` | Responde no painel de chat do Studio (usada pelo Claude nas mensagens do [chat](#chat-dentro-do-studio)) |
@@ -704,7 +704,7 @@ O comando **`/mapa [rapido|avancado|cidade|interior|terreno] <descrição>`** se
 calçadas → construções → áreas públicas → vegetação → iluminação → decoração → revisão com prints. Exemplo: `/mapa cidade Uma cidade moderna para roleplay, com ruas
 largas, prédios comerciais, casas, praça central, árvores, postes e calçadas`.
 
-**Limites:** tudo é feito de peças (sem malhas nem texturas próprias); a cidade é uma grade planejada, não orgânica; uma cidade de 240x240 tem cerca de 2.500 a 4.000 peças
+**Limites:** tudo é feito de peças (sem malhas nem texturas próprias); a cidade é uma grade planejada, não orgânica; uma cidade de 240x240 tem cerca de 2.400 a 4.000 peças
 (use `density: "baixa"` para celular). **Não testado em um Studio real nesta versão:** a aparência e as proporções, o rio escavado no terreno, a escala por `ScaleTo` e o desempenho.
 A geometria é conferida por testes automáticos (lotes fora das ruas, sem sobreposição, móveis dentro do cômodo e longe da porta).
 
@@ -812,11 +812,11 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `dados` | Salvamento dos jogadores (DataStore com tentativas, autosave, `BindToClose`) e API `PlayerData` | — |
 | `moedas` | Moeda salva, API `Currency` (`Add`/`Spend`) e placar (leaderstats) | dados |
 | `checkpoints` | Checkpoints por tag + atributo `Ordem`, renascimento no último alcançado | dados |
-| `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim | — |
+| `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim; com 2+ jogadores acaba quando sobra um (`LAST_STANDING`) | — |
 | `loja` | Catálogo compartilhado e compra validada no servidor (RemoteFunction), itens salvos e entregues | moedas |
 | `combate` | Ataque corpo a corpo validado no servidor (alcance, direção, intervalo, dano por arma), inimigos que perseguem e golpeiam, reaparecimento, números de dano, evento `Abate` e moedas por abate | — (usa `moedas` se houver) |
-| `inventario` | Itens empilháveis salvos (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor e janela padrão (tecla I) | dados |
-| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas (moedas, XP, itens), rastreador e avisos | dados (integra `combate`, `inventario`, `moedas`, `niveis` se houver) |
+| `inventario` | Itens empilháveis salvos (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor, janela padrão (tecla I) e `Inventory.CanAdd` (cabem todos?) | dados |
+| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas (moedas, XP, itens — a missão espera espaço no inventário em vez de perder o item), rastreador e avisos | dados (integra `combate`, `inventario`, `moedas`, `niveis` se houver) |
 | `niveis` | XP salvo com curva configurável, vida extra por nível, placar, barra de XP e aviso de subida; XP por abate e por missão | dados (integra `combate`) |
 | `habilidades` | Habilidades em Q/E/R e botões de toque com recarga validada no servidor (investida, golpe em área, cura), nível mínimo | — (integra `combate`, `niveis` se houver) |
 | `dialogos` | Árvores de diálogo em NPCs (ProximityPrompt) com escolhas validadas no servidor; podem iniciar missões ou dar itens/moedas uma vez por jogador | dados (integra `missoes`, `inventario`, `moedas`) |
@@ -825,10 +825,10 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `renascimento` | Renascer zera moedas (e melhorias/mochila, por opção) por um multiplicador permanente de moedas | moedas (integra `melhorias`, `mochila`) |
 | `mochila` | Recursos com capacidade (melhorável) e pontos de venda que trocam tudo por moedas; HUD de carga | moedas (integra `melhorias`) |
 | `pets` | Ovos no mapa com chances por raridade; pets salvos seguem o jogador e multiplicam moedas; janela (tecla P) | moedas |
-| `coleta` | **"Corte/minere/quebre um…"**: objetos com vida golpeados com ferramenta (Machado incluso), barra de vida, recompensa e reaparecimento | — (integra `mochila`, `melhorias`, `moedas`) |
+| `coleta` | **"Corte/minere/quebre um…"**: objetos com vida golpeados com ferramenta (Machado incluso), barra de vida, recompensa dividida pelo dano de cada jogador (`SHARE_REWARD`) e reaparecimento | — (integra `mochila`, `melhorias`, `moedas`) |
 | `limpeza` | **"Limpe um…"**: manchas que somem com o esfregão (incluso), moedas proporcionais, regeneração, zonas que liberam a próxima com barreiras | — (integra `dados`, `moedas`, `melhorias`) |
 | `efeitos` | **Efeitos em jogo**: `Efeitos.Tocar/Anexar/Raio/Anel/Numero`, auras e trilhas por atributo do jogador, clima que segue a câmera, efeitos de tela (flash, vinheta, tremor, desfoque, transição) e de interface (confete, brilho, aviso), animação por tag e ligação automática com os outros kits (abate, nível, coleta, compra, missão...) | — |
-| `roubo` | **"Roube um…"**: base por jogador com vagas, loja de itens que rendem moedas/s, roubo com entrega, devolução e tranca da base | moedas |
+| `roubo` | **"Roube um…"**: base por jogador com vagas, loja de itens que rendem moedas/s, roubo com entrega (conferida no servidor), devolução e tranca da base; o item roubado só sai dos dados do dono na entrega, e se o dono sai o roubo é cancelado | moedas |
 
 Os multiplicadores são do kit `moedas`: `Currency.AddBoosted(jogador, base)` aplica todos os registrados
 (`renascimento`, `pets`, e os que o jogo criar com `Currency.RegisterMultiplier`), então toda recompensa dos
@@ -967,6 +967,9 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 - Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).
 - O chat só aceita mensagens da sessão do Studio conectada (identificador aleatório), com limite de tamanho e
   de frequência; um pedido de permissão só é liberado com um identificador que o próprio Claude Code emitiu.
+- A ponte não autentica quem conecta: qualquer programa do seu computador pode abrir uma sessão em `127.0.0.1`
+  (o plugin não tem onde guardar um segredo). Risco aceito por ser só local; quando uma conexão substitui outra que
+  ainda estava ativa, o `studio_status` avisa.
 
 ## Próximos passos (roadmap)
 
