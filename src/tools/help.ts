@@ -1,6 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { CITY_HELP } from "../city.js";
 import { EFFECTS_HELP } from "../effects.js";
+import { INTERIOR_HELP } from "../interior.js";
+import { REGION_HELP } from "../region.js";
+import { ROAD_HELP } from "../roads.js";
+import { WATER_HELP } from "../water.js";
 import { STRUCTURE_HELP } from "../structures.js";
 import { UI_HELP } from "../uiLayout.js";
 import { safe, text } from "./util.js";
@@ -117,7 +122,9 @@ Se start falhar com HttpService/ponte: use studio_run_playtest (explore) como al
 Depois de gerar, confira com studio_view (map ou screenshot).`,
 
   prefabs: `studio_prefab e studio_lighting
-- studio_prefab sem name lista: arvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre.
+- studio_prefab sem name lista (27): arvore, pinheiro, pedra, arbusto, flores, grama_alta, tronco, casa, poste, semaforo, cerca, muro_baixo, portao, banco, mesa_de_piquenique, barraca,
+  caixote, lixeira, hidrante, placa, caixa_de_correio, cone, ponte, torre, caixa_dagua, estatua, carro.
+  minDistance (distância mínima entre os objetos) e avoid (retângulos [x, z, largura, profundidade] a evitar) impedem sobreposição e plantar sobre ruas.
   position [x,y,z] (pé do objeto), count + radius espalham numa área (árvores/pedras variam de tamanho),
   scale, seed (mesma semente = mesmo resultado), rotation (graus), length (cerca/ponte). Sempre assenta no chão.
   Cada modelo tem uma peça invisível "Base" como PrimaryPart.
@@ -133,6 +140,44 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
 - Recompensas em moedas usam Currency.AddBoosted: renascimento e pets multiplicam tudo sem código extra.
 - Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
   progressão = renascimento + pets. Ferramentas: Tool com @FerramentaColeta / @FerramentaLimpeza.`,
+
+  diagnostico: `studio_diagnose — achar erros nos scripts SEM executar o jogo (leitura estática de todos os scripts + lista de instâncias)
+action check (padrão): verificações (checks) — escolha algumas ou rode todas:
+- referencias: WaitForChild/FindFirstChild/caminhos (game.ReplicatedStorage.X.Y, script.Parent.Z, variáveis intermediárias) e require que apontam
+  para algo que não existe no lugar, com "Você quis dizer …?". WaitForChild que falta no servidor = "Infinite yield"; require de algo que não é ModuleScript.
+  Ignora o que o próprio código cria em tempo de execução (Instance.new + Name), propriedades, eventos, Players/personagem e comentários.
+- remotes: cliente dispara (FireServer/InvokeServer) sem ouvinte no servidor (OnServerEvent/OnServerInvoke); servidor dispara (FireClient/FireAllClients)
+  sem OnClientEvent; remote que não existe; FireServer em RemoteFunction ou InvokeServer em RemoteEvent. Nomes iguais em lugares diferentes contam juntos.
+- seguranca: argumentos de remote (depois de player) usados sem validar tipo/faixa (aviso); valor do cliente somado em moeda/placar/vida ou aplicado em
+  atributo (erro); require(número), loadstring, getfenv/setfenv (backdoor).
+- execucao: LocalScript fora de StarterPlayerScripts/StarterGui/StarterPack/ReplicatedFirst, Script comum em ReplicatedStorage, Script de servidor usando
+  LocalPlayer/UserInputService/câmera, LocalScript usando ServerScriptService/ServerStorage/OnServerEvent/FireClient.
+- qualidade: while true sem task.wait (trava), DataStore sem pcall/tentativas, wait()/spawn()/delay() antigos, Instance.new com pai no 2º argumento.
+scope = só mostra achados debaixo daquele caminho (a análise usa o lugar todo, senão os remotes não casariam).
+Cada achado: gravidade (✗ erro, ⚠ aviso, ℹ info), script:linha, o problema e a correção sugerida.
+action overview + script: resumo estrutural (serviços, require, funções com linha, eventos, remotes, tags, atributos, DataStore, configuração) para EXPLICAR como o script funciona; leia o código com studio_get_script_source para os detalhes.
+Fluxo de depuração: 1) studio_get_output (erros reais com linha) 2) studio_diagnose (causas prováveis) 3) ler o trecho 4) studio_edit_script 5) confirmar com playtest.
+Limites: é heurístico (sem análise completa de Luau): referências montadas dinamicamente (nomes em variáveis, loops) não são vistas, e achados "aviso"
+dependem de contexto. Não substitui jogar (studio_run_playtest / studio_play).`,
+
+  cidade: `Cidades, ruas, água e cenário planejado
+${CITY_HELP}
+
+${ROAD_HELP}
+
+${WATER_HELP}
+
+ESCALAS E PROPORÇÕES (studs): personagem ≈ 5 de altura e 2 de largura; porta 5x7,5; andar 11; calçada 5; rua de mão dupla 22 (carro 4,2x9); quarteirão 50–70;
+lote de casa 20x20, prédio 24x24; poste 12; árvore 8–14; banco 6x2; praça com fonte raio 5–10. Prédios mais altos no centro, casas na periferia, praça no meio, árvores
+e postes alternados nas calçadas, ruas sem becos sem saída, um ponto focal por vista (fonte, torre).
+PLANEJAR UM MAPA GRANDE (ordem): 1) área total e estilo 2) regiões (cidade, parque, lago, floresta) no papel 3) terreno (studio_terrain generate/heightmap) e água (studio_water)
+4) ruas e calçadas (studio_city ou studio_road) 5) construções (studio_city/studio_structure) 6) áreas públicas (praça, fonte) 7) vegetação (studio_prefab com minDistance e avoid
+para não cobrir ruas) 8) iluminação (studio_lighting + postes) 9) decoração (carros, placas, hidrantes, lixeiras, bancos) 10) revisar (studio_view top/iso, /melhorar-design).
+studio_prefab: avoid = retângulos [x, z, largura, profundidade] para não plantar sobre ruas/lagos; minDistance = distância mínima entre os objetos (sem sobreposição).`,
+
+  interior: INTERIOR_HELP,
+
+  regiao: REGION_HELP,
 
   efeitos: EFFECTS_HELP,
 

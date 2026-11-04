@@ -24,7 +24,8 @@ Não corrige código nem altera o mapa.
    Sem suporte a playtest: `studio_start_simulation` + roteiro manual.
 3. **Física/mapa/desempenho:** `studio_summarize_place` com `perf: true`; `studio_view` (`map`/`screenshot`)
    para buracos e objetos fora do lugar; com `studio_run_luau`, falta de `SpawnLocation` e objetos abaixo do limite.
-4. **Código:** `studio_search_scripts` por padrões de risco (`wait(`, `spawn(`, `OnServerEvent` sem validação,
+4. **Código:** `studio_diagnose` primeiro (referências quebradas, remotes sem par, validação de argumentos, scripts no lugar errado); depois
+   o resto — `studio_search_scripts` por padrões de risco (`wait(`, `spawn(`, `OnServerEvent` sem validação,
    moedas/dano no cliente, DataStore sem `pcall`, `while true` sem `task.wait`); leia só os trechos suspeitos.
 4b. **Efeitos:** `studio_play` (`start`, andar, `shot`) para ver partículas, trilhas, auras e clima em movimento; `studio_summarize_place`
    `perf: true` avisa quando passam de ~1500 partículas/s.

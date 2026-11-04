@@ -152,10 +152,10 @@ npm.cmd run install-agents
 ```
 
 Instala 6 subagentes (game designer, construtor de mundos, programador, designer de interface, testador e
-especialista em correções) e os comandos `/criar-jogo`, `/continuar-jogo`, `/replicar` e `/melhorar-design` em `%USERPROFILE%\.claude`
+especialista em correções) e os comandos `/criar-jogo`, `/continuar-jogo`, `/replicar`, `/melhorar-design` e `/mapa` em `%USERPROFILE%\.claude`
 (vale para todos os projetos). Para instalar só em um jogo: `npm.cmd run install-agents -- --project "<pasta do jogo>"`.
 
-✅ **Deu certo se** a saída termina com `10 arquivos instalados em …`. Sem isso o servidor funciona do mesmo
+✅ **Deu certo se** a saída termina com `11 arquivos instalados em …`. Sem isso o servidor funciona do mesmo
 jeito, mas a IA principal faz tudo sozinha (veja [Como usar](#como-usar)).
 
 ### Passo 4 — Registrar o servidor no Claude Code
@@ -323,7 +323,7 @@ Se instalou os especialistas (passo 3):
 ```powershell
 $agentes = "construtor-de-mundos", "designer-de-interface", "especialista-em-correcoes", "game-designer", "programador", "testador"
 foreach ($a in $agentes) { Remove-Item "$env:USERPROFILE\.claude\agents\$a.md" -ErrorAction SilentlyContinue }
-foreach ($c in "criar-jogo", "continuar-jogo", "replicar", "melhorar-design") { Remove-Item "$env:USERPROFILE\.claude\commands\$c.md" -ErrorAction SilentlyContinue }
+foreach ($c in "criar-jogo", "continuar-jogo", "replicar", "melhorar-design", "mapa") { Remove-Item "$env:USERPROFILE\.claude\commands\$c.md" -ErrorAction SilentlyContinue }
 ```
 
 No macOS, os arquivos ficam em `~/Documents/Roblox/Plugins/RobloxAIGameBuilder.lua` e em `~/.claude/agents` e
@@ -456,6 +456,7 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_history` | `undo`/`redo` (N passos) e snapshots: `snapshot` copia uma pasta/modelo, `restore` volta a ele, `list`, `delete` |
 | `studio_chat_reply` | Responde no painel de chat do Studio (usada pelo Claude nas mensagens do [chat](#chat-dentro-do-studio)) |
 | `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, ver, terreno, prefabs, kits, sync |
+| `studio_diagnose` | **Diagnóstico estático** (sem executar): referências a instâncias que não existem, remotes sem par entre cliente e servidor, argumentos de remote sem validação, scripts no lugar errado, laços sem `task.wait`, DataStore sem `pcall`, backdoors; `overview` resume um script para explicar como ele funciona |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
 | `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes + verificações Luau |
 | `studio_play` | **Jogar de verdade**: sessão ao vivo em que o Claude anda, vira a câmera, aperta prompts, usa ferramentas e tira prints, vendo o resultado de cada passo (`start` / `do` / `stop`) |
@@ -523,9 +524,14 @@ macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduz
 | --- | --- |
 | `studio_terrain` | Formas (`block`, `ball`, `cylinder`, `wedge`), `clear`, `paint` (troca material numa região) `generate`: ilha, montanhas, planície ou lago com ruído por semente, materiais por altura e água, e `heightmap`: relevo a partir de uma matriz de alturas/materiais (para copiar o mapa de uma imagem) |
 | `studio_lighting` | Presets de iluminação: dia, entardecer, noite, nublado, neblina, neon (Lighting, Atmosphere, cor e bloom) |
-| `studio_prefab` | Objetos prontos gerados pelo servidor: árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre; `count` espalha N com variação numa área; sempre assentados no chão |
+| `studio_prefab` | 27 objetos prontos (árvore, arbusto, flores, grama alta, pedra, tronco, casa, poste, semáforo, cerca, muro, portão, banco, mesa de piquenique, barraca, lixeira, hidrante, placa, caixa de correio, cone, carro, ponte, torre, caixa d'água, estátua...); `count` espalha N com variação numa área, `minDistance` e `avoid` impedem sobreposição e plantar sobre ruas; sempre assentados no chão |
 | `studio_structure` | **Prédio** com andares, janelas e porta de verdade (as paredes são montadas ao redor das aberturas, dá para entrar), **torre**, **muralha** com ameias, **arco** e **escada**, em 6 estilos (medieval, rustico, moderno, cartoon, scifi, deserto) |
 | `studio_effect` | **Efeitos visuais** (58 prontos e ajustáveis): partículas (fogo, fumaça, faíscas, brilho, magia, cura, gelo, explosão, confete...), aura de corpo, trilhas, raios entre dois pontos, contorno/escudo/luz, clima (chuva, neve, neblina, folhas, vaga-lumes...) e animação de objetos por tag (girar, flutuar, pulsar...); `list`, `add`, `preview`, `remove` |
+| `studio_city` | **Cidade planejada**: grade de quarteirões, ruas de mão dupla, calçadas com meio-fio, faixas de pedestre, lotes, prédios (altos no centro, casas na periferia) com a porta para a calçada, praça central com fonte, árvores e postes, carros e spawn |
+| `studio_road` | **Ruas, calçadas, trilhas e ciclovias** por uma linha de pontos, com curvas suaves, faixas e meio-fio |
+| `studio_water` | **Rio** (escava o terreno em curva), **lagoa**, **piscina** e **fonte** com jatos |
+| `studio_interior` | **Cômodos mobiliados** (sala, quarto, cozinha, banheiro, escritório, loja, restaurante, bar...) e 30+ móveis; mobilia o interior de um prédio por andar |
+| `studio_region` | **Editar partes do mapa**: escalar, trocar o estilo, detectar o estilo existente, regenerar uma área, expandir o mapa, spawns, colisão/sombra em lote e otimização |
 | `studio_asset` | Creator Store: `search` por palavra e `insert` por ID |
 
 **Modelos da Creator Store** podem trazer scripts maliciosos (backdoors). Por isso todo modelo inserido é
@@ -665,6 +671,42 @@ upload automático. Aparência, cores e taxas são estimativas: ajuste com `colo
 partículas (o `perf: true` do `studio_summarize_place` avisa acima de ~1500/s). A animação por tag é só visual (no cliente) e não
 muda a colisão. **Não testado em um Studio real nesta versão:** a aparência dos efeitos, o caminho das texturas embutidas, o
 `Emit`/pré-visualização no editor, trilhas e raios, o clima seguindo a câmera e o desempenho no celular.
+
+### Depurar, explicar e corrigir
+
+| Preciso… | Como |
+| --- | --- |
+| Ler os erros | `studio_get_output` (script, linha e stack); o playtest traz os erros do servidor e do cliente (`[client]`) |
+| Achar a causa sem rodar o jogo | `studio_diagnose` (`check`): **referências** que não existem (com "você quis dizer…?"), **remotes** sem par entre cliente e servidor (ou inexistentes, ou de classe errada), **segurança** (argumento do cliente sem validar, moeda ou vida aplicada direto, `loadstring`/`require(número)`), **onde o script roda** (LocalScript no servidor, Script em ReplicatedStorage, API de cliente no servidor) e **qualidade** (`while true` sem `task.wait`, DataStore sem `pcall`) |
+| Entender um script | `studio_diagnose` `overview` + `script`: serviços, `require`, funções com linha, eventos, remotes, tags e atributos; o Claude lê o código (`studio_get_script_source`) e explica |
+| Corrigir o script que selecionei | `studio_selection` devolve a seleção; `studio_edit_script` corrige o trecho (com checagem de sintaxe); `studio_history` desfaz |
+| Confirmar | `studio_run_playtest` / `studio_play` reproduzem e provam que sumiu |
+
+O diagnóstico é **heurístico**: lê o código-fonte e a lista de instâncias, mas não executa Luau. Não vê referências montadas dinamicamente
+(nomes guardados em variáveis ou gerados em laços) e ignora o que o próprio código cria em tempo de execução. Os achados vêm com
+gravidade (erro, aviso, informação) e correção sugerida; confirme jogando. O próprio teste do projeto roda o diagnóstico nos 81 scripts dos
+kits, que passam sem erros nem avisos.
+
+### Cidades, ruas, água, interiores e edição de região
+
+Para mapas grandes o Claude não "espalha peças": ele **planeja** (área, regiões, ruas, lotes, praça) e gera tudo alinhado, sem sobreposição.
+
+| Quero… | Ferramenta | O que acontece |
+| --- | --- | --- |
+| Uma cidade inteira | `studio_city` | Grade de quarteirões, ruas de mão dupla com faixa amarela, calçadas com meio-fio, faixas de pedestre, lotes, prédios mais altos no centro e casas na periferia (porta para a calçada), praça central com fonte, bancos e árvores, árvores e postes nas calçadas, carros e spawn; devolve um mapa em texto da divisão |
+| Ruas ou caminhos livres | `studio_road` | Rua, calçada, trilha (terra, pedra, madeira, areia, cascalho) ou ciclovia por pontos `[x, z]`, com curvas suaves |
+| Rio, lagoa, piscina, fonte | `studio_water` | Rio e lagoa escavam o terreno e enchem de água; piscina e fonte são peças (a fonte tem jatos) |
+| Mobiliar por dentro | `studio_interior` | 10 tipos de cômodo e 30+ móveis, só o que cabe e sem bater em outro; `from` + `floor` mobilia o interior de um prédio |
+| Mais natureza e decoração | `studio_prefab` | 27 objetos; `minDistance` e `avoid` para não sobrepor nem cobrir ruas |
+| Mexer no que já existe | `studio_region` | `scale` ("aumente esse prédio em 30%"), `restyle` (troca o estilo), `detect` (estilo do mapa existente), `clear` (regenerar uma área), `expand` (ampliar o mapa), `spawn`, `setup`/`optimize` |
+
+O comando **`/mapa [rapido|avancado|cidade|interior|terreno] <descrição>`** segue o roteiro de planejamento: área total → regiões → terreno e água → ruas e
+calçadas → construções → áreas públicas → vegetação → iluminação → decoração → revisão com prints. Exemplo: `/mapa cidade Uma cidade moderna para roleplay, com ruas
+largas, prédios comerciais, casas, praça central, árvores, postes e calçadas`.
+
+**Limites:** tudo é feito de peças (sem malhas nem texturas próprias); a cidade é uma grade planejada, não orgânica; uma cidade de 240x240 tem cerca de 2.500 a 4.000 peças
+(use `density: "baixa"` para celular). **Não testado em um Studio real nesta versão:** a aparência e as proporções, o rio escavado no terreno, a escala por `ScaleTo` e o desempenho.
+A geometria é conferida por testes automáticos (lotes fora das ruas, sem sobreposição, móveis dentro do cômodo e longe da porta).
 
 ### Replicar uma imagem de referência
 
@@ -910,7 +952,7 @@ src/project/store.ts     memória persistente
 src/prompts.ts           prompts novo_jogo / continuar_jogo
 plugin/                  plugin do Roblox Studio (Luau, arquivo único)
 .claude/agents/          subagentes especialistas
-.claude/commands/        /criar-jogo, /continuar-jogo, /replicar e /melhorar-design (IA principal)
+.claude/commands/        /criar-jogo, /continuar-jogo, /replicar, /melhorar-design e /mapa (IA principal)
 scripts/                 install-plugin.mjs, install-agents.mjs
 ```
 

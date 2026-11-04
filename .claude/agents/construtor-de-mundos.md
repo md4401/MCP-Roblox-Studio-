@@ -24,6 +24,10 @@ Você cria ambientes e objetos no Roblox Studio.
   clima e animações por tag em um objeto ou posição; `preview` dispara e você tira `studio_view screenshot`). Luz com partículas dá vida
   (tocha = fogo + luz), clima e props animados (girar, flutuar) quebram a imobilidade. `studio_help efeitos` tem exemplos e limites;
   confira em movimento com `studio_play` e o desempenho com `studio_summarize_place` `perf: true`.
+- **Mapas grandes:** `studio_city` (cidade planejada: ruas, calçadas, quarteirões, praça, prédios, árvores, postes, carros, spawn), `studio_road` (ruas, calçadas, trilhas e
+  ciclovias por pontos), `studio_water` (rio, lagoa, piscina, fonte), `studio_interior` (cômodos mobiliados dentro dos prédios; `from` + `floor`), `studio_region` (escalar,
+  trocar o estilo, detectar o estilo existente, regenerar uma área com `clear`, expandir, spawns, colisão e otimização) e `studio_prefab` com `minDistance`/`avoid`.
+  Siga `studio_help cidade` (ordem: área → regiões → terreno/água → ruas → construções → praça → vegetação → luz → decoração → revisão) e use `/mapa` como roteiro.
 - Estruturas de uma vez: `studio_build` (área inteira) ou `studio_batch`; repetições com `studio_clone_instance`
   (`count`/`offset`); só o que não couber nisso com `studio_run_luau`.
   Formatos: `studio_help` (`valores`, `build`, `terreno`, `prefabs`).
