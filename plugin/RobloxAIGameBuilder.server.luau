@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.15.0"
+local VERSION = "0.16.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -1846,6 +1846,344 @@ handlers.view_restore = function()
 	return { restored = false }
 end
 
+-- Caixa e giro (Y) de um objeto, ou de uma peça dentro dele (ex.: "Fundacao" de um prédio do studio_structure).
+handlers.bounds_of = function(p)
+	local inst = resolve(p.path)
+	local target = inst
+	if type(p.part) == "string" then
+		local found = inst:FindFirstChild(p.part, true)
+		if found and found:IsA("BasePart") then
+			target = found
+		end
+	end
+	local center, size = boundsOf(target)
+	local cf = if target:IsA("BasePart")
+		then (target :: BasePart).CFrame
+		elseif target:IsA("Model") then (target :: Model):GetPivot()
+		else CFrame.new()
+	local _, yaw = cf:ToEulerAnglesYXZ()
+	return { path = pathOf(target), center = serialize(center), size = serialize(size), yaw = round(math.deg(yaw), 2) }
+end
+
+-- Edição de região (studio_region): ajustes em lote, escala, limpeza, expansão e análise de estilo.
+local function positionOfPV(inst: Instance): Vector3?
+	if inst:IsA("BasePart") then
+		return (inst :: BasePart).Position
+	elseif inst:IsA("Model") then
+		return (inst :: Model):GetPivot().Position
+	end
+	return nil
+end
+
+local function regionContains(region: any, position: Vector3): boolean
+	local center, size = toVector3(region.center), toVector3(region.size)
+	local d = position - center
+	return math.abs(d.X) <= size.X / 2 and math.abs(d.Y) <= size.Y / 2 and math.abs(d.Z) <= size.Z / 2
+end
+
+local function insideCharacter(inst: Instance): boolean
+	local model = inst:FindFirstAncestorOfClass("Model")
+	while model do
+		if model:FindFirstChildOfClass("Humanoid") then
+			return true
+		end
+		model = model:FindFirstAncestorOfClass("Model")
+	end
+	return false
+end
+
+local function ruleMatches(rule: any, inst: Instance, region: any): boolean
+	if rule.class and not inst:IsA(rule.class) then
+		return false
+	end
+	if rule.name then
+		local ok, found = pcall(string.find, inst.Name, rule.name)
+		if not ok or not found then
+			return false
+		end
+	end
+	local area = rule.region or region
+	if area then
+		local position = positionOfPV(inst)
+		if not position or not regionContains(area, position) then
+			return false
+		end
+	end
+	if rule.maxSize or rule.minSize or rule.unanchoredOnly then
+		if not inst:IsA("BasePart") then
+			return false
+		end
+		local part = inst :: BasePart
+		if rule.maxSize and part.Size.Magnitude > rule.maxSize then
+			return false
+		end
+		if rule.minSize and part.Size.Magnitude < rule.minSize then
+			return false
+		end
+		if rule.unanchoredOnly and (part.Anchored or insideCharacter(part)) then
+			return false
+		end
+	end
+	return true
+end
+
+handlers.bulk_set = function(p)
+	local root = resolve(p.path or "Workspace")
+	local rules = p.rules
+	if type(rules) ~= "table" or #rules == 0 then
+		error("rules deve ter ao menos uma regra", 0)
+	end
+	local function run()
+		local scanned = 0
+		local counts, samples = {}, {}
+		local list = root:GetDescendants()
+		table.insert(list, 1, root)
+		for _, inst in list do
+			scanned += 1
+			if scanned > 80000 then
+				break
+			end
+			if scanned % 2000 == 0 then
+				task.wait()
+			end
+			if not isInternal(inst) and not inst:IsA("Terrain") then
+				for index, rule in rules do
+					if ruleMatches(rule, inst, p.region) then
+						counts[index] = (counts[index] or 0) + 1
+						if not p.dryRun and rule.properties then
+							local ok, _, errors = pcall(applyProperties, inst, rule.properties)
+							if not ok then
+								if #samples < 5 then
+									table.insert(samples, pathOf(inst))
+								end
+							elseif errors and next(errors) and #samples < 5 then
+								table.insert(samples, pathOf(inst) .. ": " .. tostring(next(errors)))
+							end
+						end
+					end
+				end
+			end
+		end
+		return { scanned = scanned, counts = counts, errors = samples, dryRun = p.dryRun == true }
+	end
+	if p.dryRun then
+		return run()
+	end
+	assertEditable()
+	return withHistory("ajuste em lote", run)
+end
+
+local function boxOf(inst: Instance)
+	local ok, center, size = pcall(boundsOf, inst)
+	if ok then
+		return center, size
+	end
+	return nil
+end
+
+local function scaleAbout(inst: Instance, origin: Vector3, factor: number)
+	if inst:IsA("Model") then
+		local model = inst :: Model
+		local pivot = model:GetPivot()
+		model:ScaleTo(model:GetScale() * factor)
+		model:PivotTo(CFrame.new(origin + (pivot.Position - origin) * factor) * pivot.Rotation)
+	elseif inst:IsA("BasePart") then
+		local part = inst :: BasePart
+		local cf = part.CFrame
+		part.Size = part.Size * factor
+		part.CFrame = CFrame.new(origin + (cf.Position - origin) * factor) * cf.Rotation
+	else
+		for _, child in inst:GetChildren() do
+			scaleAbout(child, origin, factor)
+		end
+	end
+end
+
+handlers.scale_instances = function(p)
+	assertEditable()
+	local factor = tonumber(p.factor)
+	if not factor or factor < 0.05 or factor > 20 then
+		error("factor deve estar entre 0,05 e 20", 0)
+	end
+	return withHistory("escalar", function()
+		local done = {}
+		for _, path in p.paths do
+			local inst = resolve(path)
+			local center, size = boxOf(inst)
+			if not center or not size then
+				error(("'%s' não tem peças para escalar"):format(path), 0)
+			end
+			local origin = if p.pivot == "center"
+				then center
+				else Vector3.new(center.X, center.Y - size.Y / 2, center.Z)
+			if type(p.pivot) == "table" then
+				origin = toVector3(p.pivot)
+			end
+			scaleAbout(inst, origin, factor)
+			table.insert(done, pathOf(inst))
+		end
+		return { scaled = done, factor = factor }
+	end)
+end
+
+handlers.region_clear = function(p)
+	local root = resolve(p.path or "Workspace")
+	local region = { center = p.center, size = p.size }
+	local classes = p.classes
+	local victims = {}
+	local function visit(inst: Instance)
+		for _, child in inst:GetChildren() do
+			if
+				not isInternal(child)
+				and not child:IsA("Terrain")
+				and not child:IsA("Camera")
+				and not insideCharacter(child)
+			then
+				local position = positionOfPV(child)
+				local matches = position ~= nil and regionContains(region, position)
+				if matches and classes then
+					matches = false
+					for _, className in classes do
+						if child:IsA(className) then
+							matches = true
+						end
+					end
+				end
+				if matches and p.name then
+					local ok, found = pcall(string.find, child.Name, p.name)
+					matches = ok and found ~= nil
+				end
+				if matches then
+					table.insert(victims, child)
+				elseif not position then
+					visit(child) -- pastas e outros contêineres: procura dentro
+				end
+			end
+		end
+	end
+	visit(root)
+	local names = {}
+	for i, inst in victims do
+		if i <= 200 then
+			table.insert(names, pathOf(inst))
+		end
+	end
+	if p.dryRun then
+		return { count = #victims, names = names, dryRun = true }
+	end
+	assertEditable()
+	return withHistory("limpar região", function()
+		for _, inst in victims do
+			inst:Destroy()
+		end
+		local terrainCleared = false
+		if p.terrain then
+			workspace.Terrain:FillBlock(CFrame.new(toVector3(p.center)), toVector3(p.size), Enum.Material.Air)
+			terrainCleared = true
+		end
+		return { count = #victims, names = names, terrain = terrainCleared }
+	end)
+end
+
+local function shiftTopLevel(inst: Instance, delta: Vector3)
+	if inst:IsA("PVInstance") then
+		(inst :: PVInstance):PivotTo((inst :: PVInstance):GetPivot() + delta)
+	else
+		for _, child in inst:GetChildren() do
+			shiftTopLevel(child, delta)
+		end
+	end
+end
+
+handlers.region_expand = function(p)
+	assertEditable()
+	local source = resolve(p.path)
+	local offset = toVector3(p.offset)
+	local count = math.clamp(math.floor(tonumber(p.count) or 1), 1, 12)
+	return withHistory("expandir mapa", function()
+		local created = {}
+		for i = 1, count do
+			local copy = source:Clone()
+			if not copy then
+				error("a instância não pode ser clonada (Archivable = false?)", 0)
+			end
+			copy.Name = ("%s_%d"):format(p.newName or source.Name, i + 1)
+			shiftTopLevel(copy, offset * i)
+			if p.removeSpawns ~= false then
+				for _, d in copy:GetDescendants() do
+					if d:IsA("SpawnLocation") then
+						d:Destroy()
+					end
+				end
+			end
+			copy.Parent = source.Parent
+			table.insert(created, pathOf(copy))
+		end
+		return { created = created }
+	end)
+end
+
+handlers.terrain_copy = function(p)
+	assertEditable()
+	local terrain = workspace.Terrain
+	local center, size, offset = toVector3(p.center), toVector3(p.size), toVector3(p.offset)
+	return withHistory("copiar terreno", function()
+		local function cell(position: Vector3): Vector3int16
+			local c = terrain:WorldToCell(position)
+			return Vector3int16.new(c.X, c.Y, c.Z)
+		end
+		local low = center - size / 2
+		local region = Region3int16.new(cell(low), cell(center + size / 2))
+		local copy = terrain:CopyRegion(region)
+		terrain:PasteRegion(copy, cell(low + offset), true)
+		return { copied = true }
+	end)
+end
+
+handlers.style_scan = function(p)
+	local root = resolve(p.path)
+	local materials, colors = {}, {}
+	local parts, total = 0, 0
+	local list = root:GetDescendants()
+	table.insert(list, 1, root)
+	for _, inst in list do
+		if inst:IsA("BasePart") and not isInternal(inst) and not inst:IsA("Terrain") then
+			parts += 1
+			if parts > 8000 then
+				break
+			end
+			local part = inst :: BasePart
+			local weight =
+				math.max(0.1, part.Size.X * part.Size.Y + part.Size.Y * part.Size.Z + part.Size.X * part.Size.Z)
+			if part.Transparency < 0.9 then
+				local key = ("%02x%02x%02x"):format(
+					bit32.band(math.floor(part.Color.R * 255), 0xF0),
+					bit32.band(math.floor(part.Color.G * 255), 0xF0),
+					bit32.band(math.floor(part.Color.B * 255), 0xF0)
+				)
+				colors[key] = (colors[key] or 0) + weight
+				materials[part.Material.Name] = (materials[part.Material.Name] or 0) + weight
+				total += weight
+			end
+		end
+	end
+	local function top(tbl: { [string]: number }, n: number)
+		local list2 = {}
+		for key, weight in tbl do
+			table.insert(list2, { key = key, weight = weight })
+		end
+		table.sort(list2, function(a, b)
+			return a.weight > b.weight
+		end)
+		local out = {}
+		for i = 1, math.min(n, #list2) do
+			table.insert(out, { key = list2[i].key, percent = round(list2[i].weight / math.max(total, 1) * 100, 1) })
+		end
+		return out
+	end
+	return { parts = parts, colors = top(colors, 8), materials = top(materials, 6) }
+end
+
 -- Raycasts de cima numa grade: altura e material de cada célula (o servidor desenha o mapa em texto).
 handlers.map_sample = function(p)
 	local center = p.center or { 0, 0 }
@@ -2096,6 +2434,67 @@ local function heightmapTerrain(p): any
 		maxHeight = round(maxH, 1),
 		waterLevel = if waterLevel then round(waterLevel, 1) else nil,
 	}
+end
+
+-- Rio: escava o terreno ao longo de uma polilinha [[x, z], ...] e enche de água (areia nas margens e no leito).
+handlers.terrain_path = function(p)
+	assertEditable()
+	local terrain = workspace.Terrain
+	local points = p.points
+	if type(points) ~= "table" or #points < 2 then
+		error("points deve ter ao menos 2 pontos [x, z]", 0)
+	end
+	local width = math.clamp(tonumber(p.width) or 16, 4, 200)
+	local depth = math.clamp(tonumber(p.depth) or 6, 3, 40)
+	local y = tonumber(p.y) or 0
+	local step = 4
+	return withHistory("rio", function()
+		local blocks = 0
+		local function eachBlock(fn: (CFrame) -> ())
+			for i = 1, #points - 1 do
+				local a = Vector3.new(points[i][1], y, points[i][2])
+				local b = Vector3.new(points[i + 1][1], y, points[i + 1][2])
+				local delta = b - a
+				local length = delta.Magnitude
+				if length > 0.1 then
+					local direction = delta.Unit
+					local rotation = CFrame.lookAt(Vector3.zero, direction).Rotation
+					for k = 0, math.ceil(length / step) do
+						fn(CFrame.new(a + direction * math.min(length, k * step)) * rotation)
+						blocks += 1
+						if blocks % 150 == 0 then
+							task.wait()
+						end
+					end
+				end
+			end
+		end
+		-- 1) margens e leito de areia, 2) escavação, 3) água (em passadas separadas para as curvas não cobrirem a água).
+		eachBlock(function(cf)
+			terrain:FillBlock(
+				cf * CFrame.new(0, -depth / 2, 0),
+				Vector3.new(width + 8, depth, step + 2),
+				Enum.Material.Sand
+			)
+		end)
+		local total = blocks
+		blocks = 0
+		eachBlock(function(cf)
+			terrain:FillBlock(
+				cf * CFrame.new(0, (7 - depth) / 2, 0),
+				Vector3.new(width, depth + 5, step + 2),
+				Enum.Material.Air
+			)
+		end)
+		eachBlock(function(cf)
+			terrain:FillBlock(
+				cf * CFrame.new(0, -depth / 2, 0),
+				Vector3.new(width, depth - 2, step + 2),
+				Enum.Material.Water
+			)
+		end)
+		return { blocks = total, width = width, depth = depth }
+	end)
 end
 
 handlers.terrain = function(p)
@@ -3159,6 +3558,14 @@ do
 		terrain = "gerando terreno",
 		snap_to_ground = "assentando objetos no chão",
 		place_index = "listando as instâncias",
+		bulk_set = "ajustando em lote",
+		scale_instances = "mudando a escala",
+		region_clear = "limpando uma região",
+		region_expand = "expandindo o mapa",
+		terrain_copy = "copiando o terreno",
+		style_scan = "analisando o estilo",
+		bounds_of = "medindo um objeto",
+		terrain_path = "escavando um rio",
 		effect_anchor = "preparando um efeito",
 		effect_preview = "mostrando o efeito",
 		insert_asset = "inserindo um modelo",

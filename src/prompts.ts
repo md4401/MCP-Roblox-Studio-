@@ -16,6 +16,7 @@ Qualidade primeiro: o custo em tokens NÃO é uma preocupação. Prefira olhar, 
 - Design (mapa e interface): luz e atmosfera primeiro, depois relevo, volumes, detalhes e interface; cores coerentes
   (paleta de 3–4 cores), escala certa (personagem ≈ 5 studs), pontos de interesse e variação. Para melhorar o que já
   existe: /melhorar-design ou studio_help design. Para copiar uma imagem de referência: /replicar ou studio_help replicar.
+- Mapas grandes: /mapa ou studio_help cidade (studio_city, studio_road, studio_water, studio_interior, studio_region).
 - Partículas, aura, trilha, clima e animações de objetos: studio_effect e o kit efeitos (studio_help efeitos).
 - Jogo de gênero comum? project_from_template. Sistema comum? kit_list e studio_install_kit, em vez de reescrever do zero.
 - Antes de mudanças grandes: studio_history snapshot. Várias mudanças relacionadas: studio_build ou studio_batch.

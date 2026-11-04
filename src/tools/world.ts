@@ -78,12 +78,15 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
         seed: z.number().int().default(1),
         rotation: z.number().optional(),
         length: z.number().positive().optional(),
+        minDistance: z.number().min(0).max(200).optional().describe("distância mínima entre os objetos espalhados (sem sobreposição)"),
+        avoid: z.array(z.array(z.number()).length(4)).max(200).optional().describe("retângulos [x, z, largura, profundidade] (centro) onde não colocar nada: ruas, casas, lagos"),
       },
     },
     safe(async ({ name, parent, ...req }) => {
       const snap = true;
       if (!name) return text(Object.entries(PREFABS).map(([n, p]) => `- ${n}: ${p.description}`).join("\n"));
-      const { nodes, modelNames, folder } = prefabNodes({ name, ...req, position: req.position as [number, number, number] });
+      const { nodes, modelNames, folder, skipped } = prefabNodes({ name, ...req, position: req.position as [number, number, number], avoid: req.avoid as [number, number, number, number][] | undefined });
+      if (nodes.length === 0) return text(`Nenhum objeto coube: as ${skipped} posições caíram em áreas evitadas ou perto demais umas das outras. Aumente radius ou reduza minDistance/avoid.`);
       const built = (await bridge.call("build", { parent, nodes }, 120_000)) as BuildResult;
       let snapped = "";
       if (snap) {
@@ -93,7 +96,7 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
         };
         snapped = `\nAssentados no chão: ${r.moved}/${modelNames.length}.`;
       }
-      return text(formatBuild(built, false) + snapped);
+      return text(formatBuild(built, false) + snapped + (skipped ? `\n${skipped} não couberam (áreas evitadas ou distância mínima).` : ""));
     }),
   );
 

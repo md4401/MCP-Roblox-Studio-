@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Instala os subagentes especialistas e os comandos /criar-jogo, /continuar-jogo, /replicar e /melhorar-design do Claude Code.
+// Instala os subagentes especialistas e os comandos /criar-jogo, /continuar-jogo, /replicar, /melhorar-design e /mapa do Claude Code.
 //
 // Uso:
 //   npm run install-agents                      -> ~/.claude (disponível em todos os projetos)

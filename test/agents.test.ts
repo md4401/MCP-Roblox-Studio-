@@ -92,11 +92,11 @@ describe("subagentes e comandos do Claude Code", () => {
   });
 
   it("os comandos de coordenação citam todos os subagentes", () => {
-    expect(commands.map((c) => c.file).sort()).toEqual(["continuar-jogo.md", "criar-jogo.md", "melhorar-design.md", "replicar.md"]);
+    expect(commands.map((c) => c.file).sort()).toEqual(["continuar-jogo.md", "criar-jogo.md", "mapa.md", "melhorar-design.md", "replicar.md"]);
     for (const c of commands) {
       expect(c.meta.description).toBeTruthy();
       expect(c.body).toContain("$ARGUMENTS");
-      const needed = c.file === "replicar.md" || c.file === "melhorar-design.md" ? ["construtor-de-mundos", "designer-de-interface"] : Object.values(ROLE_AGENT);
+      const needed = c.file === "replicar.md" || c.file === "melhorar-design.md" || c.file === "mapa.md" ? ["construtor-de-mundos", "designer-de-interface"] : Object.values(ROLE_AGENT);
       for (const agent of needed) expect(c.body, c.file).toContain(agent);
     }
   });
@@ -104,7 +104,7 @@ describe("subagentes e comandos do Claude Code", () => {
   it("os tópicos de ajuda citados pelos comandos e agentes existem, e o design tem o checklist", () => {
     for (const f of [...agents, ...commands]) {
       for (const [, topic] of f.body.matchAll(/studio_help`? `?([a-zç]+)`?/g)) {
-        if (["design", "replicar", "estruturas", "ui", "terreno", "prefabs", "play", "playtest", "ver"].includes(topic)) {
+        if (["design", "replicar", "estruturas", "ui", "terreno", "prefabs", "play", "playtest", "ver", "cidade", "interior", "regiao", "efeitos"].includes(topic)) {
           expect(Object.keys(HELP_TOPICS), `${f.file}: tópico ${topic}`).toContain(topic);
         }
       }
