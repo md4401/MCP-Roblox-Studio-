@@ -8,6 +8,8 @@ export class FakePlugin {
   private abort = new AbortController();
   private loop: Promise<void> | null = null;
   readonly received: BridgeCommand[] = [];
+  /** Status HTTP de cada POST /result (200 = aceito, inclusive atrasado; 404 = desconhecido). */
+  readonly resultStatuses: number[] = [];
   sessionId: string | null = null;
   /** Motivo pelo qual o loop parou sozinho (ex.: "superseded"). */
   stoppedReason: string | null = null;
@@ -74,11 +76,13 @@ export class FakePlugin {
           body = { id: command.id, ok: false, error: err instanceof Error ? err.message : String(err) };
         }
       }
-      await fetch(`${this.baseUrl}/result`, {
+      const posted = await fetch(`${this.baseUrl}/result`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
+      this.resultStatuses.push(posted.status);
+      await posted.body?.cancel();
     }
   }
 }

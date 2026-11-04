@@ -61,8 +61,14 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
     safe(async ({ root, force }) => {
       const studio = (await bridge.call("list_scripts", { root }, LONG)) as ListScriptsResult;
       const manifest = await readManifest(scriptsDir);
-      const plan = await planPull(scriptsDir, manifest, studio.scripts, force, root);
+      const plan = await planPull(scriptsDir, manifest, studio.scripts, force, root, !studio.truncated);
 
+      // Remoções primeiro: numa renomeação só de maiúsculas (Dano -> dano) o arquivo antigo e o novo são o mesmo
+      // no Windows/macOS; gravando antes, a remoção apagaria o arquivo recém-gravado.
+      for (const rel of plan.remove) {
+        await removeLocal(scriptsDir, rel);
+        delete manifest.files[rel];
+      }
       const updated: string[] = [];
       for (const item of plan.write) {
         const before = await readLocal(scriptsDir, item.rel);
@@ -71,10 +77,6 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
           updated.push(item.rel);
         }
         manifest.files[item.rel] = item.entry;
-      }
-      for (const rel of plan.remove) {
-        await removeLocal(scriptsDir, rel);
-        delete manifest.files[rel];
       }
       await writeManifest(scriptsDir, manifest);
 
@@ -91,6 +93,9 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
         deletedInStudioButEditedLocally: list(plan.keptDeleted),
         skipped: list(plan.skipped),
         truncated: studio.truncated || undefined,
+        truncatedHint: studio.truncated
+          ? "O Studio tem mais scripts do que a lista traz: nenhum arquivo foi removido do disco (um script ausente pode só não ter sido listado). Use root para sincronizar por partes."
+          : undefined,
       });
     }),
   );
@@ -201,8 +206,13 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
       const changedLocally = new Map(changes.map((c) => [c.rel, c]));
 
       const studioByRel = new Map<string, StudioScript>();
+      // Scripts que existem no Studio mas não dá para comparar (caminho ambíguo, código ilegível): não contam como apagados.
+      const unreadable = new Set<string>();
       for (const s of studio.scripts) {
-        if (isScriptClass(s.className) && !s.ambiguous) studioByRel.set(toFilePath(s.path, s.className), s);
+        if (!isScriptClass(s.className)) continue;
+        const rel = toFilePath(s.path, s.className);
+        if (s.ambiguous || s.source === undefined) unreadable.add(rel);
+        else studioByRel.set(rel, s);
       }
 
       const localOnly: string[] = [];
@@ -214,7 +224,8 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
         const studioChanged = s?.source !== undefined && hashSource(normalizeSource(s.source)) !== entry.hash;
         const local = changedLocally.get(rel);
         if (!s) {
-          deletedInStudio.push(rel);
+          // Lista cortada: um script ausente pode só não ter sido listado.
+          if (!unreadable.has(rel) && !studio.truncated) deletedInStudio.push(rel);
         } else if (local && studioChanged) {
           if (hashSource(local.source) !== hashSource(s.source ?? "")) conflicts.push(rel);
         } else if (local) {
@@ -228,7 +239,7 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
 
       const clean =
         !localOnly.length && !studioOnly.length && !conflicts.length && !newLocal.length && !newInStudio.length &&
-        !deleted.length && !deletedInStudio.length;
+        !deleted.length && !deletedInStudio.length && !studio.truncated;
       return json({
         dir: scriptsDir,
         lastSync: Object.keys(manifest.files).length ? manifest.updatedAt : "nunca (use studio_pull_scripts)",
@@ -241,6 +252,11 @@ export function registerSyncTools(server: McpServer, bridge: StudioBridge, scrip
         deletedLocally: list(deleted.map((d) => d.path)),
         deletedInStudio: list(deletedInStudio),
         invalidFiles: list(invalid),
+        notCompared: list([...unreadable]),
+        truncated: studio.truncated || undefined,
+        truncatedHint: studio.truncated
+          ? "O Studio tem mais scripts do que a lista traz: apagados no Studio não foram calculados."
+          : undefined,
       });
     }),
   );

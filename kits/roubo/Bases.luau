@@ -181,17 +181,40 @@ local function addPrompt(item: Item, name: string, action: string, object: strin
 	return prompt
 end
 
+-- Jogadores cujos itens salvos já foram colocados na base: antes disso, salvar apagaria os itens que ainda não
+-- apareceram (ex.: os dados demoraram mais que o WaitForData para carregar).
+local restored: { [Player]: boolean } = {}
+
+-- Quantos itens estão sendo carregados para fora da base deste jogador (roubos em andamento).
+local function carriedFrom(player: Player?): { string }
+	local ids = {}
+	if player then
+		for _, carry in carrying do
+			if carry.from == player then
+				table.insert(ids, carry.item.id)
+			end
+		end
+	end
+	return ids
+end
+
+-- Vaga livre. Cada item em roubo reserva uma vaga do dono: se o ladrão for pego, o item sempre tem para onde voltar.
 local function freeSlot(base: Base): BasePart?
+	local reserved = #carriedFrom(base.owner)
 	for _, slot in base.slots do
 		if not base.items[slot] then
-			return slot
+			if reserved == 0 then
+				return slot
+			end
+			reserved -= 1
 		end
 	end
 	return nil
 end
 
+-- Salva os itens da base E os que estão sendo roubados dela: o item só sai dos dados do dono quando o ladrão o entrega.
 local function save(player: Player?)
-	if not player or not player.Parent or not PlayerData.IsLoaded(player) then
+	if not player or not player.Parent or not PlayerData.IsLoaded(player) or not restored[player] then
 		return
 	end
 	local base = baseOf[player]
@@ -203,6 +226,9 @@ local function save(player: Player?)
 				table.insert(ids, item.id)
 			end
 		end
+	end
+	for _, id in carriedFrom(player) do
+		table.insert(ids, id)
 	end
 	PlayerData.Set(player, Config.DATA_KEY, { items = ids })
 end
@@ -306,6 +332,7 @@ local function returnItem(thief: Player, reason: string)
 		save(owner)
 		notify(owner, ("%s voltou para sua base!"):format(byId[carry.item.id].name))
 	else
+		-- Sem dono na partida o item volta com ele (continua nos dados salvos dele); só o visual some.
 		carry.item.instance:Destroy()
 	end
 	notify(thief, reason)
@@ -324,6 +351,7 @@ local function deliver(thief: Player)
 	stopCarry(thief)
 	placeInSlot(carry.item, thief)
 	save(thief)
+	save(carry.from) -- agora sim o item sai dos dados do dono
 	stolenEvent:Fire(thief, carry.from, carry.item.id)
 	notify(thief, ("Você roubou %s!"):format(byId[carry.item.id].name))
 	if carry.from then
@@ -350,6 +378,10 @@ onStealPrompt = function(item: Item, thief: Player)
 		notify(thief, "Você precisa de uma base para guardar o item.")
 		return
 	end
+	if not freeSlot(baseOf[thief]) then
+		notify(thief, "Sua base está cheia: venda um item antes de roubar.")
+		return
+	end
 	if Bases.IsLocked(base.model) then
 		notify(thief, "Essa base está trancada.")
 		return
@@ -361,7 +393,6 @@ onStealPrompt = function(item: Item, thief: Player)
 		return
 	end
 	removeFromSlot(item)
-	save(owner)
 	clearPrompts(item)
 	item.instance.Parent = workspace
 	item.instance:PivotTo(root.CFrame * CFrame.new(0, 3 + item.anchor.Size.Y / 2, 0))
@@ -375,6 +406,7 @@ onStealPrompt = function(item: Item, thief: Player)
 		part.Anchored = false
 	end
 	carrying[thief] = { item = item, from = owner, started = now(), weld = weld }
+	save(owner) -- mesma lista (o item roubado continua contando), mas grava o estado atual
 	thief:SetAttribute("Carregando", byId[item.id].name)
 	setSpeedFactor(thief, Config.CARRY_SPEED_FACTOR)
 	notify(thief, "Leve até a sua base!")
@@ -587,7 +619,10 @@ function Bases.AssignBase(player: Player)
 	base.model:SetAttribute("DonoNome", player.DisplayName)
 	setSign(base)
 	setPromptOwner(base)
-	if PlayerData.WaitForData(player) then
+	local function restore()
+		if baseOf[player] ~= base or restored[player] then
+			return
+		end
 		local saved = PlayerData.Get(player, Config.DATA_KEY)
 		local ids = type(saved) == "table" and saved.items or {}
 		for _, id in ids do
@@ -599,6 +634,19 @@ function Bases.AssignBase(player: Player)
 				end
 			end
 		end
+		restored[player] = true
+	end
+	if PlayerData.WaitForData(player) then
+		restore()
+	else
+		-- Os dados demoraram: coloca os itens quando chegarem (até lá, nada é salvo por cima deles).
+		local connection
+		connection = PlayerData.Loaded:Connect(function(loaded: Player)
+			if loaded == player then
+				connection:Disconnect()
+				restore()
+			end
+		end)
 	end
 	local spawnPoint = base.deliveries[1]
 	local character = player.Character
@@ -611,11 +659,18 @@ function Bases.ReleaseBase(player: Player)
 	if carrying[player] then
 		returnItem(player, "")
 	end
-	for _, carry in carrying do
+	-- Itens sendo roubados de quem saiu voltam com o dono (continuam nos dados dele): o ladrão perde o item.
+	-- Assim um item nunca fica duplicado (com o ladrão e nos dados do dono) nem se perde.
+	save(player)
+	for thief, carry in carrying do
 		if carry.from == player then
 			carry.from = nil
+			stopCarry(thief)
+			carry.item.instance:Destroy()
+			notify(thief, "O dono saiu do jogo e levou o item.")
 		end
 	end
+	restored[player] = nil
 	local base = baseOf[player]
 	baseOf[player] = nil
 	if not base then
@@ -635,6 +690,13 @@ function Bases.ReleaseBase(player: Player)
 	base.model:SetAttribute("TravaLiberaEm", nil)
 	setSign(base)
 	setPromptOwner(base)
+	-- Quem entrou com todas as bases ocupadas recebe a que acabou de vagar.
+	for _, waiting in Players:GetPlayers() do
+		if waiting ~= player and not baseOf[waiting] then
+			task.spawn(Bases.AssignBase, waiting)
+			break
+		end
+	end
 end
 
 -- Ao renascer o personagem: leva o jogador para a própria base.

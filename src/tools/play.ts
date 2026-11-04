@@ -176,11 +176,16 @@ export function registerPlayTool(server: McpServer, bridge: StudioBridge, captur
       if (outcome !== "hello") {
         const reason = outcome instanceof Error ? outcome.message : endedMessage(current);
         if (!current.ended) bridge.play.close("falha ao iniciar");
-        // Dá um instante para o plugin encerrar o Play sozinho antes de liberar a sessão.
-        await Promise.race([current.settled, new Promise((r) => setTimeout(r, 5_000))]);
+        // O harness encerra o Play sozinho quando não consegue falar com a ponte (~10 s): espera isso antes de liberar,
+        // senão o próximo comando ficaria preso atrás do run_playtest que ainda está no plugin.
+        const settled = await Promise.race([
+          current.settled.then(() => true),
+          new Promise<boolean>((r) => setTimeout(() => r(false), 25_000)),
+        ]);
         session = null;
         throw new Error(
           `não consegui entrar no jogo: ${reason}\n` +
+            (settled ? "" : "O Play pode ter ficado aberto: clique em Stop no Studio antes de continuar.\n") +
             "Causas comuns: Studio sem StudioTestService, HttpService bloqueado no jogo ou Play ainda carregando. " +
             "Alternativa sem sessão ao vivo: studio_run_playtest (explore).",
         );

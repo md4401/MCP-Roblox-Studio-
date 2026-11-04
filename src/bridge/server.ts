@@ -35,7 +35,17 @@ interface Pending {
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
   delivered: boolean;
+  /** Quando entrou na fila (ms): limita a espera total enquanto o plugin está ocupado com outros comandos. */
+  queuedAt: number;
+  /** Tempo de execução: o relógio recomeça quando o plugin recebe o comando. */
+  timeoutMs: number;
+  onTimeout: () => void;
 }
+
+/** Quanto tempo um comando pode esperar na fila enquanto o plugin executa outros (ex.: um playtest longo). */
+const MAX_QUEUE_WAIT_MS = 10 * 60_000;
+/** Por quanto tempo lembrar de comandos que expiraram, para aceitar o resultado que chegar atrasado. */
+const LATE_RESULT_MEMORY_MS = 15 * 60_000;
 
 interface PollWaiter {
   res: ServerResponse;
@@ -72,6 +82,8 @@ export class StudioBridge {
   private waiters: PollWaiter[] = [];
   private _session: StudioSession | null = null;
   private lastSeen = 0;
+  /** Comandos que expiraram depois de entregues: id -> tipo e hora em que expiraram. */
+  private expired = new Map<string, { type: string; at: number }>();
   /** Erro ao iniciar (ex.: porta em uso), exposto às ferramentas. */
   startError: string | null = null;
   /** Quem recebe as mensagens do painel de chat (definido pelo ChatChannel). */
@@ -171,7 +183,7 @@ export class StudioBridge {
   call<T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     if (this.startError) return Promise.reject(new BridgeError(this.startError));
     // Durante uma sessão de jogo (studio_play) o plugin está ocupado dentro do run_playtest: um comando novo ficaria preso.
-    if (this.play.active && type !== "run_playtest") {
+    if (this.play.active && !(type === "run_playtest" && params.interactive === true)) {
       return Promise.reject(
         new BridgeError("O Studio está dentro de uma sessão de jogo (studio_play): encerre com studio_play stop para voltar a editar."),
       );
@@ -185,33 +197,51 @@ export class StudioBridge {
     }
     const command: BridgeCommand = { id: randomUUID(), type, params };
     const timeout = timeoutMs ?? this.defaultCallTimeoutMs;
+    const seconds = Math.round(timeout / 1000);
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const expire = () => {
         const p = this.pending.get(command.id);
         if (!p) return;
+        const busy = [...this.pending.values()].some((other) => other !== p && other.delivered);
+        // O plugin executa um comando por vez: enquanto ele está ocupado (e vivo), quem está na fila continua esperando.
+        if (!p.delivered && busy && this.isConnected() && Date.now() - p.queuedAt < MAX_QUEUE_WAIT_MS) {
+          p.timer = setTimeout(expire, Math.min(timeout, 5_000));
+          return;
+        }
         this.pending.delete(command.id);
         this.queue = this.queue.filter((c) => c.id !== command.id);
-        const seconds = Math.round(timeout / 1000);
         let message: string;
         if (p.delivered) {
-          message = `O Studio não respondeu ao comando "${type}" em ${seconds}s.`;
-        } else if ([...this.pending.values()].some((other) => other.delivered)) {
-          message = `O comando "${type}" esperou ${seconds}s na fila: o plugin estava ocupado com outros comandos. Tente de novo ou use um timeout maior.`;
+          this.rememberExpired(command.id, type);
+          message =
+            `O Studio não respondeu ao comando "${type}" em ${seconds}s. Ele ainda pode estar executando e ` +
+            "a mudança pode ser aplicada mesmo assim: confira o estado (studio_get_tree, studio_get_output) antes de repetir.";
+        } else if (busy) {
+          message = `O comando "${type}" esperou demais na fila: o plugin está ocupado há mais de ${Math.round(MAX_QUEUE_WAIT_MS / 60_000)} min. Se o Studio travou num Play, clique em Stop.`;
         } else {
           message = `O comando "${type}" não foi buscado pelo plugin em ${seconds}s (plugin desconectado?).`;
         }
         reject(new BridgeError(message));
-      }, timeout);
+      };
       this.pending.set(command.id, {
         command,
         resolve: resolve as (d: unknown) => void,
         reject,
-        timer,
+        timer: setTimeout(expire, timeout),
         delivered: false,
+        queuedAt: Date.now(),
+        timeoutMs: timeout,
+        onTimeout: expire,
       });
       this.queue.push(command);
       this.flush();
     });
+  }
+
+  private rememberExpired(id: string, type: string): void {
+    const now = Date.now();
+    for (const [key, value] of this.expired) if (now - value.at > LATE_RESULT_MEMORY_MS) this.expired.delete(key);
+    this.expired.set(id, { type, at: now });
   }
 
   /** Entrega comandos da fila aos polls em espera. */
@@ -230,7 +260,11 @@ export class StudioBridge {
    */
   private deliver(res: ServerResponse, command: BridgeCommand): void {
     const p = this.pending.get(command.id);
-    if (p) p.delivered = true;
+    if (p) {
+      p.delivered = true;
+      clearTimeout(p.timer);
+      p.timer = setTimeout(p.onTimeout, p.timeoutMs);
+    }
     res.once("close", () => {
       if (res.writableFinished) return;
       const still = this.pending.get(command.id);
@@ -360,7 +394,16 @@ export class StudioBridge {
         const body = await readJson(req, this.maxBodyBytes);
         if (!isBridgeResult(body)) return sendJson(res, 400, { error: "resultado inválido" });
         const p = this.pending.get(body.id);
-        if (!p) return sendJson(res, 404, { error: "comando desconhecido ou expirado" });
+        if (!p) {
+          const late = this.expired.get(body.id);
+          if (late) {
+            // Chegou depois do tempo: a ferramenta já respondeu com erro, mas o comando foi executado no Studio.
+            this.expired.delete(body.id);
+            this.log(`resultado de "${late.type}" chegou depois do tempo (${body.ok ? "executado" : `falhou: ${body.error}`})`);
+            return sendJson(res, 200, { ok: true, late: true });
+          }
+          return sendJson(res, 404, { error: "comando desconhecido ou expirado" });
+        }
         clearTimeout(p.timer);
         this.pending.delete(body.id);
         if (body.ok) p.resolve(body.data ?? null);

@@ -22,7 +22,7 @@ local Players = game:GetService("Players")
 
 local Config = require(script.Parent.Config)
 
-type Profile = { data: { [string]: any }, loaded: boolean, canSave: boolean, dirty: boolean }
+type Profile = { data: { [string]: any }, loaded: boolean, canSave: boolean, dirty: boolean, saving: boolean }
 
 local PlayerData = {}
 
@@ -33,6 +33,10 @@ local changedEvent = Instance.new("BindableEvent")
 local loadedEvent = Instance.new("BindableEvent")
 PlayerData.Changed = changedEvent.Event
 PlayerData.Loaded = loadedEvent.Event
+
+-- Salvamentos em andamento (de qualquer origem: autosave, saída do jogador, fechamento). O BindToClose espera
+-- todos: um salvamento começado pelo PlayerRemoving não pode ser cortado pelo fechamento do servidor.
+local inFlight = 0
 
 local store: DataStore? = nil
 local storeUnavailable = false
@@ -88,7 +92,7 @@ local function keyFor(player: Player): string
 end
 
 local function load(player: Player)
-	local profile: Profile = { data = {}, loaded = false, canSave = false, dirty = false }
+	local profile: Profile = { data = {}, loaded = false, canSave = false, dirty = false, saving = false }
 	profiles[player] = profile
 	local dataStore = getStore()
 	if dataStore then
@@ -111,6 +115,10 @@ local function load(player: Player)
 end
 
 local function save(player: Player, profile: Profile)
+	-- Um salvamento por perfil de cada vez: o segundo espera o primeiro e salva de novo só se algo mudou nesse meio-tempo.
+	while profile.saving do
+		task.wait(0.1)
+	end
 	if not profile.canSave or not profile.dirty then
 		return
 	end
@@ -120,11 +128,15 @@ local function save(player: Player, profile: Profile)
 	end
 	local snapshot = deepCopy(profile.data)
 	profile.dirty = false
+	profile.saving = true
+	inFlight += 1
 	local ok, err = withRetries(function()
 		dataStore:UpdateAsync(keyFor(player), function()
 			return snapshot
 		end)
 	end)
+	inFlight -= 1
+	profile.saving = false
 	if not ok then
 		profile.dirty = true
 		warn(("[Dados] falha ao salvar dados de %s: %s"):format(player.Name, tostring(err)))
@@ -207,8 +219,10 @@ function PlayerData.Start()
 				end)
 			end
 		end
+		-- Espera os salvamentos deste fechamento E os que já estavam em andamento (ex.: o do PlayerRemoving de
+		-- cada jogador expulso no fechamento, cujo perfil pode já ter saído da tabela).
 		local deadline = os.clock() + 25
-		while pending > 0 and os.clock() < deadline do
+		while (pending > 0 or inFlight > 0) and os.clock() < deadline do
 			task.wait(0.1)
 		end
 	end)

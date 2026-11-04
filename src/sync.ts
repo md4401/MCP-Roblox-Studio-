@@ -76,7 +76,10 @@ export function isScriptClass(className: string): className is ScriptClass {
 export function toFilePath(studioPath: string, className: ScriptClass): string {
   const segments = studioPath.split("/").filter(Boolean);
   const name = segments.pop()!;
-  return [...segments.map(encodeSegment), encodeSegment(name) + EXTENSIONS[className]].join("/");
+  // Um nome terminado em ".server"/".client" (ex.: ModuleScript "Dano.server") viraria "Dano.server.luau" e voltaria
+  // do disco como Script: o ponto é escapado ("Dano%2Eserver.luau").
+  const file = encodeSegment(name).replace(/\.(server|client)$/i, "%2E$1");
+  return [...segments.map(encodeSegment), file + EXTENSIONS[className]].join("/");
 }
 
 /** Caminho relativo do arquivo -> caminho do Studio + classe (ou null se não for um .luau de script). */
@@ -94,14 +97,39 @@ export function fromFilePath(relPath: string): { path: string; className: Script
   return { path: [...segments, base].map(decodeSegment).join("/"), className };
 }
 
-export async function readManifest(dir: string): Promise<Manifest> {
-  try {
-    const data = JSON.parse(await readFile(join(dir, MANIFEST_FILE), "utf8")) as Manifest;
-    if (data && typeof data.files === "object") return data;
-  } catch {
-    // sem manifesto: primeiro pull
+export class ManifestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ManifestError";
   }
-  return { version: 1, updatedAt: new Date(0).toISOString(), files: {} };
+}
+
+/**
+ * Lê o manifesto. Sem arquivo = primeiro pull. Arquivo corrompido é um erro (e não um "primeiro pull" silencioso,
+ * que faria todo arquivo do disco parecer novo ou em conflito).
+ */
+export async function readManifest(dir: string): Promise<Manifest> {
+  const path = join(dir, MANIFEST_FILE);
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, updatedAt: new Date(0).toISOString(), files: {} };
+    throw new ManifestError(`não consegui ler ${path}: ${(err as Error).message}`);
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = undefined;
+  }
+  const files = (data as Manifest | undefined)?.files;
+  if (typeof files !== "object" || files === null || Array.isArray(files)) {
+    throw new ManifestError(
+      `o manifesto ${path} está corrompido. Apague esse arquivo e rode studio_pull_scripts (arquivos editados no disco aparecem como conflito; use force só se puder descartá-los).`,
+    );
+  }
+  return data as Manifest;
 }
 
 export async function writeManifest(dir: string, manifest: Manifest): Promise<void> {
@@ -161,13 +189,32 @@ export interface PullPlan {
   skipped: { path: string; reason: string }[];
 }
 
-/** Decide o que um pull faz, sem tocar no disco. */
+/**
+ * Entrada do manifesto para um arquivo, ignorando maiúsculas quando não há uma exata: no Windows e no macOS
+ * "Dano.luau" e "dano.luau" são o mesmo arquivo, então uma renomeação só de maiúsculas no Studio não é um arquivo novo.
+ */
+export function manifestEntryFor(manifest: Manifest, rel: string): ManifestEntry | undefined {
+  const exact = manifest.files[rel];
+  if (exact) return exact;
+  const lower = rel.toLowerCase();
+  for (const [key, entry] of Object.entries(manifest.files)) if (key.toLowerCase() === lower) return entry;
+  return undefined;
+}
+
+/**
+ * Decide o que um pull faz, sem tocar no disco.
+ * `complete` = a lista do Studio veio inteira. Quando o plugin corta a lista (lugar com scripts demais), um script
+ * ausente pode só não ter sido listado: nada é planejado para remoção.
+ * Quem aplica o plano deve fazer as remoções ANTES das gravações (renomeação só de maiúsculas: remover o nome
+ * antigo e depois gravar o novo; na ordem contrária, num disco que ignora maiúsculas, o arquivo novo seria apagado).
+ */
 export async function planPull(
   dir: string,
   manifest: Manifest,
   scripts: StudioScript[],
   force: boolean,
   root = "game",
+  complete = true,
 ): Promise<PullPlan> {
   const plan: PullPlan = { write: [], conflicts: [], remove: [], keptDeleted: [], skipped: [] };
   const seen = new Set<string>();
@@ -193,7 +240,7 @@ export async function planPull(
     const source = normalizeSource(script.source);
     const entry: ManifestEntry = { path: script.path, className: script.className, hash: hashSource(source) };
     const local = await readLocal(dir, rel);
-    const known = manifest.files[rel];
+    const known = manifestEntryFor(manifest, rel);
     const localEdited = local !== null && (!known || hashSource(local) !== known.hash);
     if (local !== null && hashSource(local) === entry.hash) {
       plan.write.push({ rel, entry, source }); // igual: só atualiza o manifesto
@@ -207,6 +254,7 @@ export async function planPull(
     scripts.filter((s) => isScriptClass(s.className)).map((s) => toFilePath(s.path, s.className as ScriptClass)),
   );
   const underRoot = (path: string) => root === "game" || root === "" || path === root || path.startsWith(`${root}/`);
+  if (!complete) return plan;
   for (const [rel, known] of Object.entries(manifest.files)) {
     // Um pull parcial (root) não pode apagar arquivos de scripts fora dele.
     if (studioRels.has(rel) || !underRoot(known.path)) continue;

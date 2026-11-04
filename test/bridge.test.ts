@@ -99,14 +99,39 @@ describe("StudioBridge", () => {
     expect(bridge.isConnected()).toBe(false);
   });
 
-  it("explica quando o comando esperou na fila porque o plugin estava ocupado", async () => {
+  it("um comando na fila espera o plugin terminar outro (o tempo conta a partir da entrega)", async () => {
     plugin = new FakePlugin(base, { lento: () => new Promise((r) => setTimeout(() => r("ok"), 500)) });
     await plugin.hello();
     plugin.start();
     const slow = bridge.call("lento", {}, 2000);
     await new Promise((r) => setTimeout(r, 50));
-    await expect(bridge.call("lento", {}, 200)).rejects.toThrow(/ocupado/);
+    // 200 ms de limite, mas o plugin passa ~450 ms ocupado com o primeiro: antes falhava na fila.
+    const queued = bridge.call("lento", {}, 700);
     await expect(slow).resolves.toBe("ok");
+    await expect(queued).resolves.toBe("ok");
+  });
+
+  it("resultado que chega depois do tempo é aceito e o erro avisa que pode ter sido aplicado", async () => {
+    plugin = new FakePlugin(base, { lento: () => new Promise((r) => setTimeout(() => r("feito"), 400)) });
+    await plugin.hello();
+    plugin.start();
+    await expect(bridge.call("lento", {}, 150)).rejects.toThrow(/pode ser aplicada mesmo assim/);
+    await new Promise((r) => setTimeout(r, 450));
+    // O FakePlugin registra o resultado; a ponte respondeu 200 (late) em vez de 404.
+    expect(plugin.received.map((c) => c.type)).toEqual(["lento"]);
+    expect(plugin.resultStatuses).toEqual([200]);
+  });
+
+  it("durante uma sessão de jogo (studio_play) só passa o run_playtest interativo", async () => {
+    plugin = new FakePlugin(base, { run_playtest: () => "rodou" });
+    await plugin.hello();
+    plugin.start();
+    const { hello } = bridge.play.open(5000);
+    hello.catch(() => undefined);
+    await expect(bridge.call("run_playtest", { players: 1 })).rejects.toThrow(/sessão de jogo/);
+    await expect(bridge.call("build", {})).rejects.toThrow(/sessão de jogo/);
+    await expect(bridge.call("run_playtest", { interactive: true })).resolves.toBe("rodou");
+    bridge.play.close();
   });
 
   it("encerrar a ponte desconecta a sessão", async () => {
