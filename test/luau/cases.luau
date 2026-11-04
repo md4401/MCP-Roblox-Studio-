@@ -170,8 +170,12 @@ case("niveis: XP por nível igual à fórmula original e GetLevel nos limites", 
 	check(Levels.GetLevel(player) == 2, "um XP antes do nível 3")
 	Levels.AddXP(player, 1)
 	check(Levels.GetLevel(player) == 3, "exatamente no nível 3")
-	Levels.AddXP(player, 10 ^ 12)
-	check(Levels.GetLevel(player) == Config.MAX_LEVEL, "teto no nível máximo")
+	-- Bem acima do XP do nível máximo (com o padrão, o nível 100 pede ~1,57 trilhão): o nível não passa do teto.
+	Levels.AddXP(player, Levels.XPForLevel(Config.MAX_LEVEL + 2))
+	check(
+		Levels.GetLevel(player) == Config.MAX_LEVEL,
+		("teto no nível máximo: %d (XP %s)"):format(Levels.GetLevel(player), tostring(Levels.GetXP(player)))
+	)
 	check(player:GetAttribute("Nivel") == Config.MAX_LEVEL, "atributo Nivel publicado")
 end)
 
