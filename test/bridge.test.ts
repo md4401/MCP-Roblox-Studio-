@@ -122,15 +122,16 @@ describe("StudioBridge", () => {
     expect(plugin.resultStatuses).toEqual([200]);
   });
 
-  it("durante uma sessão de jogo (studio_play) só passa o run_playtest interativo", async () => {
+  it("durante uma sessão de jogo só passa o run_playtest com o token da sessão", async () => {
     plugin = new FakePlugin(base, { run_playtest: () => "rodou" });
     await plugin.hello();
     plugin.start();
-    const { hello } = bridge.play.open(5000);
+    const { hello, token } = bridge.play.open(5000);
     hello.catch(() => undefined);
     await expect(bridge.call("run_playtest", { players: 1 })).rejects.toThrow(/sessão de jogo/);
+    await expect(bridge.call("run_playtest", { interactive: true, token: "outro" })).rejects.toThrow(/sessão de jogo/);
     await expect(bridge.call("build", {})).rejects.toThrow(/sessão de jogo/);
-    await expect(bridge.call("run_playtest", { interactive: true })).resolves.toBe("rodou");
+    await expect(bridge.call("run_playtest", { interactive: true, token })).resolves.toBe("rodou");
     bridge.play.close();
   });
 

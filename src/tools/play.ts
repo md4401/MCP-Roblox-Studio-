@@ -14,7 +14,9 @@ import {
   type PlayStep,
 } from "../play.js";
 import { PLAYTEST_SHOT_SIDE } from "../playtestShots.js";
+import { contactSheet, type Raster } from "../imageCompare.js";
 import { SCREENSHOT_BLOCKED, saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
+import { ShotTaker } from "../shotCheck.js";
 import { formatRun, type RunReport } from "./format.js";
 import { safe } from "./util.js";
 import { screenshotsAllowed } from "./view.js";
@@ -30,6 +32,8 @@ interface Session {
   run: Promise<RunReport>;
   /** Permissão de captura lida ANTES da sessão (depois o plugin fica ocupado e não responde). */
   allowShots: boolean;
+  /** Prints da sessão (lembra o anterior para avisar "nada mudou"; o harness mostra os marcadores da viewport). */
+  taker: ShotTaker;
   ended: boolean;
   report?: RunReport;
   error?: string;
@@ -47,10 +51,13 @@ export function registerPlayTool(server: McpServer, bridge: StudioBridge, captur
     return lines.join("\n");
   };
 
-  async function shotContent(label: string): Promise<{ image: { type: "image"; data: string; mimeType: string }; file?: string }> {
-    const data = await capture({ focus: true, maxSide: PLAYTEST_SHOT_SIDE });
-    const file = shotsDir ? await saveScreenshot(shotsDir, label, data) : undefined;
-    return { image: { type: "image", data, mimeType: "image/png" }, file };
+  async function shotContent(
+    current: Session,
+    label: string,
+  ): Promise<{ image: { type: "image"; data: string; mimeType: string }; file?: string; raster?: Raster; warnings: string[]; cropped: boolean }> {
+    const shot = await current.taker.take({ focus: true, maxSide: PLAYTEST_SHOT_SIDE, markers: true });
+    const file = shotsDir ? await saveScreenshot(shotsDir, label, shot.data) : undefined;
+    return { image: { type: "image", data: shot.data, mimeType: "image/png" }, file, raster: shot.raster, warnings: shot.warnings, cropped: shot.cropped };
   }
 
   /** Executa os passos no jogo (separados nos prints) e monta a resposta. */
@@ -66,18 +73,28 @@ export function registerPlayTool(server: McpServer, bridge: StudioBridge, captur
       if (p.kind === "run") lastRunIndex = i;
     });
     let shotNumber = 0;
+    const rasters: Raster[] = [];
     for (const [i, block] of plan.entries()) {
       if (block.kind === "shot") {
         shotNumber += 1;
-        const { image, file } = await shotContent(`jogo-${shotNumber}`);
-        content.push(image);
-        lines.push(`✓ shot — print ${shotNumber}${file ? ` salvo em ${file}` : ""}`);
+        const shot = await shotContent(session!, `jogo-${shotNumber}`);
+        content.push(shot.image);
+        if (shot.raster) rasters.push(shot.raster);
+        lines.push(`✓ shot — print ${shotNumber}${shot.file ? ` salvo em ${shot.file}` : ""}`);
+        lines.push(...shot.warnings.map((w) => `  ⚠ ${w}`));
         continue;
       }
       const result = (await bridge.play.send("do", { steps: block.steps }, stepsTimeoutMs(block.steps))) as PlayResult;
       // O estado do jogo só aparece no fim (ou antes de um print, que é o que a imagem vai mostrar).
       const showState = i === lastRunIndex || plan[i + 1]?.kind === "shot";
       lines.push(formatPlay(block.steps, showState ? result : { results: result.results }));
+    }
+    // Três prints ou mais: uma folha de contato numerada mostra a sequência de uma vez.
+    if (rasters.length >= 3 && rasters.length === shotNumber) {
+      const sheet = contactSheet(rasters).toString("base64");
+      const file = shotsDir ? await saveScreenshot(shotsDir, "jogo-sequencia", sheet) : undefined;
+      content.unshift({ type: "image", data: sheet, mimeType: "image/png" });
+      lines.push(`Primeira imagem: os ${rasters.length} prints lado a lado, numerados na ordem${file ? ` (${file})` : ""}.`);
     }
     return { content: [...content, { type: "text", text: lines.join("\n") }] };
   }
@@ -154,10 +171,11 @@ export function registerPlayTool(server: McpServer, bridge: StudioBridge, captur
           durationSeconds: SESSION_SECONDS,
           timeoutSeconds: SESSION_SECONDS,
           players: 1,
+          markers: allowShots,
         },
         (SESSION_SECONDS + 30) * 1000,
       );
-      const current: Session = { run, allowShots, ended: false, settled: Promise.resolve() };
+      const current: Session = { run, allowShots, taker: new ShotTaker(capture, 1000), ended: false, settled: Promise.resolve() };
       current.settled = run.then(
         (report) => {
           current.ended = true;

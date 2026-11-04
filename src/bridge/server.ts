@@ -183,7 +183,7 @@ export class StudioBridge {
   call<T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     if (this.startError) return Promise.reject(new BridgeError(this.startError));
     // Durante uma sessão de jogo (studio_play) o plugin está ocupado dentro do run_playtest: um comando novo ficaria preso.
-    if (this.play.active && !(type === "run_playtest" && params.interactive === true)) {
+    if (this.play.active && !(type === "run_playtest" && this.play.matches(params.token))) {
       return Promise.reject(
         new BridgeError("O Studio está dentro de uma sessão de jogo (studio_play): encerre com studio_play stop para voltar a editar."),
       );

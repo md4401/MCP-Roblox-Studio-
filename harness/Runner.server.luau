@@ -287,10 +287,57 @@ function ctx.touch(target: any)
 	task.wait(0.5)
 end
 
--- Marca um momento do teste (aparece na "linha do tempo" e é cruzado com os prints).
-function ctx.mark(label: any)
+-- Canal HTTP com a ponte do servidor MCP (studio_play e prints pedidos pelo jogo). Só existe com args.token.
+local bridgeBase = ("http://127.0.0.1:%d/play"):format(tonumber(args.port) or 44877)
+local bridgeQuery = "?token=" .. HttpService:UrlEncode(tostring(args.token))
+local function bridgeRequest(method: string, route: string, body: any?): (boolean, any)
+	return pcall(function()
+		return HttpService:RequestAsync({
+			Url = bridgeBase .. route .. bridgeQuery,
+			Method = method,
+			Headers = { ["Content-Type"] = "application/json" },
+			Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
+		})
+	end)
+end
+local shotChannel = false -- a ponte respondeu ao olá: ctx.shot funciona
+
+local function addMark(label: string)
 	if #timeline < MAX_MARKS then
-		table.insert(timeline, { t = elapsed(), wall = DateTime.now().UnixTimestampMillis, label = tostring(label) })
+		table.insert(timeline, { t = elapsed(), wall = DateTime.now().UnixTimestampMillis, label = label })
+	end
+end
+
+-- Pede um print AGORA ao servidor MCP (a resposta só volta depois da captura). Devolve (tirou, detalhe).
+function ctx.shot(label: any): (boolean, string?)
+	local name = if label ~= nil then tostring(label) else "print"
+	addMark("📷 " .. name)
+	if not shotChannel then
+		return false, "prints pelo jogo indisponíveis (sem permissão de captura ou sem conexão com a ponte)"
+	end
+	local ok, response = bridgeRequest("POST", "/shot", { label = name })
+	if not ok then
+		return false, tostring(response)
+	end
+	local okDecode, body = pcall(HttpService.JSONDecode, HttpService, response.Body)
+	if not okDecode or type(body) ~= "table" then
+		return false, ("resposta inválida da ponte (HTTP %d)"):format(response.StatusCode)
+	end
+	if body.ok ~= true then
+		return false, tostring(body.error)
+	end
+	return true, ("print %s"):format(tostring(body.index))
+end
+function ctx.shotsEnabled(): boolean
+	return shotChannel
+end
+
+-- Marca um momento do teste (aparece na "linha do tempo" e é cruzado com os prints). Com shotOnMark, tira um print.
+function ctx.mark(label: any)
+	if args.shotOnMark == true and shotChannel then
+		ctx.shot(label)
+	else
+		addMark(tostring(label))
 	end
 end
 function ctx.timeLeft(): number
@@ -841,18 +888,7 @@ end
 
 -- Sessão interativa: o jogo fica conectado à ponte do servidor MCP (HttpService) e executa os passos que a IA manda.
 local function interactiveLoop()
-	local base = ("http://127.0.0.1:%d/play"):format(tonumber(args.port) or 44877)
-	local query = "?token=" .. HttpService:UrlEncode(tostring(args.token))
-	local function request(method: string, route: string, body: any?): (boolean, any)
-		return pcall(function()
-			return HttpService:RequestAsync({
-				Url = base .. route .. query,
-				Method = method,
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
-			})
-		end)
-	end
+	local request = bridgeRequest
 
 	local connected, lastError = false, "sem resposta"
 	for _ = 1, 6 do
@@ -876,7 +912,8 @@ local function interactiveLoop()
 		return
 	end
 
-	ctx.mark("sessão interativa conectada")
+	shotChannel = false -- no studio_play os prints são pedidos pela IA (passo shot)
+	addMark("sessão interativa conectada")
 	lastSnapshot = snapshotPlayer()
 	local idleLimit = tonumber(args.idleSeconds) or 300
 	local lastCommandAt = os.clock()
@@ -955,15 +992,36 @@ if args.interactive then
 	return
 end
 
+-- Prints pedidos pelo jogo (ctx.shot): avisa a ponte que o teste começou. Sem resposta, o teste segue sem eles.
+if type(args.token) == "string" then
+	for attempt = 1, 3 do
+		local ok, response = bridgeRequest("POST", "/hello", {})
+		if ok and response.Success then
+			shotChannel = true
+			break
+		end
+		if attempt == 3 then
+			table.insert(
+				notes,
+				"prints pelo jogo indisponíveis: o teste não conseguiu falar com a ponte ("
+					.. tostring(if ok then ("HTTP %d"):format(response.StatusCode) else response)
+					.. ")"
+			)
+		else
+			task.wait(1)
+		end
+	end
+end
+
 local serverChecks = script.Parent:FindFirstChild("Checks")
 if serverChecks then
 	runModule("verificações do servidor", serverChecks)
 end
 local explorer = if args.explore then script.Parent:FindFirstChild("Explore") else nil
 if explorer then
-	ctx.mark("início da exploração")
+	addMark("início da exploração")
 	runModule("exploração automática", explorer)
-	ctx.mark("fim da exploração")
+	addMark("fim da exploração")
 end
 
 -- Observa o jogo pelo tempo restante.

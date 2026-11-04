@@ -4,6 +4,7 @@
 	Envia ao servidor do teste o Output e os erros do cliente e roda as verificações do cliente (se houver).
 ]]
 
+local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -22,6 +23,41 @@ local shared = ReplicatedStorage:WaitForChild("__RAGB_Playtest")
 local report = shared:WaitForChild("Report") :: RemoteEvent
 local player = Players.LocalPlayer
 local sent = 0
+local argsValue = shared:FindFirstChild("Args")
+local okArgs, decodedArgs = pcall(function()
+	return HttpService:JSONDecode((argsValue :: StringValue).Value)
+end)
+local args = if okArgs and type(decodedArgs) == "table" then decodedArgs else {}
+
+-- Quadradinhos magenta nos cantos da tela: o servidor MCP os acha nos prints e recorta só a área do jogo.
+local MARKER_GUI = "__RAGB_Marcadores"
+local function showMarkers()
+	local playerGui = player:WaitForChild("PlayerGui", 20)
+	if not playerGui or playerGui:FindFirstChild(MARKER_GUI) then
+		return
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = MARKER_GUI
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 100000
+	pcall(function()
+		(gui :: any).ScreenInsets = Enum.ScreenInsets.None
+	end)
+	for _, corner in { Vector2.new(0, 0), Vector2.new(1, 0), Vector2.new(0, 1), Vector2.new(1, 1) } do
+		local square = Instance.new("Frame")
+		square.AnchorPoint = corner
+		square.Position = UDim2.fromScale(corner.X, corner.Y)
+		square.Size = UDim2.fromOffset(10, 10)
+		square.BackgroundColor3 = Color3.fromRGB(255, 0, 255)
+		square.BorderSizePixel = 0
+		square.Parent = gui
+	end
+	gui.Parent = playerGui
+end
+if args.markers == true then
+	task.spawn(showMarkers)
+end
 
 local function send(kind: string, payload: { [string]: any })
 	if kind == "log" then

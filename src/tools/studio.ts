@@ -4,7 +4,8 @@ import { z } from "zod";
 import { PROTOCOL_VERSION } from "../bridge/protocol.js";
 import type { StudioBridge } from "../bridge/server.js";
 import { loadHarness, wrapChecks } from "../harness.js";
-import { ShotScheduler, describeShot, planShotTimes } from "../playtestShots.js";
+import { contactSheet, decodeImage, type Raster } from "../imageCompare.js";
+import { ShotScheduler, describeShot, planShotTimes, type Shot } from "../playtestShots.js";
 import { saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
 import { SERVER_VERSION } from "../version.js";
 import {
@@ -418,20 +419,37 @@ export function registerStudioTools(
         players: z.number().int().min(1).max(8).default(1),
         serverChecks: z.string().optional(),
         clientChecks: z.string().optional(),
-        screenshots: z.array(z.number().min(0).max(240)).max(6).optional(),
+        screenshots: z.array(z.number().min(0).max(240)).max(6).optional().describe("segundos em que tirar prints (reserva: prefira ctx.shot nas verificações)"),
+        shotOnMark: z.boolean().default(false).describe("cada ctx.mark das verificações também tira um print (no máximo 6)"),
+        checkUi: z.boolean().default(false).describe("no fim, confere a interface (texto cortado, fora da tela, botões sobrepostos ou pequenos)"),
         explore: z.boolean().default(false),
         includeOutput: z.boolean().default(false).describe("Inclui prints, não só avisos/erros"),
       },
     },
-    safe(async ({ durationSeconds, players, serverChecks, clientChecks, screenshots, explore, includeOutput }): Promise<CallToolResult> => {
+    safe(async ({ durationSeconds, players, serverChecks, clientChecks, screenshots, shotOnMark, checkUi, explore, includeOutput }): Promise<CallToolResult> => {
       const duration = durationSeconds ?? (explore ? 45 : 10);
       const timeoutSeconds = duration + 75 + (players > 1 ? 45 : 0);
       const times = planShotTimes(screenshots, explore, duration);
-      if (times.length) await ensureScreenshotsAllowed(bridge);
-      const scheduler = times.length ? new ShotScheduler(capture) : null;
+      // Prints pedidos pelo próprio jogo (ctx.shot, shotOnMark, alvos do explore): saem na hora certa.
+      const gameShots = shotOnMark || explore || /ctx\.shot\s*\(/.test(serverChecks ?? "");
+      const wantsShots = times.length > 0 || shotOnMark || /ctx\.shot\s*\(/.test(serverChecks ?? "");
+      if (wantsShots) await ensureScreenshotsAllowed(bridge);
+      const scheduler = wantsShots ? new ShotScheduler(capture, Date.now, { markers: true, retryBlankMs: 1000 }) : null;
+      const channel =
+        scheduler && gameShots
+          ? bridge.play.open(timeoutSeconds * 1000, {
+              onShot: async ({ label }) => {
+                const shot = await scheduler.shootNow(label);
+                if ("error" in shot && shot.error) return { ok: false, error: shot.error };
+                return { ok: true, index: (shot as Shot).index, warnings: (shot as Shot).warnings };
+              },
+            })
+          : null;
+      // Explore sem instantes pedidos: os prints por tempo são só a reserva para quando o jogo não consegue pedir.
+      if (channel && explore && !screenshots?.length) channel.hello.then(() => scheduler?.cancelTimers(), () => undefined);
       scheduler?.start(times);
       let result: RunReport;
-      let shots: Awaited<ReturnType<ShotScheduler["stop"]>> = [];
+      let shots: Shot[] = [];
       try {
         const harness = loadHarness();
         result = await call<RunReport>(
@@ -442,6 +460,10 @@ export function registerStudioTools(
             timeoutSeconds,
             players,
             explore,
+            markers: scheduler !== null,
+            shotOnMark,
+            checkUi,
+            ...(channel ? { token: channel.token, port: bridge.port } : {}),
             ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
             ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
           },
@@ -449,16 +471,28 @@ export function registerStudioTools(
         );
       } finally {
         shots = scheduler ? await scheduler.stop() : [];
+        if (channel) bridge.play.close("o playtest terminou");
       }
       const content: CallToolResult["content"] = [];
       const lines: string[] = [formatRun(result, { includeOutput, title: "Playtest" })];
       if (shots.length) {
-        lines.push("Prints (a hora do print é cruzada com a linha do tempo do teste):");
+        lines.push("Prints (📷 = pedido pelo jogo; os outros são cruzados com a linha do tempo do teste):");
+        const rasters: Raster[] = [];
         for (const shot of shots) {
           const file =
             shot.data && shotsDir ? await saveScreenshot(shotsDir, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
           lines.push(`- ${describeShot(shot, result.startedWall, result.timeline ?? [], result.durationSeconds)}${file ? ` — ${file}` : ""}`);
-          if (shot.data) content.push({ type: "image", data: shot.data, mimeType: "image/png" });
+          if (shot.data) {
+            content.push({ type: "image", data: shot.data, mimeType: "image/png" });
+            const raster = tryDecode(shot.data);
+            if (raster) rasters.push(raster);
+          }
+        }
+        if (rasters.length >= 3) {
+          const sheet = contactSheet(rasters).toString("base64");
+          const file = shotsDir ? await saveScreenshot(shotsDir, "playtest-sequencia", sheet) : undefined;
+          content.unshift({ type: "image", data: sheet, mimeType: "image/png" });
+          lines.push(`Primeira imagem: os ${rasters.length} prints lado a lado, numerados na ordem${file ? ` (${file})` : ""}.`);
         }
       }
       return { content: [...content, { type: "text", text: lines.join("\n") }] };
@@ -502,5 +536,14 @@ function summarizeOp(op: string, result: unknown): string {
       return formatScriptWrite(r as unknown as ScriptWriteResult).replace(/\n/g, " | ");
     default:
       return JSON.stringify(result);
+  }
+}
+
+/** Decodifica um print (base64) para a folha de contato; imagem inválida é ignorada. */
+function tryDecode(base64: string): Raster | undefined {
+  try {
+    return decodeImage(Buffer.from(base64, "base64"));
+  } catch {
+    return undefined;
   }
 }

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
  *   POST /play/hello?token=   -> o jogo avisa que está pronto
  *   GET  /play/poll?token=    -> próximo comando (200) ou nada (204)
  *   POST /play/result?token=  -> resultado de um comando
+ *   POST /play/shot?token=    -> o jogo pede um print agora (ctx.shot); a resposta sai quando o print foi tirado
  * O token é sorteado a cada sessão e só o harness (que o recebe do plugin) o conhece.
  */
 
@@ -38,7 +39,10 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 /** Rotas do canal de jogo e o método de cada uma (qualquer outro método responde 405). */
-const PLAY_ROUTES: Record<string, string> = { "/play/hello": "POST", "/play/poll": "GET", "/play/result": "POST" };
+const PLAY_ROUTES: Record<string, string> = { "/play/hello": "POST", "/play/poll": "GET", "/play/result": "POST", "/play/shot": "POST" };
+
+/** Quem tira o print quando o jogo pede (studio_run_playtest). Devolve o que vai na resposta ao jogo. */
+export type ShotRequestHandler = (request: { label: string }) => Promise<{ ok: boolean; index?: number; error?: string; warnings?: string[] }>;
 
 export class PlayChannel {
   private token: string | null = null;
@@ -48,6 +52,7 @@ export class PlayChannel {
   private pending = new Map<string, PendingCommand>();
   private helloWaiter: { resolve: () => void; reject: (err: Error) => void; timer: NodeJS.Timeout } | null = null;
   private lastSeen = 0;
+  private onShot: ShotRequestHandler | null = null;
 
   constructor(
     private readonly pollTimeoutMs: number,
@@ -64,11 +69,20 @@ export class PlayChannel {
     return this.ready;
   }
 
-  /** Abre uma sessão e espera o jogo dizer olá (ou falha em `timeoutMs`). Devolve o token a entregar ao harness. */
-  open(timeoutMs: number): { token: string; hello: Promise<void> } {
+  /** O token é o da sessão aberta (o run_playtest dessa sessão pode passar pela ponte). */
+  matches(token: unknown): boolean {
+    return this.token !== null && token === this.token;
+  }
+
+  /**
+   * Abre uma sessão e espera o jogo dizer olá (ou falha em `timeoutMs`). Devolve o token a entregar ao harness.
+   * `onShot` atende os prints pedidos pelo jogo (sem ele, /play/shot responde que não há prints nesta sessão).
+   */
+  open(timeoutMs: number, opts: { onShot?: ShotRequestHandler } = {}): { token: string; hello: Promise<void> } {
     if (this.token) throw new PlayError("já existe uma sessão de jogo aberta: encerre com action stop");
     const token = randomUUID();
     this.token = token;
+    this.onShot = opts.onShot ?? null;
     this.ready = false;
     this.queue = [];
     const hello = new Promise<void>((resolve, reject) => {
@@ -119,6 +133,7 @@ export class PlayChannel {
     }
     this.token = null;
     this.ready = false;
+    this.onShot = null;
   }
 
   /** Há quanto tempo (ms) o jogo não aparece; Infinity se nunca. */
@@ -181,6 +196,21 @@ export class PlayChannel {
         if (this.waiter?.res === res) this.waiter = null;
       });
       this.waiter = { res, timer };
+      return true;
+    }
+
+    if (route === "POST /play/shot") {
+      const body = (await read(req, 4096)) as { label?: unknown };
+      if (!this.onShot) {
+        sendJson(res, 200, { ok: false, error: "esta sessão não tira prints (ligue 'Capturas de tela pela IA' e peça prints no teste)" });
+        return true;
+      }
+      const label = typeof body.label === "string" && body.label.trim() ? body.label.trim() : "print";
+      try {
+        sendJson(res, 200, await this.onShot({ label }));
+      } catch (err) {
+        sendJson(res, 200, { ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
       return true;
     }
 

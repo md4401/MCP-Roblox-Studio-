@@ -1817,6 +1817,48 @@ local VIEW_DIRECTIONS = {
 	front = Vector3.new(0, 0.25, 1).Unit,
 }
 
+-- Quadradinhos magenta nos cantos da viewport: o servidor os acha no print e recorta só a área 3D (sem os painéis
+-- do Studio). Ficam no CoreGui só enquanto o print é tirado.
+local MARKER_GUI = "__RAGB_Marcadores"
+local MARKER_PX = 10
+
+local function setViewportMarkers(show: boolean): { number }?
+	local CoreGui = game:GetService("CoreGui")
+	local existing = CoreGui:FindFirstChild(MARKER_GUI)
+	if existing then
+		existing:Destroy()
+	end
+	if not show then
+		return nil
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = MARKER_GUI
+	gui.Archivable = false
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 100000
+	for _, corner in { Vector2.new(0, 0), Vector2.new(1, 0), Vector2.new(0, 1), Vector2.new(1, 1) } do
+		local square = Instance.new("Frame")
+		square.AnchorPoint = corner
+		square.Position = UDim2.fromScale(corner.X, corner.Y)
+		square.Size = UDim2.fromOffset(MARKER_PX, MARKER_PX)
+		square.BackgroundColor3 = Color3.fromRGB(255, 0, 255)
+		square.BorderSizePixel = 0
+		square.Parent = gui
+	end
+	gui.Parent = CoreGui
+	local size = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.zero
+	return { math.floor(size.X + 0.5), math.floor(size.Y + 0.5) }
+end
+
+handlers.viewport_markers = function(p)
+	local viewport = setViewportMarkers(p.show == true)
+	if viewport then
+		task.wait(0.15) -- deixa o Studio desenhar os marcadores
+	end
+	return { shown = viewport ~= nil, viewport = viewport }
+end
+
 handlers.view_prepare = function(p)
 	if p.forScreenshot and plugin:GetSetting("RAGB_AllowScreenshots") ~= true then
 		error(
@@ -1851,11 +1893,19 @@ handlers.view_prepare = function(p)
 		camera.CFrame = CFrame.lookAt(center + direction * distance, center)
 	end
 	camera.Focus = CFrame.new(center)
+	local viewport = if p.markers == true then setViewportMarkers(true) else nil
 	task.wait(0.4) -- deixa o Studio renderizar o novo ângulo
-	return { center = serialize(center), size = serialize(size), distance = round(distance, 1) }
+	return {
+		center = serialize(center),
+		size = serialize(size),
+		distance = round(distance, 1),
+		markers = viewport ~= nil,
+		viewport = viewport,
+	}
 end
 
 handlers.view_restore = function()
+	setViewportMarkers(false)
 	if savedCamera then
 		local camera = workspace.CurrentCamera
 		camera.CFrame = savedCamera.cframe
@@ -2911,6 +2961,10 @@ handlers.run_playtest = function(p)
 			token = if type(p.token) == "string" then p.token else nil,
 			port = if type(p.port) == "number" then p.port else nil,
 			idleSeconds = if type(p.idleSeconds) == "number" then p.idleSeconds else nil,
+			-- Prints: marcadores nos cantos da tela (recorte da viewport), print a cada ctx.mark, checagens extras.
+			markers = p.markers == true,
+			shotOnMark = p.shotOnMark == true,
+			checkUi = p.checkUi == true,
 		})
 		argsValue.Parent = sharedFolder
 		local reportEvent = Instance.new("RemoteEvent")
@@ -2940,17 +2994,18 @@ handlers.run_playtest = function(p)
 	-- A sessão interativa precisa de HttpService no jogo (o jogo fala com a ponte em 127.0.0.1). O valor original é
 	-- restaurado quando o teste termina.
 	local previousHttp: boolean? = nil
-	if p.interactive == true then
+	if p.interactive == true or type(p.token) == "string" then
 		local okHttp, previous = pcall(function()
 			local before = HttpService.HttpEnabled
 			HttpService.HttpEnabled = true
 			return before
 		end)
-		if not okHttp then
+		if okHttp then
+			previousHttp = previous
+		elseif p.interactive == true then
 			removePlaytestHarness()
 			error("não consegui habilitar o HttpService para a sessão interativa: " .. tostring(previous), 0)
 		end
-		previousHttp = previous
 	end
 	local function restoreHttp()
 		if previousHttp ~= nil then
@@ -3576,6 +3631,7 @@ do
 		history = "desfazer / snapshot",
 		perf = "analisando o desempenho",
 		view_prepare = "preparando a câmera",
+		viewport_markers = "marcando a viewport para o print",
 		view_restore = "restaurando a câmera",
 		map_sample = "desenhando o mapa",
 		terrain = "gerando terreno",

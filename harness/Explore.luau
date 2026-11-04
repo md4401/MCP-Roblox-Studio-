@@ -278,6 +278,12 @@ return function(ctx)
 			end
 		end
 
+		-- Print do alvo na hora certa (com a câmera apontada e depois da ação), quando o teste pode pedir prints.
+		if ctx.shotsEnabled and ctx.shotsEnabled() and ctx.timeLeft() > 3 then
+			ctx.wait(0.4)
+			ctx.shot(target.name)
+		end
+
 		ctx.wait(math.clamp(ctx.timeLeft() - 0.5, 0, DWELL))
 		result.changes = diff(before, snapshot())
 		local newErrors = ctx.errorCount() - errorsBefore

@@ -215,13 +215,43 @@ describe("studio_run_playtest e studio_view screen (prints)", () => {
     expect(r.isError).toBeFalsy();
     expect(captures).toEqual([{ focus: true, maxSide: 1024 }]);
     expect(r.images).toHaveLength(1);
-    expect(r.text).toContain("Prints (a hora do print é cruzada com a linha do tempo do teste):");
+    expect(r.text).toContain("Prints (📷 = pedido pelo jogo; os outros são cruzados com a linha do tempo do teste):");
     expect(r.text).toMatch(/print 1 · ≈ \d+ s do Play · indo até Checkpoint1 \(toque\) — .*playtest-1-.*\.png/);
     const dir = join(root, ".roblox-ai", "screenshots");
     expect(existsSync(dir)).toBe(true);
     expect((await readdir(dir)).some((f) => f.startsWith("playtest-1-"))).toBe(true);
     expect(runParams[0]).toMatchObject({ durationSeconds: 10, explore: false });
     expect((runParams[0].harness as Record<string, unknown>).explore).toBeUndefined();
+  });
+
+  it("ctx.shot: o jogo pede o print pelo token da sessão e o print sai com o nome dado", async () => {
+    const replies: unknown[] = [];
+    await start({
+      run_playtest: async (p) => {
+        runParams.push(p);
+        const base = `http://127.0.0.1:${String(p.port)}/play`;
+        const q = `?token=${String(p.token)}`;
+        await fetch(`${base}/hello${q}`, { method: "POST", body: "{}" });
+        for (const label of ["loja aberta", "baú"]) {
+          const res = await fetch(`${base}/shot${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label }) });
+          replies.push(await res.json());
+        }
+        return { ok: true, durationSeconds: 5, startedWall: Date.now() - 1000, timeline: [], checks: [], errors: [], output: [] };
+      },
+    });
+    const r = await call("studio_run_playtest", { durationSeconds: 5, serverChecks: 'ctx.shot("loja aberta")' });
+    expect(r.isError).toBeFalsy();
+    expect(runParams[0]).toMatchObject({ markers: true, shotOnMark: false, port: bridge.port });
+    expect(typeof runParams[0].token).toBe("string");
+    expect(replies).toEqual([
+      { ok: true, index: 1 },
+      { ok: true, index: 2 },
+    ]);
+    expect(r.images).toHaveLength(2);
+    expect(r.text).toMatch(/print 1 · ≈ \d+ s do Play · 📷 loja aberta/);
+    expect(r.text).toMatch(/print 2 · .*📷 baú/);
+    // A sessão do canal fecha junto com o teste: o Studio volta a aceitar comandos.
+    expect(bridge.play.active).toBe(false);
   });
 
   it("sem permissão para capturar a tela, falha cedo e nem inicia o playtest", async () => {
