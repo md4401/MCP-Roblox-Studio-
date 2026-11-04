@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioBridge } from "../src/bridge/server.js";
-import { MAX_CHAT_CHARS } from "../src/chat.js";
+import { MAX_CHAT_CHARS, formatSelection } from "../src/chat.js";
+import { encodePng } from "../src/imageCompare.js";
 import { ProjectStore } from "../src/project/store.js";
 import { createMcpServer } from "../src/server.js";
 import { FakePlugin } from "./fakePlugin.js";
@@ -85,8 +86,72 @@ describe("chat do Studio (canal do Claude Code)", () => {
     expect(notes).toHaveLength(1);
     expect(notes[0].method).toBe("notifications/claude/channel");
     expect(notes[0].params).toEqual({
-      content: "deixa essa torre maior\n\n[Seleção no Studio: Workspace/Torre, Workspace/Casa]",
+      content: "deixa essa torre maior\n\n[Seleção no Studio:\n- Workspace/Torre\n- Workspace/Casa]",
       meta: { chat_id: "studio" },
+    });
+  });
+
+  it("seleção detalhada: classe, tamanho, posição, filhos e o começo do script", async () => {
+    await connectPlugin();
+    await post({
+      kind: "message",
+      text: "o que é isso?",
+      selection: [
+        { path: "Workspace/Loja", class: "Model", size: [20, 12.04, 18], position: [10, 0, 30], children: 45 },
+        { path: "ServerScriptService/Main", class: "Script", lines: 120, preview: "local Players = game:GetService('Players')" },
+        { semCaminho: true },
+      ],
+    });
+    await flush();
+    expect(notes[0].params?.content).toBe(
+      "o que é isso?\n\n[Seleção no Studio:\n" +
+        "- Workspace/Loja (Model · 20×12×18 studs · em (10, 0, 30) · 45 filho(s))\n" +
+        "- ServerScriptService/Main (Script · 120 linha(s))\n  começo: local Players = game:GetService('Players')]",
+    );
+  });
+
+  it("formatSelection corta em 10 itens e 2 KB", () => {
+    const many = Array.from({ length: 15 }, (_, i) => `Workspace/Peca${i}`);
+    expect(formatSelection(many).split("\n").at(-1)).toBe("- … e mais 5");
+    const long = Array.from({ length: 10 }, (_, i) => ({ path: `Workspace/${"x".repeat(290)}${i}` }));
+    const text = formatSelection(long);
+    expect(text.length).toBeLessThan(2200);
+    expect(text).toContain("… e mais");
+  });
+
+  it("imagem anexada no painel é salva em references e o Claude recebe o caminho", async () => {
+    await connectPlugin();
+    const img = { width: 4, height: 3, data: new Uint8Array(4 * 3 * 4).fill(200) };
+    const res = await post({ kind: "attachment", name: "Referência Loja.png", data: encodePng(img).toString("base64"), text: "faz igual" });
+    const body = (await res.json()) as { ok: boolean; file: string };
+    expect(body.ok).toBe(true);
+    const saved = await readdir(join(dir, ".roblox-ai", "references"));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatch(/^Referencia-Loja-\d{8}-\d{6}\.png$/);
+    expect((await readFile(body.file)).subarray(0, 4).toString("hex")).toBe("89504e47");
+    await flush();
+    expect(notes[0].params?.content).toContain("faz igual");
+    expect(notes[0].params?.content).toContain(`(4x3)`);
+    expect(notes[0].params?.content).toContain(`studio_reference analyze com image "${saved[0]}"`);
+    expect(notes[0].params?.meta).toEqual({ chat_id: "studio", attachment: saved[0] });
+  });
+
+  it("anexo que não é imagem é recusado sem salvar nada", async () => {
+    await connectPlugin();
+    const res = await post({ kind: "attachment", name: "virus.png", data: Buffer.from("MZ executável").toString("base64") });
+    expect(await res.json()).toEqual({ ok: false, error: "o arquivo não é PNG nem JPEG" });
+    expect((await post({ kind: "attachment", name: "", data: "x" })).status).toBe(400);
+    await flush();
+    expect(notes).toHaveLength(0);
+  });
+
+  it("aviso do painel (note) chega ao Claude marcado como aviso", async () => {
+    await connectPlugin();
+    expect(await (await post({ kind: "note", text: "O usuário desfez as 3 alterações da sua última resposta." })).json()).toEqual({ ok: true });
+    await flush();
+    expect(notes[0].params).toEqual({
+      content: "[Painel do Studio] O usuário desfez as 3 alterações da sua última resposta. (só um aviso; responda só se precisar)",
+      meta: { chat_id: "studio", note: "true" },
     });
   });
 
@@ -142,7 +207,14 @@ describe("chat do Studio (canal do Claude Code)", () => {
     await connectPlugin();
     const r = await client.callTool({ name: "studio_chat_reply", arguments: { text: "Pronto, torre maior!" } });
     expect(r.isError).toBeFalsy();
-    expect(appended).toEqual([{ kind: "claude", text: "Pronto, torre maior!", rich: "Pronto, torre maior!" }]);
+    expect(appended).toEqual([
+      {
+        kind: "claude",
+        text: "Pronto, torre maior!",
+        rich: "Pronto, torre maior!",
+        blocks: [{ kind: "text", rich: "Pronto, torre maior!", raw: "Pronto, torre maior!" }],
+      },
+    ]);
   });
 
   it("studio_chat_reply explica quando o Studio está desconectado ou o plugin é antigo", async () => {
@@ -224,7 +296,9 @@ describe("chat do Studio (canal do Claude Code)", () => {
       expect(plugin, kind).toContain(kind);
     }
     // Só o texto do Claude vira RichText (o servidor já escapa tudo); o resto fica sempre em texto puro.
-    expect(plugin).toContain('label.RichText = kind == "claude" and rich ~= nil');
+    expect(plugin).toContain("label.RichText = isRich");
+    expect(plugin).toMatch(/makeLabel\(\s*1,\s*if kind == "claude" and rich ~= nil then rich else text,\s*kind == "claude" and rich ~= nil\s*\)/);
+    expect(plugin).toContain('if kind == "claude" and type(blocks) == "table" and #blocks > 0 then');
     expect(plugin).toContain("type(p.rich) == \"string\"");
   });
 
@@ -242,7 +316,10 @@ describe("chat do Studio (canal do Claude Code)", () => {
 
   it("os atalhos do chat citam ferramentas que existem", async () => {
     const plugin = readFileSync(join(import.meta.dirname, "..", "plugin", "RobloxAIGameBuilder.server.luau"), "utf8");
-    const quick = plugin.slice(plugin.indexOf("local QUICK = {"), plugin.indexOf("for index, entry in QUICK do"));
+    const between = (a: string, b: string) => plugin.slice(plugin.indexOf(a), plugin.indexOf(b));
+    const quick =
+      between("local function slashCommand", "sendMessage = function") + between("local TEST_TEXT", "local function refreshChips");
+    expect(quick.length).toBeGreaterThan(500);
     const cited = [...new Set([...quick.matchAll(/studio_[a-z_]+/g)].map((m) => m[0]))];
     expect(cited.length).toBeGreaterThanOrEqual(3);
     const names = new Set((await client.listTools()).tools.map((t) => t.name));
@@ -253,6 +330,31 @@ describe("chat do Studio (canal do Claude Code)", () => {
     expect(JSON.stringify(view.inputSchema)).toContain('"map"');
     const playtest = (await client.listTools()).tools.find((t) => t.name === "studio_run_playtest")!;
     expect(JSON.stringify(playtest.inputSchema)).toContain("explore");
+    expect(JSON.stringify(playtest.inputSchema)).toContain("scenario");
+    expect(cited).toContain("studio_play");
+  });
+
+  it("o painel anexa imagens, desfaz a resposta inteira, manda a seleção detalhada e tem comandos /", () => {
+    const plugin = readFileSync(join(import.meta.dirname, "..", "plugin", "RobloxAIGameBuilder.server.luau"), "utf8");
+    for (const needle of [
+      'PromptImportFile({ "png", "jpg", "jpeg" })',
+      'kind = "attachment"',
+      'kind = "note"',
+      "Desfazer esta resposta",
+      "ChangeHistoryService.OnUndo:Connect",
+      '("AI: %s #%d"):format(name, aiHistory.count + 1)',
+      "GetBoundingBox()",
+      "table.insert(selection, describeSelected(inst))",
+      'command == "limpar"',
+      'command == "desfazer"',
+      "WindowFocusReleased",
+      "PlayLocalSound",
+      "p.blocks",
+      "Copiar código",
+      "playtestActive = true",
+    ]) {
+      expect(plugin, needle).toContain(needle);
+    }
   });
 
   it("o chat guarda o histórico, avisa com o painel fechado e segue o tema do Studio", () => {
@@ -263,6 +365,7 @@ describe("chat do Studio (canal do Claude Code)", () => {
       "ThemeChanged",
       "StudioStyleGuideColor",
       'chatWidget.Title = "AI Chat •"',
+      'chatWidget.Title = "AI Chat • nova resposta"',
       "chatToolbarButton:SetActive(",
       "Enum.KeyCode.Up",
     ]) {

@@ -65,6 +65,9 @@ local nextLogId = 1
 local ui = {} -- preenchido mais abaixo
 local function refreshUi() end -- substituída quando a UI é criada
 local chatNote: (string) -> () = function(_commandType: string) end -- substituída quando o painel de chat é criado
+-- O chat muda os atalhos enquanto um playtest roda (studio_play / studio_run_playtest).
+local playtestActive = false
+local chatRefreshChips: () -> () = function() end -- substituída quando o painel de chat é criado
 
 local function setStatus(text: string)
 	statusText = text
@@ -618,11 +621,25 @@ end
 -- gravação externa em vez de abrir outra, para que um cancelamento desfaça tudo de uma vez.
 local historyDepth = 0
 
+-- Gravações da IA com nome único ("AI: build #12"): o chat sabe exatamente quais alterações cada resposta fez
+-- e o botão "Desfazer esta resposta" só desfaz essas (para se o topo do Ctrl+Z for outra coisa).
+local aiHistory = { count = 0, names = {} :: { [number]: string }, undone = {} :: { [string]: boolean } }
+local AI_HISTORY_KEEP = 400
+pcall(function()
+	ChangeHistoryService.OnUndo:Connect(function(waypoint: string)
+		aiHistory.undone[waypoint] = true
+	end)
+	ChangeHistoryService.OnRedo:Connect(function(waypoint: string)
+		aiHistory.undone[waypoint] = nil
+	end)
+end)
+
 local function withHistory(name: string, fn: () -> any): any
 	local recording = nil
+	local recordingName = ("AI: %s #%d"):format(name, aiHistory.count + 1)
 	if historyDepth == 0 then
 		pcall(function()
-			recording = ChangeHistoryService:TryBeginRecording("AI: " .. name)
+			recording = ChangeHistoryService:TryBeginRecording(recordingName)
 		end)
 	end
 	historyDepth += 1
@@ -633,6 +650,11 @@ local function withHistory(name: string, fn: () -> any): any
 			recording,
 			if ok then Enum.FinishRecordingOperation.Commit else Enum.FinishRecordingOperation.Cancel
 		)
+		if ok then
+			aiHistory.count += 1
+			aiHistory.names[aiHistory.count] = recordingName
+			aiHistory.names[aiHistory.count - AI_HISTORY_KEEP] = nil
+		end
 	end
 	if not ok then
 		error(result, 0)
@@ -3019,6 +3041,8 @@ handlers.run_playtest = function(p)
 	-- ExecutePlayModeAsync só retorna quando o servidor do teste chama EndTest; o timeout protege
 	-- contra testes que nunca terminam (ex.: EndTest ignorado em algumas versões do Studio).
 	local finished, okRun, value = false, false, nil
+	playtestActive = true
+	chatRefreshChips()
 	task.spawn(function()
 		okRun, value = pcall(function()
 			local players = math.clamp(p.players or 1, 1, 8)
@@ -3035,6 +3059,8 @@ handlers.run_playtest = function(p)
 	while not finished and os.clock() < deadline do
 		task.wait(0.25)
 	end
+	playtestActive = false
+	chatRefreshChips()
 	-- O teste roda numa cópia do lugar; remover o harness aqui não afeta um teste em andamento.
 	removePlaytestHarness()
 	restoreHttp()
@@ -3847,13 +3873,15 @@ do
 
 	local function optionButton(order: number, widthScale: number): TextButton
 		local b = makeButton(optionsRow, order, "", 13)
-		b.Size = UDim2.new(widthScale, -4, 1, 0) -- 3 botões + 2 espaços de 6 px cabem exatamente na linha
+		b.Size = UDim2.new(widthScale, -5, 1, 0) -- 4 botões + 3 espaços de 6 px cabem na linha
 		return b
 	end
-	local selectionToggle = optionButton(1, 0.3)
-	local clearButton = optionButton(2, 0.2)
+	local selectionToggle = optionButton(1, 0.27)
+	local imageButton = optionButton(2, 0.2)
+	imageButton.Text = "📎 Imagem"
+	local clearButton = optionButton(3, 0.17)
 	clearButton.Text = "Limpar"
-	local autoOpenToggle = optionButton(3, 0.5)
+	local autoOpenToggle = optionButton(4, 0.36)
 
 	local includeSelection = plugin:GetSetting("RAGB_ChatSelection") ~= false
 	local autoOpen = plugin:GetSetting("RAGB_ChatAutoOpen") == true
@@ -3913,7 +3941,13 @@ do
 	end
 
 	-- Cria a linha de uma mensagem. Devolve a linha, o balão (para acrescentar botões) e o texto.
-	local function buildRow(kind: string, text: string, rich: string?, time: string?): (Frame, Frame?, TextLabel)
+	local function buildRow(
+		kind: string,
+		text: string,
+		rich: string?,
+		time: string?,
+		blocks: { any }?
+	): (Frame, Frame?, TextLabel, { { label: TextLabel, block: any } })
 		chatOrder += 1
 		chatCount += 1
 		local row = Instance.new("Frame")
@@ -3977,29 +4011,51 @@ do
 			parent = b
 		end
 
-		local label = Instance.new("TextLabel")
-		label.LayoutOrder = 1
-		label.Size = UDim2.new(0, 0, 0, 0)
-		label.AutomaticSize = Enum.AutomaticSize.XY
-		label.BackgroundTransparency = 1
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.TextYAlignment = Enum.TextYAlignment.Top
-		label.TextWrapped = true
-		label.Font = Enum.Font.SourceSans
-		label.TextSize = if kind == "system" then 13 else 15
-		-- Só o texto do Claude vira RichText (o servidor já escapou tudo); o resto é sempre texto puro.
-		label.RichText = kind == "claude" and rich ~= nil
-		label.Text = if label.RichText then rich :: string else string.sub(text, 1, 8000)
-		label.Parent = parent
-		bind(
-			label,
-			"TextColor3",
-			if kind == "user" then "DialogMainButtonText" elseif kind == "system" then "SubText" else "MainText"
-		)
-		local constraint = Instance.new("UISizeConstraint")
-		constraint.MaxSize = Vector2.new(bubbleMaxWidth(), math.huge)
-		constraint.Parent = label
-		table.insert(sizeConstraints, constraint)
+		local function makeLabel(order: number, content: string, isRich: boolean): TextLabel
+			local label = Instance.new("TextLabel")
+			label.LayoutOrder = order
+			label.Size = UDim2.new(0, 0, 0, 0)
+			label.AutomaticSize = Enum.AutomaticSize.XY
+			label.BackgroundTransparency = 1
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.TextYAlignment = Enum.TextYAlignment.Top
+			label.TextWrapped = true
+			label.Font = Enum.Font.SourceSans
+			label.TextSize = if kind == "system" then 13 else 15
+			-- Só o texto do Claude vira RichText (o servidor já escapou tudo); o resto é sempre texto puro.
+			label.RichText = isRich
+			label.Text = if isRich then content else string.sub(content, 1, 8000)
+			label.Parent = parent
+			bind(
+				label,
+				"TextColor3",
+				if kind == "user" then "DialogMainButtonText" elseif kind == "system" then "SubText" else "MainText"
+			)
+			local constraint = Instance.new("UISizeConstraint")
+			constraint.MaxSize = Vector2.new(bubbleMaxWidth(), math.huge)
+			constraint.Parent = label
+			table.insert(sizeConstraints, constraint)
+			return label
+		end
+
+		-- Resposta em blocos (um TextLabel por parágrafo/código); sem blocos, um TextLabel só.
+		local parts: { { label: TextLabel, block: any } } = {}
+		local label: TextLabel
+		if kind == "claude" and type(blocks) == "table" and #blocks > 0 then
+			for index, block in blocks do
+				if type(block) == "table" and type(block.rich) == "string" then
+					local part = makeLabel(index * 2 - 1, block.rich, true)
+					table.insert(parts, { label = part, block = block })
+				end
+			end
+		end
+		if #parts > 0 then
+			label = parts[1].label
+		else
+			label =
+				makeLabel(1, if kind == "claude" and rich ~= nil then rich else text, kind == "claude" and rich ~= nil)
+			parts = { { label = label, block = nil } }
+		end
 
 		-- Mantém só as últimas mensagens.
 		if chatCount > CHAT_MAX_MESSAGES then
@@ -4014,20 +4070,22 @@ do
 				chatCount -= 1
 			end
 		end
-		return row, bubble, label
+		return row, bubble, label, parts
 	end
 
 	-- "Copiar": troca o balão por uma caixa de texto selecionável (o Studio não deixa plugins usarem a área de transferência).
-	local function attachCopy(bubble: Frame, label: TextLabel, raw: string)
+	local function attachCopy(bubble: Frame, labels: { TextLabel }, raw: string, caption: string?, order: number?)
+		local label = labels[1]
+		local copyCaption = caption or "Copiar"
 		local copy = Instance.new("TextButton")
-		copy.LayoutOrder = 9
+		copy.LayoutOrder = order or 999
 		copy.Size = UDim2.new(0, 0, 0, 16)
 		copy.AutomaticSize = Enum.AutomaticSize.X
 		copy.BackgroundTransparency = 1
 		copy.BorderSizePixel = 0
 		copy.Font = Enum.Font.SourceSans
 		copy.TextSize = 12
-		copy.Text = "Copiar"
+		copy.Text = copyCaption
 		copy.Parent = bubble
 		bind(copy, "TextColor3", "SubText")
 		local box: TextBox? = nil
@@ -4035,12 +4093,14 @@ do
 			if box then
 				box:Destroy()
 				box = nil
-				label.Visible = true
-				copy.Text = "Copiar"
+				for _, each in labels do
+					each.Visible = true
+				end
+				copy.Text = copyCaption
 				return
 			end
 			local selectable = Instance.new("TextBox")
-			selectable.LayoutOrder = 1
+			selectable.LayoutOrder = label.LayoutOrder
 			selectable.Size = UDim2.new(0, math.max(120, label.AbsoluteSize.X), 0, 0)
 			selectable.AutomaticSize = Enum.AutomaticSize.Y
 			selectable.BackgroundTransparency = 1
@@ -4057,7 +4117,9 @@ do
 			selectable.Parent = bubble
 			bind(selectable, "TextColor3", "MainText")
 			box = selectable
-			label.Visible = false
+			for _, each in labels do
+				each.Visible = false
+			end
 			copy.Text = "Voltar"
 			selectable:CaptureFocus()
 			selectable.CursorPosition = #selectable.Text + 1
@@ -4065,11 +4127,26 @@ do
 		end)
 	end
 
-	local function addMessage(kind: string, text: string, rich: string?, time: string?, skipSave: boolean?)
+	local function addMessage(
+		kind: string,
+		text: string,
+		rich: string?,
+		time: string?,
+		skipSave: boolean?,
+		blocks: { any }?
+	): Frame?
 		local stamp = time or os.date("%H:%M")
-		local _, bubble, label = buildRow(kind, text, rich, stamp)
+		local _, bubble, _, parts = buildRow(kind, text, rich, stamp, blocks)
 		if kind == "claude" and bubble then
-			attachCopy(bubble, label, text)
+			local labels = {}
+			for _, part in parts do
+				table.insert(labels, part.label)
+				-- Cada bloco de código ganha um "Copiar código" só dele.
+				if part.block and part.block.kind == "code" and type(part.block.raw) == "string" and #parts > 1 then
+					attachCopy(bubble, { part.label }, part.block.raw, "Copiar código", part.label.LayoutOrder + 1)
+				end
+			end
+			attachCopy(bubble, labels, text)
 		end
 		if (kind == "user" or kind == "claude") and not skipSave then
 			table.insert(history, {
@@ -4081,10 +4158,22 @@ do
 			saveHistory()
 		end
 		scrollToEnd()
+		return bubble
 	end
 
 	local function addSystem(text: string)
 		addMessage("system", text, nil, nil, true)
+	end
+
+	local function clearChat()
+		for _, child in chatScroll:GetChildren() do
+			if child:IsA("Frame") then
+				child:Destroy()
+			end
+		end
+		chatCount = 0
+		history = {}
+		saveHistory()
 	end
 
 	---------------------------------------------------------------------
@@ -4106,7 +4195,12 @@ do
 		elseif not chatSessionId then
 			text, color = "Aguardando o servidor — abra o Claude Code (npm.cmd run chat)", STATUS_COLORS.thinking
 		elseif now - chatState.lastCommandAt < WORK_WINDOW and chatState.lastCommandAt > 0 then
-			text = ("Trabalhando: %s (%d ações)"):format(chatState.lastLabel, chatState.commands)
+			local since = if chatState.thinkingSince then math.floor(now - chatState.thinkingSince) else nil
+			text = ("Trabalhando: %s (%d ações%s)"):format(
+				chatState.lastLabel,
+				chatState.commands,
+				if since then (" · %d s"):format(since) else ""
+			)
 			color = STATUS_COLORS.working
 		elseif chatState.thinkingSince then
 			text = "Claude pensando" .. string.rep(".", 1 + math.floor(now * 2) % 3)
@@ -4165,25 +4259,120 @@ do
 		return false, ("Erro do servidor (HTTP %d): %s"):format(response.StatusCode, tostring(decoded.error or ""))
 	end
 
-	local function sendMessage(raw: string)
+	-- Detalhes de um objeto selecionado: classe, tamanho, posição, filhos e, em scripts, o começo do código.
+	local function describeSelected(inst: Instance): any
+		local function vec(v: Vector3): { number }
+			return { round(v.X, 1), round(v.Y, 1), round(v.Z, 1) }
+		end
+		local item: any = { path = pathOf(inst), class = inst.ClassName, children = #inst:GetChildren() }
+		if inst:IsA("BasePart") then
+			item.size = vec(inst.Size)
+			item.position = vec(inst.Position)
+		elseif inst:IsA("Model") then
+			local ok, cframe, size = pcall(function()
+				return (inst :: Model):GetBoundingBox()
+			end)
+			if ok and typeof(cframe) == "CFrame" and typeof(size) == "Vector3" then
+				item.size = vec(size)
+				item.position = vec(cframe.Position)
+			end
+		elseif inst:IsA("LuaSourceContainer") then
+			local ok, source = pcall(function()
+				return (inst :: any).Source
+			end)
+			if ok and type(source) == "string" then
+				local _, breaks = string.gsub(source, "\n", "")
+				item.lines = breaks + 1
+				local preview = {}
+				for line in string.gmatch(source, "[^\n]+") do
+					local trimmed = string.match(line, "^%s*(.-)%s*$")
+					if trimmed ~= "" and string.sub(trimmed, 1, 2) ~= "--" then
+						table.insert(preview, trimmed)
+						if #preview >= 2 then
+							break
+						end
+					end
+				end
+				item.preview = string.sub(table.concat(preview, " "), 1, 160)
+			end
+		end
+		return item
+	end
+
+	-- Alterações (gravações do Ctrl+Z) feitas pelo Claude desde a última resposta: viram o "Desfazer esta resposta".
+	local turnStart = aiHistory.count
+
+	local sendMessage: (string) -> ()
+	local undoLastReply: () -> ()
+	local lastReplyChanges: { string } = {}
+
+	local function addSlashHelp()
+		addSystem(
+			"Comandos: /testar [o quê], /print, /mapa [descrição], /desfazer (a última resposta), /limpar (o histórico daqui), /som (liga/desliga o aviso sonoro), /ajuda"
+		)
+	end
+
+	-- Comandos com "/": alguns são locais (limpar, desfazer, som), os outros viram um pedido pronto para o Claude.
+	local function slashCommand(text: string): string?
+		local command, rest = string.match(text, "^/(%S+)%s*(.*)$")
+		if not command then
+			return text
+		end
+		command = string.lower(command)
+		if command == "ajuda" or command == "help" then
+			addSlashHelp()
+			return nil
+		elseif command == "limpar" then
+			clearChat()
+			return nil
+		elseif command == "desfazer" then
+			undoLastReply()
+			return nil
+		elseif command == "som" then
+			local enabled = plugin:GetSetting("RAGB_ChatSound") == false
+			plugin:SetSetting("RAGB_ChatSound", enabled)
+			addSystem(if enabled then "Aviso sonoro de resposta: ligado." else "Aviso sonoro de resposta: desligado.")
+			return nil
+		elseif command == "testar" then
+			return "Teste o jogo"
+				.. (if rest ~= "" then " (" .. rest .. ")" else "")
+				.. ": rode studio_run_playtest com explore true (e scenario all se houver testes salvos), me mostre os prints e diga o que funcionou e o que deu errado."
+		elseif command == "print" then
+			return "Tire um print da minha tela agora (studio_view mode screen) e descreva o que você vê."
+		elseif command == "mapa" then
+			return "Crie ou amplie o mapa seguindo o fluxo do comando /mapa (studio_help cidade)"
+				.. (if rest ~= "" then ": " .. rest else "; pergunte o que eu quero antes de construir.")
+		end
+		return text -- comando desconhecido: vai como texto (pode ser para o Claude)
+	end
+
+	sendMessage = function(raw: string)
 		local text = string.gsub(raw, "^%s+", "")
 		text = string.gsub(text, "%s+$", "")
 		if text == "" then
 			return
 		end
+		if string.sub(text, 1, 1) == "/" then
+			local expanded = slashCommand(text)
+			if not expanded then
+				return
+			end
+			text = expanded
+		end
 		local selection = nil
 		if includeSelection then
 			selection = {}
 			for index, inst in Selection:Get() do
-				if index > 20 then
+				if index > 10 then
 					break
 				end
-				table.insert(selection, pathOf(inst))
+				table.insert(selection, describeSelected(inst))
 			end
 			if #selection == 0 then
 				selection = nil
 			end
 		end
+		turnStart = aiHistory.count
 		addMessage("user", text)
 		table.insert(sentHistory, text)
 		sentCursor = #sentHistory + 1
@@ -4215,17 +4404,91 @@ do
 		sendMessage(text)
 	end
 
-	sendButton.MouseButton1Click:Connect(sendInput)
-	clearButton.MouseButton1Click:Connect(function()
-		for _, child in chatScroll:GetChildren() do
-			if child:IsA("Frame") then
-				child:Destroy()
+	-- Imagem de referência: o usuário escolhe um PNG/JPEG; vai para .roblox-ai/references e o Claude recebe o caminho.
+	local MAX_IMAGE_BYTES = 8 * 1024 * 1024
+	local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	local function base64Encode(data: string): string
+		local okService, encoded = pcall(function()
+			local EncodingService = game:GetService("EncodingService") :: any
+			return buffer.tostring(EncodingService:Base64Encode(buffer.fromstring(data)))
+		end)
+		if okService and type(encoded) == "string" then
+			return encoded
+		end
+		local chars = {}
+		for i = 1, 64 do
+			chars[i - 1] = string.sub(B64, i, i)
+		end
+		local out = table.create(math.ceil(#data / 3))
+		for i = 1, #data, 3 do
+			local a, b, c = string.byte(data, i, i + 2)
+			local n = a * 65536 + (b or 0) * 256 + (c or 0)
+			out[#out + 1] = chars[bit32.rshift(n, 18)]
+				.. chars[bit32.band(bit32.rshift(n, 12), 63)]
+				.. (if b then chars[bit32.band(bit32.rshift(n, 6), 63)] else "=")
+				.. (if c then chars[bit32.band(n, 63)] else "=")
+			if i % 300000 == 1 then
+				task.wait() -- não trava o Studio em imagens grandes
 			end
 		end
-		chatCount = 0
-		history = {}
-		saveHistory()
-	end)
+		return table.concat(out)
+	end
+
+	local attaching = false
+	local function attachImage()
+		if attaching then
+			return
+		end
+		attaching = true
+		imageButton.Text = "Abrindo…"
+		local okPrompt, file = pcall(function()
+			return game:GetService("StudioService"):PromptImportFile({ "png", "jpg", "jpeg" })
+		end)
+		imageButton.Text = "📎 Imagem"
+		attaching = false
+		if not okPrompt then
+			addSystem("Não consegui abrir o seletor de arquivos: " .. tostring(file))
+			return
+		end
+		if not file then
+			return -- cancelado
+		end
+		local size = tonumber((file :: any).Size) or 0
+		if size > MAX_IMAGE_BYTES then
+			addSystem(("Imagem grande demais (%.1f MB; o máximo é 8 MB)."):format(size / 1048576))
+			return
+		end
+		local okRead, bytes = pcall(function()
+			return (file :: any):GetBinaryContents()
+		end)
+		if not okRead or type(bytes) ~= "string" then
+			addSystem("Não consegui ler a imagem: " .. tostring(bytes))
+			return
+		end
+		local caption = string.match(chatInput.Text, "^%s*(.-)%s*$") or ""
+		chatInput.Text = ""
+		local name = tostring((file :: any).Name)
+		addMessage("user", "📎 " .. name .. (if caption ~= "" then "\n" .. caption else ""))
+		turnStart = aiHistory.count
+		chatState.sentAt = os.clock()
+		chatState.commands = 0
+		chatState.thinkingSince = chatState.sentAt
+		task.spawn(function()
+			local ok, problem =
+				postChat({ kind = "attachment", name = name, data = base64Encode(bytes), text = caption })
+			if ok then
+				addSystem("Imagem enviada: salva em .roblox-ai/references para o Claude ver e replicar.")
+			else
+				chatState.thinkingSince = nil
+				addSystem(problem or "Não foi possível enviar a imagem.")
+			end
+			refreshStatus()
+		end)
+	end
+	imageButton.MouseButton1Click:Connect(attachImage)
+
+	sendButton.MouseButton1Click:Connect(sendInput)
+	clearButton.MouseButton1Click:Connect(clearChat)
 
 	-- Enter envia; Shift+Enter quebra a linha (a caixa é multilinha, então o Enter chega como "\n" no texto).
 	chatInput:GetPropertyChangedSignal("Text"):Connect(function()
@@ -4260,36 +4523,205 @@ do
 		end
 	end)
 
-	-- Atalhos
-	local QUICK = {
-		{
-			"Testar jogo",
-			"Teste o jogo: rode studio_run_playtest com explore true, me mostre os prints e diga o que funcionou e o que deu errado.",
-		},
-		{ "Tirar print", "Tire um print da minha tela agora (studio_view mode screen) e descreva o que você vê." },
-		{ "Ver mapa", "Mostre o mapa de cima do meu lugar (studio_view mode map) e descreva o que existe." },
-		{ "Desfazer", "Desfaça a última alteração que você fez (studio_history undo)." },
-	}
-	for index, entry in QUICK do
-		local chip = makeButton(chipsRow, index, entry[1], 13)
-		chip.Size = UDim2.new(0, 0, 0, 24)
-		chip.AutomaticSize = Enum.AutomaticSize.X
-		local chipPad = Instance.new("UIPadding")
-		chipPad.PaddingLeft = UDim.new(0, 9)
-		chipPad.PaddingRight = UDim.new(0, 9)
-		chipPad.Parent = chip
-		chip.MouseButton1Click:Connect(function()
-			sendMessage(entry[2])
+	-- Atalhos: mudam com o momento (jogo rodando, resposta que mudou o lugar).
+	local TEST_TEXT =
+		"Teste o jogo: rode studio_run_playtest com explore true, me mostre os prints e diga o que funcionou e o que deu errado."
+	local function quickChips(): { { any } }
+		if playtestActive then
+			return {
+				{
+					"Print agora",
+					"Tire um print do jogo agora (studio_play do com o passo shot) e descreva o que aparece.",
+				},
+				{
+					"Ver interface",
+					"Confira a interface do jogo agora (studio_play do com o passo ui) e diga o que está errado.",
+				},
+				{ "Parar o jogo", "Encerre o jogo (studio_play stop) e me diga o resultado." },
+			}
+		end
+		local chips: { { any } } = {
+			{ "Testar jogo", TEST_TEXT },
+			{
+				"Tirar print",
+				"Tire um print da minha tela agora (studio_view mode screen) e descreva o que você vê.",
+			},
+			{ "Ver mapa", "Mostre o mapa de cima do meu lugar (studio_view mode map) e descreva o que existe." },
+		}
+		if #lastReplyChanges > 0 then
+			table.insert(chips, 1, {
+				"Testar de novo",
+				"Teste de novo o que você acabou de mudar (studio_run_playtest com verificações, e scenario all se houver testes salvos) e me diga o resultado.",
+			})
+			table.insert(chips, {
+				("↶ Desfazer resposta (%d)"):format(#lastReplyChanges),
+				function()
+					undoLastReply()
+				end,
+			})
+		else
+			table.insert(chips, { "Desfazer", "Desfaça a última alteração que você fez (studio_history undo)." })
+		end
+		return chips
+	end
+
+	local function refreshChips()
+		for _, child in chipsRow:GetChildren() do
+			if child:IsA("TextButton") then
+				child:Destroy()
+			end
+		end
+		for index, entry in quickChips() do
+			local chip = makeButton(chipsRow, index, entry[1], 13)
+			chip.Size = UDim2.new(0, 0, 0, 24)
+			chip.AutomaticSize = Enum.AutomaticSize.X
+			local chipPad = Instance.new("UIPadding")
+			chipPad.PaddingLeft = UDim.new(0, 9)
+			chipPad.PaddingRight = UDim.new(0, 9)
+			chipPad.Parent = chip
+			local action = entry[2]
+			chip.MouseButton1Click:Connect(function()
+				if type(action) == "function" then
+					action()
+				else
+					sendMessage(action)
+				end
+			end)
+		end
+	end
+	chatRefreshChips = function()
+		task.defer(refreshChips)
+	end
+	refreshChips()
+
+	-- Desfaz as alterações de uma resposta, da mais nova para a mais velha. Para se o topo do Ctrl+Z não for uma
+	-- delas (o usuário mexeu depois) ou se o Claude já fez alterações mais novas.
+	local function undoChanges(names: { string }): (number, string?)
+		if RunService:IsRunning() then
+			return 0, "pare a simulação antes de desfazer"
+		end
+		local pending = {}
+		for _, name in names do
+			if not aiHistory.undone[name] then
+				table.insert(pending, name)
+			end
+		end
+		if #pending == 0 then
+			return 0, "essas alterações já foram desfeitas"
+		end
+		local newest = aiHistory.names[aiHistory.count]
+		if newest and newest ~= pending[#pending] and not aiHistory.undone[newest] then
+			return 0, "o Claude fez alterações mais novas: desfaça a resposta mais recente primeiro"
+		end
+		local done = 0
+		for i = #pending, 1, -1 do
+			local can, top = ChangeHistoryService:GetCanUndo()
+			if not can or top ~= pending[i] then
+				return done,
+					("parei: a última alteração do Studio não é desta resposta (%s)"):format(
+						if type(top) == "string" then '"' .. top .. '"' else "nada para desfazer"
+					)
+			end
+			ChangeHistoryService:Undo()
+			done += 1
+		end
+		return done, nil
+	end
+
+	local function runUndo(names: { string }, button: TextButton?)
+		local done, problem = undoChanges(names)
+		if done > 0 then
+			addSystem(("Desfeitas %d alteração(ões) da resposta do Claude."):format(done))
+			task.spawn(function()
+				postChat({
+					kind = "note",
+					text = ("O usuário desfez %d alteração(ões) da sua resposta pelo botão do chat (Ctrl+Z)."):format(
+						done
+					),
+				})
+			end)
+		end
+		if problem then
+			addSystem("Desfazer: " .. problem)
+		end
+		if button and done > 0 then
+			button.Text = ("Desfeito (%d)"):format(done)
+			button.Active = false
+			button.AutoButtonColor = false
+		end
+		if names == lastReplyChanges and done > 0 then
+			lastReplyChanges = {}
+			refreshChips()
+		end
+	end
+
+	undoLastReply = function()
+		if #lastReplyChanges == 0 then
+			addSystem("A última resposta do Claude não mudou nada no lugar (nada para desfazer).")
+			return
+		end
+		runUndo(lastReplyChanges, nil)
+	end
+
+	-- Botão no balão da resposta: "Desfazer esta resposta (N)".
+	local function attachUndo(bubble: Frame, names: { string })
+		local undo = Instance.new("TextButton")
+		undo.LayoutOrder = 1000
+		undo.Size = UDim2.new(0, 0, 0, 16)
+		undo.AutomaticSize = Enum.AutomaticSize.X
+		undo.BackgroundTransparency = 1
+		undo.BorderSizePixel = 0
+		undo.Font = Enum.Font.SourceSansSemibold
+		undo.TextSize = 12
+		undo.Text = ("↶ Desfazer esta resposta (%d alteração(ões))"):format(#names)
+		undo.Parent = bubble
+		bind(undo, "TextColor3", "WarningText")
+		undo.MouseButton1Click:Connect(function()
+			if undo.Active then
+				runUndo(names, undo)
+			end
 		end)
 	end
 
 	---------------------------------------------------------------------
 	-- Avisos com o painel fechado
 	---------------------------------------------------------------------
-	local function notifyArrival()
-		if chatWidget.Enabled then
+	local chatFocused = false
+	pcall(function()
+		chatWidget.WindowFocused:Connect(function()
+			chatFocused = true
+			chatWidget.Title = "AI Chat"
+		end)
+		chatWidget.WindowFocusReleased:Connect(function()
+			chatFocused = false
+		end)
+	end)
+
+	-- Aviso sonoro curto quando a resposta chega com o painel fechado ou sem foco (/som desliga).
+	local function ping()
+		if plugin:GetSetting("RAGB_ChatSound") == false then
 			return
 		end
+		pcall(function()
+			local sound = Instance.new("Sound")
+			sound.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+			sound.Volume = 0.4
+			game:GetService("SoundService"):PlayLocalSound(sound)
+			task.delay(3, function()
+				sound:Destroy()
+			end)
+		end)
+	end
+
+	local function notifyArrival()
+		if chatWidget.Enabled then
+			if not chatFocused then
+				chatWidget.Title = "AI Chat • nova resposta"
+				ping()
+			end
+			return
+		end
+		ping()
 		if autoOpen then
 			chatWidget.Enabled = true
 			return
@@ -4369,7 +4801,28 @@ do
 		if p.kind == "claude" then
 			chatState.lastReplyAt = os.clock()
 			chatState.thinkingSince = nil
-			addMessage("claude", tostring(p.text or ""), if type(p.rich) == "string" then p.rich else nil)
+			local bubble = addMessage(
+				"claude",
+				tostring(p.text or ""),
+				if type(p.rich) == "string" then p.rich else nil,
+				nil,
+				nil,
+				if type(p.blocks) == "table" then p.blocks else nil
+			)
+			-- As alterações feitas desde a mensagem (ou desde a resposta anterior) são desta resposta.
+			local changes = {}
+			for index = turnStart + 1, aiHistory.count do
+				local name = aiHistory.names[index]
+				if name then
+					table.insert(changes, name)
+				end
+			end
+			turnStart = aiHistory.count
+			lastReplyChanges = changes
+			if bubble and #changes > 0 then
+				attachUndo(bubble, changes)
+			end
+			refreshChips()
 			notifyArrival()
 			refreshStatus()
 		elseif p.kind == "permission" then
@@ -4411,7 +4864,9 @@ do
 		sentCursor = #sentHistory + 1
 	end
 	if #history == 0 then
-		addSystem("Chat do AI Game Builder. Abra o Claude Code com `npm.cmd run chat` e escreva aqui.")
+		addSystem(
+			"Chat do AI Game Builder. Abra o Claude Code com `npm.cmd run chat` e escreva aqui. /ajuda lista os comandos."
+		)
 	end
 	layoutScroll()
 	refreshStatus()

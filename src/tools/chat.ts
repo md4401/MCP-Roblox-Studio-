@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { markdownToRichText } from "../chatMarkdown.js";
+import { markdownToBlocks, markdownToRichText } from "../chatMarkdown.js";
 import type { ChatChannel } from "../chat.js";
 import { safe, text } from "./util.js";
 
@@ -12,7 +12,8 @@ export function registerChatTool(server: McpServer, chat: ChatChannel): void {
       inputSchema: { text: z.string().min(1) },
     },
     safe(async ({ text: reply }) => {
-      await chat.append({ kind: "claude", text: reply, rich: markdownToRichText(reply) });
+      // rich: plugins antigos; blocks: um TextLabel por parágrafo/código (resposta longa e "Copiar" por bloco de código).
+      await chat.append({ kind: "claude", text: reply, rich: markdownToRichText(reply), blocks: markdownToBlocks(reply) });
       return text("enviado");
     }),
   );

@@ -42,7 +42,7 @@ export function createMcpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: WORKFLOW, capabilities: CHANNEL_CAPABILITIES },
   );
-  const chat = new ChatChannel(server, bridge);
+  const chat = new ChatChannel(server, bridge, undefined, join(store.dir, "references"));
   bridge.onChat = chat.handle;
   registerStudioTools(server, bridge, opts.captureScreen, join(store.dir, "screenshots"), join(store.dir, "tests"));
   registerProjectTools(server, store);
