@@ -13,11 +13,16 @@
 	  PlayerData.Loaded:Connect(function(jogador) end)
 
 	Valores precisam ser serializáveis: texto, número, booleano ou tabelas desses tipos.
-	Limitação: não há bloqueio de sessão entre servidores; para jogos que trocam muito de servidor,
-	considere uma biblioteca com session locking.
+
+	Bloqueio de sessão (Config.SESSION_LOCK): os dados guardam a chave reservada "__sessao" = { id, t } do servidor que
+	está usando o jogador. Ao entrar, se outro servidor tem um bloqueio recente (ex.: o jogador trocou de servidor e o
+	antigo ainda está salvando), este espera até LOCK_WAIT_SECONDS e depois assume. O autosave renova o bloqueio e a
+	saída do jogador o libera. Isso evita, por exemplo, a recompensa diária paga duas vezes ou um salvamento antigo por
+	cima de um novo. Dados salvos antes desta versão continuam valendo (sem a chave = sem bloqueio).
 ]]
 
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 
 local Config = require(script.Parent.Config)
@@ -37,6 +42,11 @@ PlayerData.Loaded = loadedEvent.Event
 -- Salvamentos em andamento (de qualquer origem: autosave, saída do jogador, fechamento). O BindToClose espera
 -- todos: um salvamento começado pelo PlayerRemoving não pode ser cortado pelo fechamento do servidor.
 local inFlight = 0
+
+-- Bloqueio de sessão: chave reservada nos dados, identificador deste servidor e quando um bloqueio fica velho.
+local LOCK_KEY = "__sessao"
+local SERVER_ID = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false)
+local LOCK_STALE_SECONDS = Config.AUTOSAVE_SECONDS * 2 + 30
 
 local store: DataStore? = nil
 local storeUnavailable = false
@@ -91,16 +101,77 @@ local function keyFor(player: Player): string
 	return "jogador_" .. player.UserId
 end
 
+-- Outro servidor está usando estes dados agora (bloqueio recente que não é nosso)?
+local function lockedByOther(stored: any): boolean
+	local lock = type(stored) == "table" and stored[LOCK_KEY] or nil
+	return type(lock) == "table"
+		and lock.id ~= SERVER_ID
+		and type(lock.t) == "number"
+		and os.time() - lock.t < LOCK_STALE_SECONDS
+end
+
+-- Os dados do jogador sem a chave do bloqueio (o resto do jogo nunca a vê).
+local function withoutLock(stored: any): { [string]: any }
+	local data = if type(stored) == "table" then stored else {}
+	data[LOCK_KEY] = nil
+	return data
+end
+
+-- Lê e, com o bloqueio ligado, marca os dados como deste servidor. Devolve (ok, dados ou erro).
+local function readAndLock(player: Player, dataStore: DataStore): (boolean, any)
+	if not Config.SESSION_LOCK then
+		return withRetries(function()
+			return dataStore:GetAsync(keyFor(player))
+		end)
+	end
+	local deadline = os.clock() + Config.LOCK_WAIT_SECONDS
+	while true do
+		local force = os.clock() >= deadline
+		local busy = false
+		local ok, result = withRetries(function()
+			local loaded = nil
+			dataStore:UpdateAsync(keyFor(player), function(stored)
+				busy = false
+				if not force and lockedByOther(stored) then
+					busy = true
+					return nil -- não grava: o outro servidor ainda está com o jogador
+				end
+				local data = if type(stored) == "table" then stored else {}
+				if force and lockedByOther(stored) then
+					warn(
+						("[Dados] %s: o outro servidor não liberou os dados em %ds; assumindo"):format(
+							player.Name,
+							Config.LOCK_WAIT_SECONDS
+						)
+					)
+				end
+				data[LOCK_KEY] = { id = SERVER_ID, t = os.time() }
+				loaded = deepCopy(data)
+				return data
+			end)
+			return loaded
+		end)
+		if not ok then
+			return false, result
+		end
+		if not busy then
+			return true, result
+		end
+		if not player.Parent then
+			return false, "o jogador saiu enquanto esperava os dados"
+		end
+		task.wait(2)
+	end
+end
+
 local function load(player: Player)
 	local profile: Profile = { data = {}, loaded = false, canSave = false, dirty = false, saving = false }
 	profiles[player] = profile
 	local dataStore = getStore()
 	if dataStore then
-		local ok, result = withRetries(function()
-			return dataStore:GetAsync(keyFor(player))
-		end)
+		local ok, result = readAndLock(player, dataStore)
 		if ok then
-			profile.data = if type(result) == "table" then result else {}
+			profile.data = withoutLock(result)
 			profile.canSave = true
 		else
 			-- Não salva nesta sessão para não sobrescrever dados bons com dados vazios.
@@ -114,12 +185,14 @@ local function load(player: Player)
 	loadedEvent:Fire(player)
 end
 
-local function save(player: Player, profile: Profile)
+-- `mode`: "normal" (só se mudou), "renovar" (autosave: também renova o bloqueio) ou "liberar" (saída/fechamento).
+local function save(player: Player, profile: Profile, mode: string?)
 	-- Um salvamento por perfil de cada vez: o segundo espera o primeiro e salva de novo só se algo mudou nesse meio-tempo.
 	while profile.saving do
 		task.wait(0.1)
 	end
-	if not profile.canSave or not profile.dirty then
+	local touchLock = Config.SESSION_LOCK and (mode == "renovar" or mode == "liberar")
+	if not profile.canSave or (not profile.dirty and not touchLock) then
 		return
 	end
 	local dataStore = getStore()
@@ -127,14 +200,32 @@ local function save(player: Player, profile: Profile)
 		return
 	end
 	local snapshot = deepCopy(profile.data)
+	if Config.SESSION_LOCK then
+		snapshot[LOCK_KEY] = if mode == "liberar" then nil else { id = SERVER_ID, t = os.time() }
+	end
 	profile.dirty = false
 	profile.saving = true
 	inFlight += 1
+	local lost = false
 	local ok, err = withRetries(function()
-		dataStore:UpdateAsync(keyFor(player), function()
+		dataStore:UpdateAsync(keyFor(player), function(stored)
+			lost = false
+			-- Outro servidor assumiu (o nosso ficou sem renovar por muito tempo): não grava dados velhos por cima.
+			if Config.SESSION_LOCK and lockedByOther(stored) then
+				lost = true
+				return nil
+			end
 			return snapshot
 		end)
 	end)
+	if lost then
+		profile.canSave = false
+		warn(
+			("[Dados] outro servidor assumiu os dados de %s; este servidor não salva mais por cima"):format(
+				player.Name
+			)
+		)
+	end
 	inFlight -= 1
 	profile.saving = false
 	if not ok then
@@ -170,6 +261,9 @@ function PlayerData.Get(player: Player, key: string): any
 end
 
 function PlayerData.Set(player: Player, key: string, value: any)
+	if key == LOCK_KEY then
+		error(("[Dados] a chave %s é reservada"):format(LOCK_KEY), 2)
+	end
 	local profile = profiles[player]
 	if not profile or not profile.loaded then
 		error(("[Dados] os dados de %s ainda não carregaram (use WaitForData)"):format(player.Name), 2)
@@ -202,7 +296,7 @@ function PlayerData.Start()
 		local profile = profiles[player]
 		if profile then
 			if profile.loaded then
-				save(player, profile)
+				save(player, profile, "liberar")
 			end
 			profiles[player] = nil
 		end
@@ -214,7 +308,7 @@ function PlayerData.Start()
 			if profile.loaded then
 				pending += 1
 				task.spawn(function()
-					save(player, profile)
+					save(player, profile, "liberar")
 					pending -= 1
 				end)
 			end
@@ -232,7 +326,7 @@ function PlayerData.Start()
 			task.wait(Config.AUTOSAVE_SECONDS)
 			for player, profile in profiles do
 				if profile.loaded then
-					task.spawn(save, player, profile)
+					task.spawn(save, player, profile, "renovar")
 				end
 			end
 		end

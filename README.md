@@ -809,7 +809,7 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 
 | Kit | O que instala | Requer |
 | --- | --- | --- |
-| `dados` | Salvamento dos jogadores (DataStore com tentativas, autosave, `BindToClose`) e API `PlayerData` | — |
+| `dados` | Salvamento dos jogadores (DataStore com tentativas, autosave, `BindToClose`, bloqueio de sessão entre servidores) e API `PlayerData` | — |
 | `moedas` | Moeda salva, API `Currency` (`Add`/`Spend`) e placar (leaderstats) | dados |
 | `checkpoints` | Checkpoints por tag + atributo `Ordem`, renascimento no último alcançado | dados |
 | `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim; com 2+ jogadores acaba quando sobra um (`LAST_STANDING`) | — |
@@ -924,13 +924,20 @@ npm run typecheck    # verificação de tipos (código e testes)
 npm test             # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes, versões)
 npm run smoke        # inicia o servidor compilado via stdio e confere as ferramentas
 npm run token-report # custo fixo em tokens (definições + instruções) e as maiores ferramentas
-npm run lint:luau    # sintaxe e formatação do plugin Luau (StyLua)
-npm run format:luau  # formata o plugin
+npm run lint:luau    # sintaxe e formatação do Luau (plugin, kits, harness, testes) com o StyLua
+npm run format:luau  # formata o Luau
+npm run luau:setup   # baixa e compila o Luau oficial (git, cmake e C++); depois o npm test EXECUTA os kits
 ```
 
+**Testes que executam os kits.** `test/luau.test.ts` roda o código real dos kits (salvamento e bloqueio de sessão do
+`dados`, `moedas`, `niveis`, `inventario`) com o Luau oficial, sobre um mock do Roblox em `test/luau/roblox.luau`
+(serviços, eventos, `task` num relógio virtual, DataStore em memória com latência e falhas). Sem o binário (`npm run
+luau:setup`, ou `LUAU_BIN=<caminho>`), esse teste é pulado; no CI ele é obrigatório. O mock cobre só lógica de servidor:
+interface, física e replicação continuam precisando do Studio.
+
 O CI (GitHub Actions, `.github/workflows/ci.yml`) roda tipos, build, testes e smoke em Node 22 e 24 a cada
-push na `main` e em pull requests, checa sintaxe e formatação do plugin Luau e confere que o servidor
-compilado roda em Node 20. Para desenvolver é
+push na `main` e em pull requests, checa sintaxe e formatação do Luau, executa os kits com o Luau oficial e confere
+que o servidor compilado roda em Node 20. Para desenvolver é
 preciso Node 22.12+ (exigência do vitest); para apenas usar o servidor, Node 20+.
 
 Estrutura:

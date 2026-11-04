@@ -134,6 +134,17 @@ describe("StudioBridge", () => {
     bridge.play.close();
   });
 
+  it("comando que ainda estava na fila quando outra janela assumiu é entregue à janela nova", async () => {
+    // Janela antiga: fez hello mas não está buscando comandos.
+    await new FakePlugin(base).hello();
+    const pending = bridge.call("ping", {}, 3000);
+    await new Promise((r) => setTimeout(r, 50));
+    plugin = new FakePlugin(base, { ping: () => "pong da janela nova" });
+    await plugin.hello();
+    plugin.start();
+    await expect(pending).resolves.toBe("pong da janela nova");
+  });
+
   it("marca a sessão que substituiu outra ainda ativa (aparece no studio_status)", async () => {
     await new FakePlugin(base).hello();
     expect(bridge.session?.replacedPrevious).toBeUndefined();
