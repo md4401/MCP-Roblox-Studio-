@@ -132,8 +132,57 @@ export interface ExploreTarget {
   note?: string;
 }
 
+/** Uma série medida durante o playtest (mínimo, média, máximo, primeiro e último valor). */
+export interface SeriesSummary {
+  min: number;
+  avg: number;
+  max: number;
+  first: number;
+  last: number;
+  n?: number;
+}
+
+/** Desempenho medido pelo harness durante o playtest. */
+export interface PlaytestPerf {
+  clientFps?: SeriesSummary;
+  clientMem?: SeriesSummary;
+  serverHz?: SeriesSummary;
+  serverMem?: SeriesSummary;
+  instances?: SeriesSummary;
+  unanchored?: SeriesSummary;
+  lowFpsSeconds?: number;
+}
+
+/** Avisos de desempenho do playtest (os mesmos limites de peças soltas do studio_perf). */
+export function playtestPerfWarnings(p: PlaytestPerf): string[] {
+  const out: string[] = [];
+  if ((p.lowFpsSeconds ?? 0) >= 3) out.push(`FPS do cliente abaixo de 30 por ${p.lowFpsSeconds} s (mínimo ${p.clientFps?.min ?? "?"})`);
+  if (p.serverHz && p.serverHz.n !== 1 && p.serverHz.avg < 45) out.push(`servidor lento: Heartbeat ${p.serverHz.avg}/s em média (o normal é 60): scripts pesados em loop?`);
+  for (const [label, series] of [["servidor", p.serverMem], ["cliente", p.clientMem]] as const) {
+    if (series && series.last - series.first >= 100) out.push(`memória do ${label} subiu ${Math.round(series.last - series.first)} MB durante o teste (algo sendo criado sem parar?)`);
+  }
+  if (p.instances && p.instances.last - p.instances.first >= 2000) out.push(`+${Math.round(p.instances.last - p.instances.first)} instâncias no Workspace durante o teste (clones que nunca são destruídos?)`);
+  if (p.unanchored && p.unanchored.last > 150) out.push(`${p.unanchored.last} peças soltas (não ancoradas) fora de personagens: física pesada; ancore o cenário`);
+  return out;
+}
+
+/** Linhas de desempenho do relatório do playtest. */
+export function formatPlaytestPerf(p: PlaytestPerf | undefined): string[] {
+  if (!p) return [];
+  const bits: string[] = [];
+  if (p.clientFps) bits.push(`FPS do cliente ${p.clientFps.min}/${p.clientFps.avg}/${p.clientFps.max} (mín/média/máx)`);
+  if (p.serverHz) bits.push(`servidor ${p.serverHz.avg} Hz`);
+  if (p.serverMem) bits.push(`memória do servidor ${Math.round(p.serverMem.first)}→${Math.round(p.serverMem.last)} MB`);
+  if (p.clientMem) bits.push(`do cliente ${Math.round(p.clientMem.first)}→${Math.round(p.clientMem.last)} MB`);
+  if (p.instances) bits.push(`Workspace ${p.instances.first}→${p.instances.last} instâncias`);
+  if (p.unanchored) bits.push(`${p.unanchored.last} peça(s) solta(s)`);
+  if (!bits.length) return [];
+  return [`Desempenho: ${bits.join(" · ")}`, ...playtestPerfWarnings(p).map((w) => `⚠ ${w}`)];
+}
+
 export interface RunReport {
   ok?: boolean;
+  perf?: PlaytestPerf;
   /** Hora (ms) em que o harness começou e marcas da linha do tempo (a mesma hora de parede dos prints). */
   startedWall?: number;
   timeline?: { t: number; wall: number; label: string }[];
@@ -180,6 +229,7 @@ export function formatRun(report: RunReport, opts: { includeOutput?: boolean; ti
   } else if (report.timeline?.length) {
     out.push("Linha do tempo:", ...report.timeline.slice(0, 25).map((m) => `- ${m.t} s · ${m.label}`));
   }
+  out.push(...formatPlaytestPerf(report.perf));
   if (errors.length) out.push("Erros:", ...formatErrors(errors));
   if (report.notes?.length) out.push("Notas:", ...report.notes.map((n) => `- ${n}`));
   const logs = formatLogs(report.output ?? [], { onlyProblems: !opts.includeOutput });

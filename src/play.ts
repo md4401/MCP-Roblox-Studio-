@@ -20,6 +20,8 @@ export type PlayStep =
   | { op: "wait"; seconds: number }
   | { op: "around"; radius: number }
   | { op: "state" }
+  | { op: "ui" }
+  | { op: "perf" }
   | { op: "shot" };
 
 /** Comandos que o harness executa (tudo menos "shot", que o servidor MCP faz). */
@@ -38,6 +40,8 @@ export const HARNESS_OPS = [
   "wait",
   "around",
   "state",
+  "ui",
+  "perf",
 ] as const;
 
 export const MAX_STEPS = 12;
@@ -169,11 +173,17 @@ function parseStep(line: string): PlayStep | string {
     case "state":
     case "estado":
       return { op: "state" };
+    case "ui":
+    case "interface":
+      return { op: "ui" };
+    case "perf":
+    case "desempenho":
+      return { op: "perf" };
     case "shot":
     case "print":
       return { op: "shot" };
     default:
-      return `"${line}": passo desconhecido "${verb}" (walk, move, turn, pitch, look, jump, use, prompt, equip, touch, teleport, wait, around, state, shot)`;
+      return `"${line}": passo desconhecido "${verb}" (walk, move, turn, pitch, look, jump, use, prompt, equip, touch, teleport, wait, around, state, ui, perf, shot)`;
   }
 }
 
@@ -217,6 +227,7 @@ export function stepsTimeoutMs(steps: PlayStep[]): number {
     if (s.op === "walk") seconds += s.timeout + 4;
     else if (s.op === "move" || s.op === "wait") seconds += s.seconds + 2;
     else if (s.op === "use") seconds += s.times * 0.8;
+    else if (s.op === "ui") seconds += 9;
     else seconds += 3;
   }
   return Math.round(seconds * 1000);
