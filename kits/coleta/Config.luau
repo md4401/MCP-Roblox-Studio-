@@ -11,5 +11,6 @@ Config.DAMAGE_ID = "forca" --@option Id da melhoria (kit Melhorias) que define o
 Config.REACH_ID = "alcance" --@option Id da melhoria (kit Melhorias) que define o alcance
 Config.HIT_COOLDOWN = 0.4 --@option Segundos entre golpes do mesmo jogador
 Config.COINS_PER_UNIT = 1 --@option Moedas por unidade quando não há kit Mochila (atributo Moedas substitui)
+Config.SHARE_REWARD = true --@option Divide a recompensa pelo dano de cada jogador (false = cada um que ajudou ganha tudo)
 
 return Config

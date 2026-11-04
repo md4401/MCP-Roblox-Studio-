@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.16.0"
+local VERSION = "0.17.0"
 local PROTOCOL_VERSION = 2
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
@@ -1500,10 +1500,33 @@ handlers.build = function(p)
 	return withHistory("construir", function()
 		local parent = resolve(p.parent)
 		if p.replaceExisting then
+			-- Todos os homônimos: com dois "Cidade" no lugar, apagar só o primeiro deixaria o outro para trás.
 			for _, spec in p.nodes do
-				local existing = parent:FindFirstChild(spec.name or spec.className or "")
-				if existing then
+				local name = spec.name or spec.className or ""
+				local existing = parent:FindFirstChild(name)
+				while existing do
 					existing:Destroy()
+					existing = parent:FindFirstChild(name)
+				end
+			end
+		elseif p.uniqueNames then
+			-- Caminhos são por nome: um segundo "Arvores" no mesmo pai seria inalcançável ("Workspace/Arvores" acha o
+			-- primeiro). Com uniqueNames, os nós do topo que colidem viram "Arvores_2", "Arvores_3"...
+			local taken = {}
+			for _, child in parent:GetChildren() do
+				taken[child.Name] = true
+			end
+			for _, spec in p.nodes do
+				if type(spec) == "table" then
+					local base = spec.name or spec.className
+					local name = base
+					local n = 1
+					while taken[name] do
+						n += 1
+						name = ("%s_%d"):format(base, n)
+					end
+					spec.name = name
+					taken[name] = true
 				end
 			end
 		end

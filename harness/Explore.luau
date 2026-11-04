@@ -189,8 +189,10 @@ return function(ctx)
 		local before = snapshot()
 		local errorsBefore = ctx.errorCount()
 
-		-- Chegar: andando; se não der, teletransporta para perto e anota.
-		local reached = ctx.moveTo(target.instance, 8)
+		-- Chegar: andando; se não der, teletransporta para perto e anota. A caminhada nunca passa do tempo que sobra
+		-- (o fallback do Runner pode somar mais alguns segundos, por isso a folga).
+		local walkBudget = math.clamp(ctx.timeLeft() - DWELL - 6, 1, 8)
+		local reached = ctx.moveTo(target.instance, walkBudget)
 		if not reached then
 			local ok = pcall(ctx.teleport, target.position + Vector3.new(0, 4, 0))
 			result.note = if ok
@@ -215,9 +217,11 @@ return function(ctx)
 			)
 		end
 
-		-- Agir.
+		-- Agir (só se ainda houver tempo para a ação e a pausa do print).
 		local note = nil
-		if reached then
+		if reached and ctx.timeLeft() < DWELL + 2 then
+			note = "sem tempo para agir"
+		elseif reached then
 			if target.kind == "prompt" then
 				promptsTotal += 1
 				local triggered, detail = ctx.prompt(target.instance)
@@ -231,6 +235,9 @@ return function(ctx)
 				if ctx.equip() then
 					local anyOk, lastDetail = false, nil
 					for _ = 1, 3 do
+						if ctx.timeLeft() < DWELL + 1 then
+							break
+						end
 						local ok, detail = ctx.act("activate", nil, 3)
 						anyOk = anyOk or ok
 						lastDetail = detail
@@ -249,7 +256,7 @@ return function(ctx)
 			end
 		end
 
-		ctx.wait(DWELL)
+		ctx.wait(math.clamp(ctx.timeLeft() - 0.5, 0, DWELL))
 		result.changes = diff(before, snapshot())
 		local newErrors = ctx.errorCount() - errorsBefore
 		if newErrors > 0 then
@@ -272,10 +279,11 @@ return function(ctx)
 		ctx.errorCount() == errorsAtStart,
 		("%d erro(s) durante a exploração"):format(ctx.errorCount() - errorsAtStart)
 	)
+	local attempted = #route - skipped
 	ctx.check(
-		("exploração: chegou a %d de %d alvos"):format(reachedCount, #route - skipped),
-		reachedCount >= #route - skipped,
-		nil
+		("exploração: chegou a %d de %d alvos"):format(reachedCount, attempted),
+		attempted > 0 and reachedCount >= attempted,
+		if attempted == 0 then "nenhum alvo visitado: aumente durationSeconds" else nil
 	)
 	if promptsTotal > 0 then
 		ctx.check(

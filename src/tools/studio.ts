@@ -300,7 +300,11 @@ export function registerStudioTools(
       inputSchema: {
         parent: path,
         nodes: z.array(z.record(z.string(), z.any())).min(1),
-        replaceExisting: z.boolean().default(false),
+        replaceExisting: z.boolean().default(false).describe("Apaga antes, no pai, os filhos com o mesmo nome dos nós do topo"),
+        uniqueNames: z
+          .boolean()
+          .default(false)
+          .describe('Se já existir um irmão com o mesmo nome, o novo vira "Nome_2" (veja o caminho real em Raízes)'),
         verbose: z.boolean().default(false).describe("Lista todas as instâncias criadas"),
       },
     },

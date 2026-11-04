@@ -36,7 +36,9 @@ Chaves especiais: "@Nome" = atributo (número, texto, booleano, [x,y,z]); "$tags
 Nó: { "className", "name"?, "properties"?, "source"? (scripts), "children"?: [nós] }
 - Filhos são criados antes das propriedades do pai: "$pivot" e "./Filho" funcionam.
 - Referências a instâncias criadas no mesmo build são resolvidas no fim.
-- replaceExisting=true apaga, no pai, filhos com o mesmo nome dos nós do topo.
+- replaceExisting=true apaga, no pai, TODOS os filhos com o mesmo nome dos nós do topo.
+- uniqueNames=true: se o nome já existe no pai, o nó novo vira "Nome_2", "Nome_3"... (caminhos são por nome: com dois
+  irmãos iguais, "Workspace/Casa" sempre acha o primeiro). Use o caminho devolvido em "Raízes".
 Exemplo: {"parent":"Workspace","nodes":[{"className":"Model","name":"Torre",
  "properties":{"PrimaryPart":"./Base","$pivot":[0,0,40]},
  "children":[{"className":"Part","name":"Base","properties":{"Size":[12,2,12],"Anchored":true}}]}]}`,

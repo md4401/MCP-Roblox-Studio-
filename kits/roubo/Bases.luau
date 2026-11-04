@@ -57,7 +57,7 @@ type Base = {
 	cooldownUntil: number,
 	folder: Folder,
 }
-type Carry = { item: Item, from: Player?, started: number, weld: WeldConstraint? }
+type Carry = { item: Item, from: Player?, started: number, weld: WeldConstraint?, origin: Vector3, speed: number }
 
 local Bases = {}
 
@@ -338,9 +338,21 @@ local function returnItem(thief: Player, reason: string)
 	notify(thief, reason)
 end
 
-local function deliver(thief: Player)
+-- Entrega rápida demais para a distância? O cliente controla o próprio movimento, então um exploit poderia
+-- teleportar o ladrão até a base. Folga generosa (2x a velocidade de quem carrega + 1 s) para não punir quem joga limpo.
+local function tooFast(carry: Carry, pad: BasePart): boolean
+	local distance = (Vector3.new(pad.Position.X, 0, pad.Position.Z) - Vector3.new(carry.origin.X, 0, carry.origin.Z)).Magnitude
+	local minimum = distance / math.max(1, carry.speed * 2) - 1
+	return now() - carry.started < minimum
+end
+
+local function deliver(thief: Player, pad: BasePart?)
 	local carry = carrying[thief]
 	if not carry then
+		return
+	end
+	if pad and tooFast(carry, pad) then
+		returnItem(thief, "Entrega impossível de tão rápida: o item voltou.")
 		return
 	end
 	local base = baseOf[thief]
@@ -405,7 +417,14 @@ onStealPrompt = function(item: Item, thief: Player)
 		part.CanCollide = false
 		part.Anchored = false
 	end
-	carrying[thief] = { item = item, from = owner, started = now(), weld = weld }
+	carrying[thief] = {
+		item = item,
+		from = owner,
+		started = now(),
+		weld = weld,
+		origin = root.Position,
+		speed = humanoid.WalkSpeed * Config.CARRY_SPEED_FACTOR,
+	}
 	save(owner) -- mesma lista (o item roubado continua contando), mas grava o estado atual
 	thief:SetAttribute("Carregando", byId[item.id].name)
 	setSpeedFactor(thief, Config.CARRY_SPEED_FACTOR)
@@ -487,7 +506,7 @@ local function setupBase(model: Instance)
 			local character = hit:FindFirstAncestorOfClass("Model")
 			local player = character and Players:GetPlayerFromCharacter(character)
 			if player and carrying[player] and baseOf[player] == base then
-				deliver(player)
+				deliver(player, pad)
 			end
 		end)
 	end

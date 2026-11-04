@@ -320,8 +320,17 @@ function Efeitos.Tocar(nome: string?, onde: any, opcoes: any?)
 		alvo = temporaria :: Part
 	end
 
+	-- Anexar pode falhar (ex.: alvo sem peça): sem o pcall, o contador de ativos subia e nunca descia, e depois de
+	-- MAX_ATIVOS erros nenhum efeito tocava mais.
+	local okAnexar, manipulador = pcall(Efeitos.Anexar, alvo, nome, opcoes)
+	if not okAnexar then
+		if temporaria then
+			temporaria:Destroy()
+		end
+		warn(("[Efeitos] não foi possível tocar '%s': %s"):format(nome, tostring(manipulador)))
+		return nil
+	end
 	ativos += 1
-	local manipulador = Efeitos.Anexar(alvo, nome, opcoes)
 	local duracao = opcoes.Duracao or def.duracao
 	local total = 0
 	for _, comp in manipulador.Componentes do

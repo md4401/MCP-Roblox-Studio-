@@ -134,7 +134,7 @@ export function registerRegionTool(server: McpServer, bridge: StudioBridge): voi
       if (args.action === "spawn") {
         if (!args.center && !args.positions?.length) throw new Error("spawn pede center [x, y, z] (ou positions)");
         const nodes = spawnNodes({ center: (args.center ?? args.positions?.[0]) as [number, number, number], count: args.count, radius: args.radius, shape: args.shape, positions: args.positions as [number, number, number][] | undefined, name: args.name });
-        const built = (await bridge.call("build", { parent: args.parent, nodes }, 60_000)) as BuildResult;
+        const built = (await bridge.call("build", { parent: args.parent, nodes, uniqueNames: true }, 60_000)) as BuildResult;
         let snapped = "";
         if (built.roots?.length) {
           const s = (await bridge.call("snap_to_ground", { paths: built.roots }, 60_000)) as { moved: number };

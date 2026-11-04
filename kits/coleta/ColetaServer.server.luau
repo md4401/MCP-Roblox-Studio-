@@ -24,6 +24,8 @@ local Currency = optionalModule("Moedas", "Currency")
 type State = {
 	health: number,
 	hitters: { [Player]: number },
+	-- Dano de cada jogador no recurso atual (para dividir a recompensa).
+	damage: { [Player]: number },
 	pivot: CFrame,
 	hidden: { [BasePart]: { number | boolean } }?,
 	bar: BillboardGui?,
@@ -72,7 +74,7 @@ end
 local function stateOf(resource: Instance): State
 	local state = states[resource]
 	if not state then
-		state = { health = maxHealth(resource), hitters = {}, pivot = pivotOf(resource), hideBarAt = 0 }
+		state = { health = maxHealth(resource), hitters = {}, damage = {}, pivot = pivotOf(resource), hideBarAt = 0 }
 		states[resource] = state
 		resource.Destroying:Connect(function()
 			states[resource] = nil
@@ -199,11 +201,14 @@ local function setHidden(resource: Instance, state: State, hidden: boolean)
 end
 
 -- ------------------------------------------------------------------ recompensa
-local function reward(player: Player, resource: Instance)
+local function resourceAmount(resource: Instance): number
+	local amount = resource:GetAttribute("Quantidade")
+	return if type(amount) == "number" and amount > 0 then math.floor(amount) else 1
+end
+
+local function reward(player: Player, resource: Instance, amount: number)
 	local kind = resource:GetAttribute("Recurso")
 	kind = if type(kind) == "string" and kind ~= "" then kind else Config.DEFAULT_RESOURCE
-	local amount = resource:GetAttribute("Quantidade")
-	amount = if type(amount) == "number" and amount > 0 then math.floor(amount) else 1
 	if Backpack then
 		local accepted = Backpack.Add(player, kind, amount)
 		if accepted > 0 then
@@ -224,12 +229,45 @@ end
 
 local function deplete(resource: Instance, state: State)
 	local now = os.clock()
+	local total = resourceAmount(resource)
+	local helpers: { { player: Player, damage: number } } = {}
+	local totalDamage = 0
 	for player, time in state.hitters do
 		if player.Parent and now - time <= 30 then
-			task.spawn(reward, player, resource)
+			local dealt = math.max(0, state.damage[player] or 0)
+			table.insert(helpers, { player = player, damage = dealt })
+			totalDamage += dealt
+		end
+	end
+	if not Config.SHARE_REWARD or totalDamage <= 0 then
+		for _, helper in helpers do
+			task.spawn(reward, helper.player, resource, total)
+		end
+	else
+		-- Divide as unidades pelo dano (maiores restos ganham as que sobram): N contas dando um golpe cada não
+		-- multiplicam a recompensa por N.
+		local shares = {}
+		local given = 0
+		for i, helper in helpers do
+			local exact = total * helper.damage / totalDamage
+			shares[i] = { index = i, units = math.floor(exact), rest = exact - math.floor(exact) }
+			given += shares[i].units
+		end
+		table.sort(shares, function(a, b)
+			return a.rest > b.rest
+		end)
+		for k = 1, total - given do
+			local share = shares[(k - 1) % #shares + 1]
+			share.units += 1
+		end
+		for _, share in shares do
+			if share.units > 0 then
+				task.spawn(reward, helpers[share.index].player, resource, share.units)
+			end
 		end
 	end
 	state.hitters = {}
+	state.damage = {}
 	setPivot(resource, state.pivot)
 	setHidden(resource, state, true)
 	local respawn = resource:GetAttribute("Reaparece")
@@ -287,6 +325,7 @@ hitRemote.OnServerEvent:Connect(function(player: Player, target: unknown)
 	local state = stateOf(resource)
 	state.health -= damage
 	state.hitters[player] = now
+	state.damage[player] = (state.damage[player] or 0) + math.min(damage, math.max(0, state.health + damage))
 	if state.health <= 0 then
 		deplete(resource, state)
 	else
@@ -299,5 +338,6 @@ Players.PlayerRemoving:Connect(function(player)
 	lastHit[player] = nil
 	for _, state in states do
 		state.hitters[player] = nil
+		state.damage[player] = nil
 	end
 end)

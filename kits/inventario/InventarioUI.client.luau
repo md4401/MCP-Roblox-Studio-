@@ -28,9 +28,10 @@ gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
 
 local toggleButton = Instance.new("TextButton")
 toggleButton.Name = "Abrir"
-toggleButton.AnchorPoint = Vector2.new(1, 1)
-toggleButton.Position = UDim2.new(1, -12, 1, -12)
-toggleButton.Size = UDim2.fromOffset(110, 44)
+-- Na coluna da esquerda, junto com Melhorias (-78), Renascer (-26) e Pets (+26): no canto inferior direito ele cobria
+-- o botão de pulo e os botões de habilidade no celular.
+toggleButton.Position = UDim2.new(0, 12, 0.5, 78)
+toggleButton.Size = UDim2.fromOffset(150, 44)
 toggleButton.BackgroundColor3 = Color3.fromRGB(40, 40, 52)
 toggleButton.TextColor3 = Color3.new(1, 1, 1)
 toggleButton.FontFace = Font.fromEnum(Enum.Font.GothamBold)

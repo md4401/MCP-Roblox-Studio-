@@ -52,23 +52,47 @@ end
 local nameLabel = textLabel(1, 18, true, Color3.fromRGB(255, 210, 120))
 local bodyLabel = textLabel(2, 16, false, Color3.new(1, 1, 1))
 
+-- Cada abertura ganha um número: um fechamento atrasado (a mensagem fica 1,8 s na tela) não esconde um diálogo novo.
+local openToken = 0
+
+-- Sair da conversa a qualquer momento.
+local leaveButton = Instance.new("TextButton")
+leaveButton.Name = "SairDaConversa"
+leaveButton.LayoutOrder = 1000
+leaveButton.Size = UDim2.new(1, 0, 0, 32)
+leaveButton.BackgroundColor3 = Color3.fromRGB(70, 40, 40)
+leaveButton.TextColor3 = Color3.new(1, 1, 1)
+leaveButton.TextSize = 14
+leaveButton.FontFace = Font.fromEnum(Enum.Font.GothamMedium)
+leaveButton.Text = "Sair da conversa"
+leaveButton.Parent = box
+Instance.new("UICorner").Parent = leaveButton
+leaveButton.Activated:Connect(function()
+	openToken += 1
+	gui.Enabled = false
+	closeRemote:FireServer()
+end)
+
 local function clearOptions()
 	for _, child in box:GetChildren() do
-		if child:IsA("TextButton") then
+		if child:IsA("TextButton") and child ~= leaveButton then
 			child:Destroy()
 		end
 	end
 end
 
-local function show(dialogId: string, nodeId: string)
+local function show(dialogId: string, nodeId: string, notice: string?)
 	local dialog = Catalog[dialogId]
 	local node = dialog and dialog.nodes[nodeId]
 	if not node then
 		return
 	end
+	openToken += 1
 	clearOptions()
+	leaveButton.Visible = true
 	nameLabel.Text = dialog.npc
-	bodyLabel.Text = node.text
+	-- Recompensa de uma opção que leva a outro nó ("Você recebeu …") aparece antes do texto seguinte.
+	bodyLabel.Text = if notice then ("%s\n\n%s"):format(notice, node.text) else node.text
 	for index, option in node.options do
 		local button = Instance.new("TextButton")
 		button.LayoutOrder = 10 + index
@@ -90,13 +114,19 @@ end
 
 openRemote.OnClientEvent:Connect(show)
 closeRemote.OnClientEvent:Connect(function(message: string?)
+	openToken += 1
+	local token = openToken
 	clearOptions()
 	if message then
+		leaveButton.Visible = false
 		nameLabel.Text = ""
 		bodyLabel.Text = message
 		task.wait(1.8)
 	end
-	gui.Enabled = false
+	-- Se outro diálogo abriu durante a espera, ele fica na tela.
+	if token == openToken then
+		gui.Enabled = false
+	end
 end)
 
 -- Fechar ao morrer ou renascer.

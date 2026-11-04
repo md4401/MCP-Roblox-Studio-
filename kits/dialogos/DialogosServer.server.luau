@@ -120,7 +120,7 @@ chooseRemote.OnServerEvent:Connect(function(player: Player, dialogId: unknown, n
 	local message = runAction(player, option.action, ("%s:%s:%d"):format(session.dialogId, session.nodeId, index))
 	if option.next and Catalog[session.dialogId].nodes[option.next] then
 		session.nodeId = option.next
-		openRemote:FireClient(player, session.dialogId, session.nodeId)
+		openRemote:FireClient(player, session.dialogId, session.nodeId, message)
 	else
 		close(player, message)
 	end
@@ -163,4 +163,21 @@ CollectionService:GetInstanceAddedSignal(Config.TAG):Connect(setupNpc)
 
 Players.PlayerRemoving:Connect(function(player)
 	sessions[player] = nil
+end)
+
+-- Quem se afasta do NPC sai da conversa (antes, a caixa ficava aberta até escolher uma opção).
+task.spawn(function()
+	while true do
+		task.wait(1)
+		for player, session in sessions do
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if
+				not root
+				or not session.anchor.Parent
+				or (root.Position - session.anchor.Position).Magnitude > Config.MAX_DISTANCE
+			then
+				close(player, "Você se afastou.")
+			end
+		end
+	end
 end)

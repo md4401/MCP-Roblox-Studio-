@@ -9,7 +9,7 @@
 
 	Ganchos para o resto do jogo (BindableEvents em ServerScriptService/Rodadas):
 	  RodadaIniciada:Fire(jogadores)       ao teleportar para a arena
-	  RodadaTerminada:Fire(sobreviventes)  ao fim (tempo esgotado ou todos eliminados)
+	  RodadaTerminada:Fire(sobreviventes)  ao fim (tempo esgotado, todos eliminados ou, com LAST_STANDING, um só de pé)
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -29,7 +29,8 @@ local function setState(name: string, seconds: number)
 end
 
 local function countdown(name: string, seconds: number, shouldStop: (() -> boolean)?)
-	for remaining = seconds, 1, -1 do
+	-- Pelo menos 1 s por fase: com os dois tempos em 0, o laço principal giraria sem nenhuma espera.
+	for remaining = math.max(1, math.floor(seconds)), 1, -1 do
 		setState(name, remaining)
 		task.wait(1)
 		if shouldStop and shouldStop() then
@@ -91,6 +92,13 @@ local function runRound()
 				eliminate(player)
 			end)
 		)
+		-- Personagem trocado sem morrer (LoadCharacter de outro sistema, queda no vazio) também elimina.
+		table.insert(
+			connections,
+			player.CharacterRemoving:Connect(function()
+				eliminate(player)
+			end)
+		)
 	end
 	table.insert(connections, Players.PlayerRemoving:Connect(eliminate))
 	state:SetAttribute("Vivos", aliveCount)
@@ -101,8 +109,9 @@ local function runRound()
 	end
 	roundStarted:Fire(participants)
 
+	local lastStanding = Config.LAST_STANDING and #participants >= 2
 	countdown("Rodada", Config.ROUND_SECONDS, function()
-		return aliveCount <= 0
+		return aliveCount <= 0 or (lastStanding and aliveCount <= 1)
 	end)
 
 	for _, connection in connections do
@@ -116,11 +125,13 @@ local function runRound()
 	end
 	roundEnded:Fire(survivors)
 
-	-- Todos voltam para o lobby (SpawnLocation) renascendo.
-	for _, player in Players:GetPlayers() do
-		task.spawn(function()
-			player:LoadCharacter()
-		end)
+	-- Quem jogou a rodada volta para o lobby (SpawnLocation) renascendo; quem entrou no meio já está lá.
+	for _, player in participants do
+		if player.Parent then
+			task.spawn(function()
+				player:LoadCharacter()
+			end)
+		end
 	end
 end
 

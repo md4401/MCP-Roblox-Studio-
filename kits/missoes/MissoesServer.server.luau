@@ -44,7 +44,8 @@ local combate = ServerScriptService:FindFirstChild("Combate")
 local abate = combate and combate:FindFirstChild("Abate")
 if abate and abate:IsA("BindableEvent") then
 	abate.Event:Connect(function(victim: Model, killer: Player?)
-		if killer then
+		-- Abates de jogadores (PvP) não contam como objetivo de missão.
+		if killer and not Players:GetPlayerFromCharacter(victim) then
 			local kind = victim:GetAttribute("Tipo")
 			Quests.Progress(killer, "derrotar", if type(kind) == "string" then kind else victim.Name, 1)
 		end
@@ -130,3 +131,14 @@ CollectionService:GetInstanceAddedSignal(Config.GIVER_TAG):Connect(setupGiver)
 Players.PlayerRemoving:Connect(function(player)
 	touchDebounce[player] = nil
 end)
+
+-- Missões prontas que esperavam espaço no inventário: tenta concluir de tempos em tempos.
+task.spawn(function()
+	while true do
+		task.wait(5)
+		for _, player in Players:GetPlayers() do
+			task.spawn(Quests.RetryReady, player)
+		end
+	end
+end)
+Players.PlayerRemoving:Connect(Quests.Forget)
