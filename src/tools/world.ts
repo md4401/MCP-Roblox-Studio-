@@ -10,6 +10,16 @@ import { json, safe, text } from "./util.js";
 
 const vec3 = z.array(z.number()).length(3);
 
+/**
+ * Caminhos dos modelos que um build de prefab acabou de criar. O build usa uniqueNames, então a pasta ou o modelo pode
+ * ter ganhado um sufixo ("Arvores_2"): os caminhos vêm das raízes devolvidas pelo plugin, não do nome pedido.
+ */
+export function builtModelPaths(built: BuildResult, parent: string, modelNames: string[], folder?: string): string[] {
+  const root = built.roots?.[0];
+  if (folder) return modelNames.map((m) => `${root ?? `${parent}/${folder}`}/${m}`);
+  return built.roots?.length ? built.roots : modelNames.map((m) => `${parent}/${m}`);
+}
+
 export function registerWorldTools(server: McpServer, bridge: StudioBridge): void {
   server.registerTool(
     "studio_terrain",
@@ -67,7 +77,7 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
     "studio_prefab",
     {
       description:
-        "Objetos de cenário prontos gerados pelo servidor (árvore, pinheiro, pedra, casa, poste, cerca, banco, caixote, ponte, torre), sempre assentados no chão. count + radius espalham N com variação de tamanho e giro numa área; seed repete o resultado. Sem name: lista os objetos. Detalhes: studio_help prefabs.",
+        "Objetos de cenário prontos gerados pelo servidor (27: árvores, arbustos, flores, pedras, casa, postes, semáforo, cercas, muros, portão, bancos, mesas, barraca, lixeira, hidrante, placas, carro, ponte, torre, caixa d'água, estátua...), sempre assentados no chão. minDistance e avoid evitam sobreposição e ruas. count + radius espalham N com variação de tamanho e giro numa área; seed repete o resultado. Sem name: lista os objetos. Detalhes: studio_help prefabs.",
       inputSchema: {
         name: z.string().optional(),
         position: vec3.default([0, 0, 0]),
@@ -83,19 +93,14 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
       },
     },
     safe(async ({ name, parent, ...req }) => {
-      const snap = true;
       if (!name) return text(Object.entries(PREFABS).map(([n, p]) => `- ${n}: ${p.description}`).join("\n"));
       const { nodes, modelNames, folder, skipped } = prefabNodes({ name, ...req, position: req.position as [number, number, number], avoid: req.avoid as [number, number, number, number][] | undefined });
       if (nodes.length === 0) return text(`Nenhum objeto coube: as ${skipped} posições caíram em áreas evitadas ou perto demais umas das outras. Aumente radius ou reduza minDistance/avoid.`);
-      const built = (await bridge.call("build", { parent, nodes }, 120_000)) as BuildResult;
-      let snapped = "";
-      if (snap) {
-        const base = folder ? `${parent}/${folder}` : parent;
-        const r = (await bridge.call("snap_to_ground", { paths: modelNames.map((m) => `${base}/${m}`) }, 60_000)) as {
-          moved: number;
-        };
-        snapped = `\nAssentados no chão: ${r.moved}/${modelNames.length}.`;
-      }
+      const built = (await bridge.call("build", { parent, nodes, uniqueNames: true }, 120_000)) as BuildResult;
+      const r = (await bridge.call("snap_to_ground", { paths: builtModelPaths(built, parent, modelNames, folder) }, 60_000)) as {
+        moved: number;
+      };
+      const snapped = `\nAssentados no chão: ${r.moved}/${modelNames.length}.`;
       return text(formatBuild(built, false) + snapped + (skipped ? `\n${skipped} não couberam (áreas evitadas ou distância mínima).` : ""));
     }),
   );
@@ -129,10 +134,10 @@ export function registerWorldTools(server: McpServer, bridge: StudioBridge): voi
       if (req.roof && !(ROOFS as readonly string[]).includes(req.roof)) throw new Error(`roof inválido (${ROOFS.join(", ")})`);
       if (req.door && !(SIDES as readonly string[]).includes(req.door)) throw new Error(`door inválido (${SIDES.join(", ")})`);
       const { nodes, modelName, groundSnap } = structureNodes({ kind, ...req, position: req.position as [number, number, number] } as StructureRequest);
-      const built = (await bridge.call("build", { parent, nodes }, 120_000)) as BuildResult;
+      const built = (await bridge.call("build", { parent, nodes, uniqueNames: true }, 120_000)) as BuildResult;
       let snapped = "";
       if (groundSnap) {
-        const r = (await bridge.call("snap_to_ground", { paths: [`${parent}/${modelName}`] }, 30_000)) as { moved: number };
+        const r = (await bridge.call("snap_to_ground", { paths: builtModelPaths(built, parent, [modelName]) }, 30_000)) as { moved: number };
         snapped = r.moved ? "\nAssentado no chão." : "\nNão achei chão embaixo (fica na altura 0).";
       }
       return text(formatBuild(built, false) + snapped);

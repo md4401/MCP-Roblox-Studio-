@@ -45,6 +45,27 @@ jobs:
       - run: npm ci
       - run: npm run lint:luau
 
+  kits-luau:
+    # Executa o código dos kits com o Luau oficial (compilado do código-fonte, tag fixa em scripts/luau-setup.mjs)
+    # sobre um mock do Roblox (test/luau). LUAU_REQUIRED=1: sem o binário o teste falha em vez de pular.
+    name: Kits Luau (execução)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: .cache/luau
+          key: luau-${{ runner.os }}-${{ hashFiles('scripts/luau-setup.mjs') }}
+      - run: npm run luau:setup
+      - run: npx vitest run test/luau.test.ts
+        env:
+          LUAU_REQUIRED: "1"
+
   runtime-node20:
     # O servidor declara suporte a Node >= 20; o vitest exige 22+, então em Node 20
     # compilamos com o Node 22 e só verificamos que o servidor compilado roda.

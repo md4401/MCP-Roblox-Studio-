@@ -80,7 +80,7 @@ if abate and abate:IsA("BindableEvent") then
 			return
 		end
 		local xp = victim:GetAttribute("XP")
-		local amount = if type(xp) == "number" then xp else Config.XP_PER_KILL
+		local amount = if type(xp) == "number" and xp == xp and xp < math.huge then xp else Config.XP_PER_KILL
 		if amount > 0 then
 			Levels.AddXP(killer, amount)
 		end

@@ -37,8 +37,13 @@ rebirthRemote.OnServerInvoke = function(player: Player)
 		return { ok = false, message = "Aguarde." }
 	end
 	busy[player] = true
-	local ok, message = Rebirth.Do(player)
+	-- pcall: um erro dentro de Do deixaria busy preso e o jogador nunca mais renasceria nesta sessão.
+	local okCall, ok, message = pcall(Rebirth.Do, player)
 	busy[player] = nil
+	if not okCall then
+		warn(("[Renascimento] erro ao renascer %s: %s"):format(player.Name, tostring(ok)))
+		return { ok = false, message = "Não foi possível renascer agora. Tente de novo." }
+	end
 	if ok then
 		updateStat(player)
 	end

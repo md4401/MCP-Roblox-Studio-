@@ -23,21 +23,37 @@ local Levels = {}
 
 PlayerData.RegisterDefault(Config.DATA_KEY, 0)
 
--- XP total necessário para alcançar `level` (nível 1 = 0 XP).
+-- XP total para chegar a cada nível (nível 1 = 0 XP), calculado uma vez (antes, cada GetLevel refazia milhares de potências).
+local thresholds: { number } = { 0 }
+for level = 2, math.max(1, Config.MAX_LEVEL) do
+	thresholds[level] = thresholds[level - 1] + math.floor(Config.XP_BASE * Config.GROWTH ^ (level - 2))
+end
+
 function Levels.XPForLevel(level: number): number
-	local total = 0
-	for current = 1, math.max(1, level) - 1 do
+	local wanted = math.max(1, math.floor(level))
+	if thresholds[wanted] then
+		return thresholds[wanted]
+	end
+	-- Acima do nível máximo (só para consulta): continua a curva a partir do último limite conhecido.
+	local total = thresholds[#thresholds]
+	for current = #thresholds, wanted - 1 do
 		total += math.floor(Config.XP_BASE * Config.GROWTH ^ (current - 1))
 	end
 	return total
 end
 
+-- Busca binária no limite: o maior nível cujo XP necessário já foi atingido.
 local function levelFromXP(xp: number): number
-	local level = 1
-	while level < Config.MAX_LEVEL and xp >= Levels.XPForLevel(level + 1) do
-		level += 1
+	local low, high = 1, #thresholds
+	while low < high do
+		local middle = (low + high + 1) // 2
+		if xp >= thresholds[middle] then
+			low = middle
+		else
+			high = middle - 1
+		end
 	end
-	return level
+	return low
 end
 
 function Levels.GetXP(player: Player): number

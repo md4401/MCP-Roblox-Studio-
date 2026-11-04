@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { StudioBridge } from "../bridge/server.js";
 import { SCREENSHOT_BLOCKED, saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
+import { ShotTaker, type ProcessedShot } from "../shotCheck.js";
 import { safe, text } from "./util.js";
 
 export interface MapSample {
@@ -95,26 +96,36 @@ export function renderMap(m: MapSample): string {
   ].join("\n");
 }
 
-/** true se o usuário ligou "Capturas de tela pela IA" (false também se não der para perguntar ao plugin). */
-export async function screenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+/** Pergunta ao plugin se o usuário ligou "Capturas de tela pela IA". Lança o erro da ponte (plugin antigo explicado). */
+async function askScreenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
   try {
     return ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
-  } catch {
-    return false;
-  }
-}
-
-/** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
-export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
-  let allowed: boolean;
-  try {
-    allowed = ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (/desconhecido/.test(message)) throw new Error("o plugin do Studio é antigo e não tem esta função: rode npm run install-plugin e reabra o Studio");
     throw err;
   }
-  if (!allowed) throw new Error(SCREENSHOT_BLOCKED);
+}
+
+/** true se o usuário ligou "Capturas de tela pela IA" (false também se não der para perguntar ao plugin). */
+export async function screenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+  return askScreenshotsAllowed(bridge).catch(() => false);
+}
+
+/** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
+export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
+  if (!(await askScreenshotsAllowed(bridge))) throw new Error(SCREENSHOT_BLOCKED);
+}
+
+/** Tamanho da viewport [largura, altura] devolvido pelo plugin (plugins antigos não mandam). */
+function viewportOf(value: unknown): [number, number] | undefined {
+  const v = (value as { viewport?: unknown } | null)?.viewport;
+  return Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number") ? [v[0], v[1]] : undefined;
+}
+
+/** Linhas de aviso de um print (recorte que falhou, imagem preta, nada mudou). */
+export function shotWarnings(shot: ProcessedShot): string {
+  return shot.warnings.map((w) => `\n⚠ ${w}`).join("");
 }
 
 export function registerViewTool(
@@ -123,6 +134,7 @@ export function registerViewTool(
   capture: CaptureFn = takeScreenshot,
   shotsDir?: string,
 ): void {
+  const taker = new ShotTaker(capture);
   server.registerTool(
     "studio_view",
     {
@@ -152,14 +164,21 @@ export function registerViewTool(
       }
       if (args.mode === "screen") {
         await ensureScreenshotsAllowed(bridge);
-        const data = await capture({ focus: true });
-        const file = shotsDir ? await saveScreenshot(shotsDir, "tela", data) : undefined;
+        // Marcadores nos cantos da viewport (plugin antigo não tem: a imagem fica inteira).
+        const markers = await bridge.call("viewport_markers", { show: true }, 10_000).catch(() => null);
+        let shot: ProcessedShot;
+        try {
+          shot = await taker.take({ focus: true, markers: markers !== null, viewport: viewportOf(markers) });
+        } finally {
+          if (markers !== null) await bridge.call("viewport_markers", { show: false }, 10_000).catch(() => undefined);
+        }
+        const file = shotsDir ? await saveScreenshot(shotsDir, "tela", shot.data) : undefined;
         return {
           content: [
-            { type: "image", data, mimeType: "image/png" },
+            { type: "image", data: shot.data, mimeType: "image/png" },
             {
               type: "text",
-              text: `Captura da janela do Studio como está agora (sem mexer na câmera).${file ? ` Arquivo: ${file}` : ""}`,
+              text: `Captura ${shot.cropped ? "da viewport do Studio" : "da janela do Studio"} como está agora (sem mexer na câmera).${file ? ` Arquivo: ${file}` : ""}${shotWarnings(shot)}`,
             },
           ],
         };
@@ -168,20 +187,21 @@ export function registerViewTool(
       const prepared = (await bridge.call("view_prepare", {
         ...framing,
         forScreenshot: args.mode === "screenshot",
-      })) as { center: number[]; distance: number };
+        markers: args.mode === "screenshot",
+      })) as { center: number[]; distance: number; markers?: boolean; viewport?: [number, number] };
       const where = args.from
         ? `câmera em ${JSON.stringify(args.from)} olhando para ${args.target ?? JSON.stringify(args.position)}${args.fov ? ` (campo de visão ${args.fov}°)` : ""}`
         : `câmera em ${args.target ?? JSON.stringify(args.position)} (${args.angle}, distância ${prepared.distance})`;
       if (args.mode === "focus") return text(`Câmera apontada: ${where}.`);
       try {
-        const data = await capture({ focus: true });
-        const file = shotsDir ? await saveScreenshot(shotsDir, "vista", data) : undefined;
+        const shot = await taker.take({ focus: true, markers: prepared.markers === true, viewport: viewportOf(prepared) });
+        const file = shotsDir ? await saveScreenshot(shotsDir, "vista", shot.data) : undefined;
         return {
           content: [
-            { type: "image", data, mimeType: "image/png" },
+            { type: "image", data: shot.data, mimeType: "image/png" },
             {
               type: "text",
-              text: `Captura da tela com a ${where}. A câmera voltou à posição anterior.${file ? ` Arquivo: ${file}` : ""}`,
+              text: `Captura ${shot.cropped ? "da viewport" : "da tela"} com a ${where}. A câmera voltou à posição anterior.${file ? ` Arquivo: ${file}` : ""}${shotWarnings(shot)}`,
             },
           ],
         };

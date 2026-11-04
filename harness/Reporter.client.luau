@@ -4,6 +4,7 @@
 	Envia ao servidor do teste o Output e os erros do cliente e roda as verificações do cliente (se houver).
 ]]
 
+local HttpService = game:GetService("HttpService")
 local LogService = game:GetService("LogService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -22,6 +23,41 @@ local shared = ReplicatedStorage:WaitForChild("__RAGB_Playtest")
 local report = shared:WaitForChild("Report") :: RemoteEvent
 local player = Players.LocalPlayer
 local sent = 0
+local argsValue = shared:FindFirstChild("Args")
+local okArgs, decodedArgs = pcall(function()
+	return HttpService:JSONDecode((argsValue :: StringValue).Value)
+end)
+local args = if okArgs and type(decodedArgs) == "table" then decodedArgs else {}
+
+-- Quadradinhos magenta nos cantos da tela: o servidor MCP os acha nos prints e recorta só a área do jogo.
+local MARKER_GUI = "__RAGB_Marcadores"
+local function showMarkers()
+	local playerGui = player:WaitForChild("PlayerGui", 20)
+	if not playerGui or playerGui:FindFirstChild(MARKER_GUI) then
+		return
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = MARKER_GUI
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 100000
+	pcall(function()
+		(gui :: any).ScreenInsets = Enum.ScreenInsets.None
+	end)
+	for _, corner in { Vector2.new(0, 0), Vector2.new(1, 0), Vector2.new(0, 1), Vector2.new(1, 1) } do
+		local square = Instance.new("Frame")
+		square.AnchorPoint = corner
+		square.Position = UDim2.fromScale(corner.X, corner.Y)
+		square.Size = UDim2.fromOffset(10, 10)
+		square.BackgroundColor3 = Color3.fromRGB(255, 0, 255)
+		square.BorderSizePixel = 0
+		square.Parent = gui
+	end
+	gui.Parent = playerGui
+end
+if args.markers == true then
+	task.spawn(showMarkers)
+end
 
 local function send(kind: string, payload: { [string]: any })
 	if kind == "log" then
@@ -407,6 +443,182 @@ function actions.state(_: any): any
 	return { heading = heading, pitch = pitch, rig = rig.active }
 end
 
+-- ------------------------------------------------------------------ interface (passo ui, ctx.uiReport, checkUi)
+local GuiService = game:GetService("GuiService")
+local MAX_UI_ISSUES = 30
+
+local function guiPath(inst: Instance): string
+	local parts = {}
+	local current: Instance? = inst
+	while current and current.Name ~= "PlayerGui" and current ~= game do
+		table.insert(parts, 1, current.Name)
+		current = current.Parent
+	end
+	return table.concat(parts, "/")
+end
+
+-- Visível de verdade: o próprio objeto e todos os GuiObjects acima com Visible, e a ScreenGui habilitada.
+local function reallyVisible(object: GuiObject, screen: ScreenGui): boolean
+	local current: Instance? = object
+	while current and current ~= screen do
+		if current:IsA("GuiObject") and not (current :: GuiObject).Visible then
+			return false
+		end
+		current = current.Parent
+	end
+	return screen.Enabled
+end
+
+local function insideScrolling(object: Instance, screen: Instance): boolean
+	local current = object.Parent
+	while current and current ~= screen do
+		if current:IsA("ScrollingFrame") then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
+local function rectOf(object: GuiObject, screen: ScreenGui, inset: Vector2): (Vector2, Vector2)
+	local position = object.AbsolutePosition
+	if not screen.IgnoreGuiInset then
+		position += inset
+	end
+	return position, object.AbsoluteSize
+end
+
+local function overlapArea(aPos: Vector2, aSize: Vector2, bPos: Vector2, bSize: Vector2): number
+	local w = math.min(aPos.X + aSize.X, bPos.X + bSize.X) - math.max(aPos.X, bPos.X)
+	local h = math.min(aPos.Y + aSize.Y, bPos.Y + bSize.Y) - math.max(aPos.Y, bPos.Y)
+	return if w > 0 and h > 0 then w * h else 0
+end
+
+-- Problemas que o jogador veria: texto que não cabe, elemento fora da tela ou cortado, botões sobrepostos,
+-- texto ou botão pequenos demais. Ignora a interface do próprio teste.
+function actions.ui(_: any): any
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	local camera = workspace.CurrentCamera
+	if not playerGui or not camera then
+		error("sem PlayerGui ou câmera", 0)
+	end
+	local screenSize = camera.ViewportSize
+	local inset = GuiService:GetGuiInset()
+	local issues = {}
+	local count = 0
+	local buttons = {}
+	local function add(object: Instance, reason: string)
+		if #issues < MAX_UI_ISSUES then
+			table.insert(issues, { path = guiPath(object), reason = reason })
+		end
+	end
+	for _, screen in playerGui:GetChildren() do
+		if not screen:IsA("ScreenGui") or string.sub(screen.Name, 1, 7) == "__RAGB_" or not screen.Enabled then
+			continue
+		end
+		for _, object in screen:GetDescendants() do
+			if not object:IsA("GuiObject") or not reallyVisible(object, screen) then
+				continue
+			end
+			local position, size = rectOf(object, screen, inset)
+			if size.X < 1 or size.Y < 1 then
+				continue
+			end
+			count += 1
+			local scrolled = insideScrolling(object, screen)
+			-- Fora da tela (inteiro ou boa parte).
+			if not scrolled then
+				local visibleArea = overlapArea(position, size, Vector2.zero, screenSize)
+				local area = size.X * size.Y
+				if visibleArea <= 0 then
+					add(object, "fora da tela")
+				elseif visibleArea < area * 0.85 then
+					add(
+						object,
+						("cortado pela borda da tela (%d%% visível)"):format(math.floor(visibleArea / area * 100))
+					)
+				end
+				-- Cortado por um pai com ClipsDescendants.
+				local parent = object.Parent
+				if parent and parent:IsA("GuiObject") and (parent :: GuiObject).ClipsDescendants then
+					local parentPos, parentSize = rectOf(parent :: GuiObject, screen, inset)
+					local inside = overlapArea(position, size, parentPos, parentSize)
+					if inside < area * 0.85 then
+						add(object, ("cortado por %s (ClipsDescendants)"):format(parent.Name))
+					end
+				end
+			end
+			-- Texto.
+			if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
+				local textObject = object :: any
+				local content = tostring(textObject.Text)
+				if content ~= "" and not textObject.TextFits then
+					add(object, ('texto não cabe: "%s"'):format(string.sub(content, 1, 40)))
+				end
+				if content ~= "" and not textObject.TextScaled and textObject.TextSize < 12 then
+					add(object, ("texto pequeno demais (%d px)"):format(math.floor(textObject.TextSize)))
+				end
+			end
+			-- Botões.
+			if object:IsA("GuiButton") then
+				if size.X < 32 or size.Y < 32 then
+					add(
+						object,
+						("botão pequeno para tocar (%dx%d px; o mínimo confortável é 32)"):format(
+							math.floor(size.X),
+							math.floor(size.Y)
+						)
+					)
+				end
+				table.insert(buttons, { object = object, position = position, size = size })
+			end
+		end
+	end
+	-- Botões sobrepostos (um tampa o outro): conta só pares que não são pai e filho.
+	for i = 1, #buttons do
+		for j = i + 1, #buttons do
+			local a, b = buttons[i], buttons[j]
+			if a.object:IsAncestorOf(b.object) or b.object:IsAncestorOf(a.object) then
+				continue
+			end
+			local smaller = math.min(a.size.X * a.size.Y, b.size.X * b.size.Y)
+			if overlapArea(a.position, a.size, b.position, b.size) > smaller * 0.3 then
+				add(b.object, ("botão sobreposto a %s"):format(guiPath(a.object)))
+			end
+		end
+	end
+	return {
+		elements = count,
+		issues = issues,
+		screen = { math.floor(screenSize.X + 0.5), math.floor(screenSize.Y + 0.5) },
+	}
+end
+
+-- ------------------------------------------------------------------ desempenho do cliente
+-- Quadros por segundo (contados no RenderStepped) e memória, enviados ao servidor do teste a cada 2 s.
+do
+	local Stats = game:GetService("Stats")
+	local frames = 0
+	local fpsBatch = {}
+	RunService.RenderStepped:Connect(function()
+		frames += 1
+	end)
+	task.spawn(function()
+		local seconds = 0
+		while true do
+			task.wait(1)
+			table.insert(fpsBatch, frames)
+			frames = 0
+			seconds += 1
+			if seconds % 2 == 0 then
+				local okMemory, memory = pcall(Stats.GetTotalMemoryUsageMb, Stats)
+				report:FireServer("perf", { fps = fpsBatch, mem = if okMemory then memory else nil })
+				fpsBatch = {}
+			end
+		end
+	end)
+end
+
 if actEvent and actEvent:IsA("RemoteEvent") then
 	actEvent.OnClientEvent:Connect(function(id: any, op: any, payload: any)
 		task.spawn(function()
@@ -492,6 +704,9 @@ end
 function ctx.jump(): (boolean, string?)
 	local ok, detail = pcall(actions.jump, nil)
 	return ok, if ok then nil else tostring(detail)
+end
+function ctx.uiReport(): any
+	return actions.ui(nil)
 end
 function ctx.camera(position: Vector3, lookAt: Vector3): (boolean, string?)
 	local ok, detail = pcall(actions.camera, { position = position, lookAt = lookAt })

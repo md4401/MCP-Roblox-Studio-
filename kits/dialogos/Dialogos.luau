@@ -1,7 +1,9 @@
 --[[
 	Catálogo de diálogos (compartilhado: o cliente mostra os textos, o servidor valida as escolhas).
 	  [id] = { npc = nome exibido, start = nó inicial, nodes = { [nó] = { text, options } } }
-	  option = { text, next? = próximo nó, action? }
+	  option = { text, next? = próximo nó, action?, id? }
+	    id: nome fixo da opção. Use nas opções que dão item/moedas: a recompensa "uma vez por jogador" fica ligada a
+	    ele, e reordenar as opções não a libera de novo (sem id vale a posição da opção no nó).
 	  action:
 	    { type = "missao", id = "..." }        inicia uma missão (kit Missões)
 	    { type = "item", id = "...", n = 1 }   dá um item uma única vez por jogador (kit Inventário)

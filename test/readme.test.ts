@@ -103,6 +103,12 @@ describe("README: guia de instalação", () => {
     }
   });
 
+  it("o número de kits (sistemas) e de linhas da tabela de kits bate com a pasta kits/", () => {
+    const kits = readdirSync(join(root, "kits"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    expect(readme).toContain(`(${kits.length} sistemas:`);
+    for (const kit of kits) expect(readme, `tabela de kits deve ter ${kit}`).toMatch(new RegExp(`^\\| \`${kit}\` \\|`, "m"));
+  });
+
   it("a pasta do plugin no Windows e no macOS é a que o install-plugin usa", () => {
     const script = readFileSync(join(root, "scripts", "install-plugin.mjs"), "utf8");
     expect(script).toContain("LOCALAPPDATA");

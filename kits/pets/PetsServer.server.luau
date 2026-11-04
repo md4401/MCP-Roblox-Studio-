@@ -24,10 +24,17 @@ end
 local lastHatch: { [Player]: number } = {}
 local lastAction: { [Player]: number } = {}
 
+local configuredEggs: { [Instance]: boolean } = {}
+
 local function setupEgg(egg: Instance)
-	if not egg:IsDescendantOf(workspace) then
+	-- A tag pode ser posta de novo (ou o ovo clonado com a tag): um ovo só ganha um prompt.
+	if not egg:IsDescendantOf(workspace) or configuredEggs[egg] then
 		return
 	end
+	configuredEggs[egg] = true
+	egg.Destroying:Connect(function()
+		configuredEggs[egg] = nil
+	end)
 	local anchor = if egg:IsA("BasePart")
 		then egg
 		elseif egg:IsA("Model") then egg.PrimaryPart or egg:FindFirstChildWhichIsA("BasePart", true)

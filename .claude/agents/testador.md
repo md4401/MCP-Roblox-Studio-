@@ -17,10 +17,17 @@ Não corrige código nem altera o mapa.
    cliente `local r = ctx.invoke("ReplicatedStorage/Loja/Comprar", "espada") ctx.check("compra", r ~= nil)`.
    Multijogador (troca, PvP, rodadas): `players: 2`+ e `ctx.players`.
    **Teste automático:** `explore: true` visita checkpoints, prompts, coletáveis etc., age em cada um e mostra o que
-   mudou. **Prints do jogo:** `screenshots: [12, 18, 24]` (precisa de "Capturas de tela pela IA" ligado; o relatório cruza
-   cada print com a linha do tempo). Olhe os prints: erros visuais (peças fora do lugar, interface cortada) não aparecem no Output.
+   mudou e tira um print de cada alvo. **Prints do jogo:** `ctx.shot("loja aberta")` nas verificações tira o print na hora
+   certa (ou `shotOnMark: true` para um print a cada `ctx.mark`; `screenshots: [12, 18]` só como reserva). Precisa de
+   "Capturas de tela pela IA" ligado; a imagem já vem recortada na área do jogo e avisa se saiu preta ou igual à anterior.
+   Olhe os prints: erros visuais (peças fora do lugar, interface cortada) não aparecem no Output.
+   **Interface e desempenho:** `checkUi: true` aponta texto que não cabe, elemento fora da tela, botões sobrepostos ou
+   pequenos; a seção "Desempenho" do relatório avisa FPS baixo, memória subindo e peças soltas demais.
+   **Regressão:** salve cada teste que passou com `save: "nome"`; antes de dar o marco por pronto, rode
+   `scenario: "all"` e trate como bug todo teste salvo que voltou a falhar.
    **Jogar de verdade:** `studio_play` (`start`, `do` com `["look X","walk X","prompt X","shot"]`, `stop`; `studio_help play`)
-   para andar, virar a câmera, apertar prompts e ver o resultado de cada passo; encerre com `stop` antes de editar.
+   para andar, virar a câmera, apertar prompts e ver o resultado de cada passo (`ui` confere a interface aberta, `perf`
+   mostra FPS e memória); encerre com `stop` antes de editar.
    Sem suporte a playtest: `studio_start_simulation` + roteiro manual.
 3. **Física/mapa/desempenho:** `studio_summarize_place` com `perf: true`; `studio_view` (`map`/`screenshot`)
    para buracos e objetos fora do lugar; com `studio_run_luau`, falta de `SpawnLocation` e objetos abaixo do limite.

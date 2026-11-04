@@ -10,6 +10,9 @@ import { PALETTES } from "../src/presets/palettes.js";
 import { ProjectStore } from "../src/project/store.js";
 import { createMcpServer } from "../src/server.js";
 import { archSegments, radialYaw, roofGeometry, structureNodes, type StructureRequest } from "../src/structures.js";
+import { FURNITURE } from "../src/furniture.js";
+import { furnitureOne } from "../src/interior.js";
+import { STRUCTURE_KINDS } from "../src/structures.js";
 import { FakePlugin } from "./fakePlugin.js";
 
 type Vec = [number, number, number];
@@ -160,6 +163,35 @@ describe("studio_structure: torre, muralha, arco, escada", () => {
     const top = steps.at(-1)!;
     expect(top.position[1] + top.size[1] / 2).toBeCloseTo(8, 5);
     expect(steps[0].position[2]).toBeGreaterThan(top.position[2]);
+  });
+});
+
+/** Caminhos são por nome: dois irmãos com o mesmo nome tornam um deles inalcançável ("Muralha/Base" acha o primeiro). */
+function duplicateSiblings(nodes: BuildNode[], where = ""): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const n of nodes) {
+    const name = n.name ?? n.className;
+    if (seen.has(name)) out.push(`${where}/${name}`);
+    seen.add(name);
+    out.push(...duplicateSiblings(n.children ?? [], `${where}/${name}`));
+  }
+  return out;
+}
+
+describe("nomes únicos entre irmãos", () => {
+  it("toda estrutura, em todos os telhados, tem filhos com nomes únicos", () => {
+    for (const kind of STRUCTURE_KINDS) {
+      for (const roof of ["flat", "gable", "pyramid", "dome", "battlement", "none"] as const) {
+        expect(duplicateSiblings(make({ kind, roof }).nodes), `${kind}/${roof}`).toEqual([]);
+      }
+    }
+  });
+
+  it("todo móvel tem filhos com nomes únicos", () => {
+    for (const name of Object.keys(FURNITURE)) {
+      expect(duplicateSiblings(furnitureOne(name, [0, 0, 0], 0, "moderno", 1, 1)), name).toEqual([]);
+    }
   });
 });
 

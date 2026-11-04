@@ -74,8 +74,11 @@ end
 
 local function countActive(state: State): number
 	local n = 0
-	for _ in state.active do
-		n += 1
+	for id in state.active do
+		-- Missões que saíram do catálogo não ocupam vaga.
+		if byId[id] then
+			n += 1
+		end
 	end
 	return n
 end
@@ -146,7 +149,33 @@ local function giveRewards(player: Player, quest: any)
 	end
 end
 
+-- A recompensa em itens cabe no inventário? Se não couber, a missão espera (progresso cheio) em vez de concluir e
+-- perder os itens; ela conclui sozinha quando o jogador abrir espaço (Quests.RetryReady).
+local function rewardFits(player: Player, quest: any): boolean
+	local items = (quest.reward or {}).itens
+	if not Inventory or not items or #items == 0 or not Inventory.CanAdd then
+		return true
+	end
+	return Inventory.CanAdd(player, items)
+end
+
+local waitingNotice: { [Player]: { [string]: boolean } } = {}
+
 local function complete(player: Player, state: State, quest: any)
+	if not rewardFits(player, quest) then
+		waitingNotice[player] = waitingNotice[player] or {}
+		if not waitingNotice[player][quest.id] then
+			waitingNotice[player][quest.id] = true
+			noticeRemote:FireClient(
+				player,
+				("Inventário cheio: libere espaço para receber a recompensa de %s"):format(quest.name)
+			)
+		end
+		return
+	end
+	if waitingNotice[player] then
+		waitingNotice[player][quest.id] = nil
+	end
 	state.active[quest.id] = nil
 	state.completed[quest.id] = true
 	save(player, state)
@@ -186,6 +215,29 @@ function Quests.Progress(player: Player, objectiveType: string, target: string, 
 	for _, quest in finished do
 		complete(player, load(player), quest)
 	end
+end
+
+-- Conclui as missões com o objetivo já cumprido que esperavam espaço no inventário.
+function Quests.RetryReady(player: Player)
+	if not PlayerData.IsLoaded(player) then
+		return
+	end
+	local ready = {}
+	for id, progress in load(player).active do
+		local quest = byId[id]
+		local goal = quest and quest.objective and (quest.objective.amount or 1)
+		if goal and progress >= goal then
+			table.insert(ready, quest)
+		end
+	end
+	-- Fora do laço: concluir pode iniciar outras missões e mudar a tabela active.
+	for _, quest in ready do
+		complete(player, load(player), quest)
+	end
+end
+
+function Quests.Forget(player: Player)
+	waitingNotice[player] = nil
 end
 
 function Quests.OnPlayerLoaded(player: Player)

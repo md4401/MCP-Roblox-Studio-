@@ -33,9 +33,10 @@ local Backpack = {}
 
 PlayerData.RegisterDefault(Config.DATA_KEY, {})
 
+-- Cópia: mudar a tabela devolvida não mexe nos dados salvos (use Add/Clear).
 function Backpack.Get(player: Player): { [string]: number }
 	local contents = PlayerData.Get(player, Config.DATA_KEY)
-	return if type(contents) == "table" then contents else {}
+	return if type(contents) == "table" then table.clone(contents) else {}
 end
 
 function Backpack.Total(player: Player): number

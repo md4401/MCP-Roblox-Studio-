@@ -320,8 +320,17 @@ function Efeitos.Tocar(nome: string?, onde: any, opcoes: any?)
 		alvo = temporaria :: Part
 	end
 
+	-- Anexar pode falhar (ex.: alvo sem peça): sem o pcall, o contador de ativos subia e nunca descia, e depois de
+	-- MAX_ATIVOS erros nenhum efeito tocava mais.
+	local okAnexar, manipulador = pcall(Efeitos.Anexar, alvo, nome, opcoes)
+	if not okAnexar then
+		if temporaria then
+			temporaria:Destroy()
+		end
+		warn(("[Efeitos] não foi possível tocar '%s': %s"):format(nome, tostring(manipulador)))
+		return nil
+	end
 	ativos += 1
-	local manipulador = Efeitos.Anexar(alvo, nome, opcoes)
 	local duracao = opcoes.Duracao or def.duracao
 	local total = 0
 	for _, comp in manipulador.Componentes do
@@ -363,11 +372,27 @@ function Efeitos.Tocar(nome: string?, onde: any, opcoes: any?)
 	return manipulador
 end
 
+-- Reserva uma vaga no limite de efeitos simultâneos (MAX_ATIVOS) por `segundos`; false = limite atingido.
+-- Tocar já reserva por conta própria; Raio, Anel e Numero usam esta.
+local function reservar(segundos: number): boolean
+	if ativos >= maxAtivos() then
+		return false
+	end
+	ativos += 1
+	task.delay(segundos, function()
+		ativos -= 1
+	end)
+	return true
+end
+
 function Efeitos.Raio(de: any, para: any, nome: string, opcoes: any?)
 	opcoes = opcoes or {}
 	local def = Catalogo.Efeitos[nome]
 	if not def or def.posicao ~= "raio" then
 		error(("Efeitos: '%s' não é um raio (raio_eletrico, laser, corrente_de_energia)"):format(tostring(nome)), 2)
+	end
+	if not reservar((opcoes.Duracao or def.duracao) :: number) then
+		return {}
 	end
 	local temporarias = {}
 	local function ponta(valor: any): Instance
@@ -412,6 +437,9 @@ function Efeitos.Raio(de: any, para: any, nome: string, opcoes: any?)
 end
 
 function Efeitos.Anel(onde: any, cor: any?, raio: number?)
+	if not reservar(0.8) then
+		return nil
+	end
 	local posicao = posicaoDe(onde)
 	local anel = Instance.new("Part")
 	anel.Name = "EfeitoAnel"
@@ -438,6 +466,9 @@ function Efeitos.Anel(onde: any, cor: any?, raio: number?)
 end
 
 function Efeitos.Numero(onde: any, texto: any, cor: any?)
+	if not reservar(1.2) then
+		return nil
+	end
 	local base = pecaTemporaria(posicaoDe(onde))
 	local tela = Instance.new("BillboardGui")
 	tela.Size = UDim2.fromOffset(180, 56)
@@ -605,25 +636,37 @@ function Tela.Vinheta(cor: Color3?, tempo: number?)
 	end
 end
 
+-- Um tremor por vez: chamadas sobrepostas somam (o mais forte e o mais longo valem) em vez de uma zerar a câmera
+-- enquanto a outra ainda treme.
+local tremor: { fim: number, intensidade: number, duracao: number, conexao: RBXScriptConnection? } =
+	{ fim = 0, intensidade = 0, duracao = 0 }
+
 function Tela.Tremer(forca: number?, tempo: number?)
-	local intensidade = forca or 0.6
-	local duracao = tempo or 0.5
 	local jogador = Players.LocalPlayer
 	local personagem = jogador and jogador.Character
 	local humanoide = personagem and personagem:FindFirstChildOfClass("Humanoid")
 	if not humanoide then
 		return
 	end
-	local inicio = os.clock()
-	local conexao: RBXScriptConnection
-	conexao = RunService.RenderStepped:Connect(function()
-		local decorrido = os.clock() - inicio
-		if decorrido >= duracao or not humanoide.Parent then
-			conexao:Disconnect()
+	local agora = os.clock()
+	local duracao = tempo or 0.5
+	tremor.intensidade = if agora < tremor.fim then math.max(tremor.intensidade, forca or 0.6) else (forca or 0.6)
+	tremor.fim = math.max(tremor.fim, agora + duracao)
+	tremor.duracao = tremor.fim - agora
+	if tremor.conexao then
+		return
+	end
+	tremor.conexao = RunService.RenderStepped:Connect(function()
+		local resta = tremor.fim - os.clock()
+		if resta <= 0 or not humanoide.Parent then
+			if tremor.conexao then
+				tremor.conexao:Disconnect()
+				tremor.conexao = nil
+			end
 			humanoide.CameraOffset = Vector3.zero
 			return
 		end
-		local f = intensidade * (1 - decorrido / duracao)
+		local f = tremor.intensidade * math.clamp(resta / math.max(tremor.duracao, 0.01), 0, 1)
 		humanoide.CameraOffset = Vector3.new((math.random() - 0.5) * 2 * f, (math.random() - 0.5) * 2 * f, 0)
 	end)
 end

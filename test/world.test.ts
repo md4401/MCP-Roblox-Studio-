@@ -209,6 +209,38 @@ describe("ferramentas de mundo", () => {
     expect(r.text).toContain("Assentados no chão: 3/3.");
   });
 
+  it("studio_prefab repetido assenta a pasta nova (nome com sufixo), não a antiga", async () => {
+    // Simula o uniqueNames do plugin: o segundo "Arvores" no mesmo pai vira "Arvores_2".
+    const existing = new Set<string>();
+    const snapped: string[][] = [];
+    await start({
+      build: (p) => {
+        expect(p.uniqueNames).toBe(true);
+        const roots = (p.nodes as { name: string }[]).map((n) => {
+          let name = n.name;
+          for (let k = 2; existing.has(name); k++) name = `${n.name}_${k}`;
+          existing.add(name);
+          return `${String(p.parent)}/${name}`;
+        });
+        return { createdCount: 3, roots };
+      },
+      snap_to_ground: (p) => {
+        snapped.push(p.paths as string[]);
+        return { moved: (p.paths as string[]).length };
+      },
+    });
+    await call("studio_prefab", { name: "arvore", count: 2, seed: 1 });
+    await call("studio_prefab", { name: "arvore", count: 2, seed: 2 });
+    await call("studio_prefab", { name: "casa", position: [5, 0, 5] });
+    await call("studio_prefab", { name: "casa", position: [40, 0, 5] });
+    expect(snapped).toEqual([
+      ["Workspace/Arvores/Arvore1", "Workspace/Arvores/Arvore2"],
+      ["Workspace/Arvores_2/Arvore1", "Workspace/Arvores_2/Arvore2"],
+      ["Workspace/Casa"],
+      ["Workspace/Casa_2"],
+    ]);
+  });
+
   it("studio_asset busca e insere apontando scripts removidos e suspeitos", async () => {
     await start({
       insert_asset: (p) => ({

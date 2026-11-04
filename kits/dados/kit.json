@@ -20,5 +20,5 @@
       ]
     }
   ],
-  "contract": "- **Módulo:** `ServerScriptService/Dados/PlayerData` (só servidor): `RegisterDefault(chave, valor)`, `WaitForData(jogador)`, `Get`, `Set`, `Update(jogador, chave, fn)`, eventos `Changed(jogador, chave, valor)` e `Loaded(jogador)`.\n- **Config:** `ServerScriptService/Dados/Config` (nome do DataStore, autosave, tentativas).\n- No Studio, os dados só salvam com \"Enable Studio Access to API Services\" ligado."
+  "contract": "- **Módulo:** `ServerScriptService/Dados/PlayerData` (só servidor): `RegisterDefault(chave, valor)`, `WaitForData(jogador)`, `Get`, `Set`, `Update(jogador, chave, fn)`, eventos `Changed(jogador, chave, valor)` e `Loaded(jogador)`.\n- **Config:** `ServerScriptService/Dados/Config` (nome do DataStore, autosave, tentativas).\n- **Bloqueio de sessão** (`SESSION_LOCK`, padrão ligado): chave reservada `__sessao` nos dados salvos (não aparece em `Get`; `Set` recusa); ao trocar de servidor, o novo espera o antigo liberar (até `LOCK_WAIT_SECONDS`).\n- No Studio, os dados só salvam com \"Enable Studio Access to API Services\" ligado."
 }

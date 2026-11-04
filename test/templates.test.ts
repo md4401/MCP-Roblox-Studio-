@@ -11,7 +11,7 @@ import { PREFABS } from "../src/prefabs.js";
 import { LIGHTING_PRESETS } from "../src/presets/lighting.js";
 import { DOC_SECTIONS, ProjectStore, ROLES } from "../src/project/store.js";
 import { createMcpServer } from "../src/server.js";
-import { TEMPLATES } from "../src/templates.js";
+import { OBBY_MAX_GAP, TEMPLATES } from "../src/templates.js";
 import { FakePlugin } from "./fakePlugin.js";
 
 const root = join(import.meta.dirname, "..");
@@ -247,5 +247,38 @@ describe("project_from_template", () => {
     expect(order.indexOf("terrain")).toBeGreaterThan(-1);
     const firstWorldBuild = calls.findIndex((c) => c.type === "build" && (c.params.nodes as BuildNode[])[0].name === "RPG");
     expect(order.indexOf("terrain")).toBeLessThan(firstWorldBuild);
+  });
+});
+
+describe("percurso do obby", () => {
+  it("todo salto cabe no pulo de um personagem padrão", () => {
+    const course = (TEMPLATES.obby.world[0].nodes[0].children ?? []).filter((n) => n.className !== "Part" || !/^Lava/.test(n.name ?? ""));
+    const steps = course.map((n) => {
+      const props = n.properties as { Size: number[]; Position: number[] };
+      return { name: n.name, half: props.Size[0] / 2, x: props.Position[0], top: props.Position[1] + props.Size[1] / 2 };
+    });
+    expect(steps.length).toBe(16);
+    for (let i = 1; i < steps.length; i++) {
+      const gap = steps[i].x - steps[i].half - (steps[i - 1].x + steps[i - 1].half);
+      const rise = steps[i].top - steps[i - 1].top;
+      expect(gap, `${steps[i].name}: vão`).toBeGreaterThan(0);
+      expect(gap, `${steps[i].name}: vão de ${gap} subindo ${rise}`).toBeLessThanOrEqual(rise > 0 ? OBBY_MAX_GAP.rising : OBBY_MAX_GAP.flat);
+      expect(rise, `${steps[i].name}: degrau`).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it("a lava fica embaixo de um vão, sem encostar nas plataformas", () => {
+    const children = TEMPLATES.obby.world[0].nodes[0].children ?? [];
+    const lava = children.filter((n) => /^Lava/.test(n.name ?? ""));
+    expect(lava.length).toBeGreaterThan(0);
+    for (const l of lava) {
+      const p = l.properties as { Size: number[]; Position: number[] };
+      const above = children.filter((n) => !/^Lava/.test(n.name ?? "")).map((n) => n.properties as { Size: number[]; Position: number[] });
+      const lavaTop = p.Position[1] + p.Size[1] / 2;
+      const overlapping = above.filter(
+        (a) => Math.abs(a.Position[0] - p.Position[0]) < (a.Size[0] + p.Size[0]) / 2 && a.Position[1] - a.Size[1] / 2 - lavaTop < 2,
+      );
+      expect(overlapping, `${l.name} encosta numa plataforma`).toEqual([]);
+    }
   });
 });

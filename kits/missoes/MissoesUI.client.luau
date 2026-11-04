@@ -77,17 +77,32 @@ local function render(state: any)
 	tracker.Visible = order > 0
 end
 
+-- Avisos empilhados (um embaixo do outro) em vez de um por cima do outro.
+local toasts = Instance.new("Frame")
+toasts.Name = "Avisos"
+toasts.AnchorPoint = Vector2.new(0.5, 0)
+toasts.Position = UDim2.new(0.5, 0, 0, 70)
+toasts.Size = UDim2.new(0.4, 0, 0, 0)
+toasts.AutomaticSize = Enum.AutomaticSize.Y
+toasts.BackgroundTransparency = 1
+toasts.Parent = gui
+local toastLayout = Instance.new("UIListLayout")
+toastLayout.Padding = UDim.new(0, 6)
+toastLayout.SortOrder = Enum.SortOrder.LayoutOrder
+toastLayout.Parent = toasts
+local toastOrder = 0
+
 local function notify(message: string)
+	toastOrder += 1
 	local toast = Instance.new("TextLabel")
-	toast.AnchorPoint = Vector2.new(0.5, 0)
-	toast.Position = UDim2.new(0.5, 0, 0, 70)
-	toast.Size = UDim2.new(0.4, 0, 0, 40)
+	toast.LayoutOrder = toastOrder
+	toast.Size = UDim2.new(1, 0, 0, 40)
 	toast.BackgroundColor3 = Color3.fromRGB(30, 110, 60)
 	toast.TextColor3 = Color3.new(1, 1, 1)
 	toast.TextScaled = true
 	toast.FontFace = Font.fromEnum(Enum.Font.GothamBold)
 	toast.Text = message
-	toast.Parent = gui
+	toast.Parent = toasts
 	Instance.new("UICorner").Parent = toast
 	local limit = Instance.new("UITextSizeConstraint")
 	limit.MaxTextSize = 22

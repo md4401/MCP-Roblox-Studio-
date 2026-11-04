@@ -58,13 +58,20 @@ local function flash(text: string)
 	end)
 end
 
+-- Cada pedido de confirmação ganha um número: o prazo de 4 s de um clique antigo não cancela uma confirmação nova.
+local confirmToken = 0
+
 button.Activated:Connect(function()
 	if not confirming then
 		confirming = true
+		confirmToken += 1
+		local token = confirmToken
 		refresh()
 		task.delay(4, function()
-			confirming = false
-			refresh()
+			if confirmToken == token and confirming then
+				confirming = false
+				refresh()
+			end
 		end)
 		return
 	end

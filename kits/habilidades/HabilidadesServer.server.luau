@@ -38,6 +38,19 @@ local function rootOf(model: Instance): BasePart?
 	return if root and root:IsA("BasePart") then root else nil
 end
 
+-- Primeiro modelo acima da peça que tem Humanoid (a peça pode estar num submodelo: armadura, acessório de NPC).
+local function characterOf(part: BasePart): (Model?, Humanoid?)
+	local model = part:FindFirstAncestorOfClass("Model")
+	while model do
+		local humanoid = model:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			return model, humanoid
+		end
+		model = model:FindFirstAncestorOfClass("Model")
+	end
+	return nil, nil
+end
+
 local function areaAttack(player: Player, root: BasePart, params: any)
 	local radius = params.radius or 10
 	local damage = params.damage or 20
@@ -46,8 +59,7 @@ local function areaAttack(player: Player, root: BasePart, params: any)
 	overlap.FilterDescendantsInstances = { player.Character }
 	local hit: { [Model]: boolean } = {}
 	for _, part in workspace:GetPartBoundsInRadius(root.Position, radius, overlap) do
-		local model = part:FindFirstAncestorOfClass("Model")
-		local humanoid = model and model:FindFirstChildOfClass("Humanoid")
+		local model, humanoid = characterOf(part)
 		if model and humanoid and humanoid.Health > 0 and not hit[model] then
 			local isPlayer = Players:GetPlayerFromCharacter(model) ~= nil
 			if not isPlayer or Config.PVP_ENABLED then
@@ -75,6 +87,8 @@ useRemote.OnServerEvent:Connect(function(player: Player, abilityId: unknown)
 		return
 	end
 	if ability.requiresLevel and Levels and Levels.GetLevel(player) < ability.requiresLevel then
+		-- Avisa no botão por que não funcionou (antes, nada acontecia).
+		cooldownRemote:FireClient(player, abilityId, 0, ("Nível %d"):format(ability.requiresLevel))
 		return
 	end
 	local timers = readyAt[player] or {}

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { StudioBridge } from "../src/bridge/server.js";
 import { ProjectStore } from "../src/project/store.js";
 import { createMcpServer } from "../src/server.js";
-import { fromFilePath, hashSource, toFilePath } from "../src/sync.js";
+import { fromFilePath, hashSource, planPull, readManifest, toFilePath } from "../src/sync.js";
 import { FakePlugin } from "./fakePlugin.js";
 
 type TextContent = { type: "text"; text: string };
@@ -38,6 +38,16 @@ describe("mapeamento caminho <-> arquivo", () => {
     expect(fromFilePath(toFilePath("ReplicatedStorage/100%", "ModuleScript"))!.path).toBe("ReplicatedStorage/100%");
   });
 
+  it("nome terminado em .server/.client não muda a classe na volta do disco", () => {
+    for (const cls of ["ModuleScript", "Script", "LocalScript"] as const) {
+      for (const name of ["Dano.server", "Hud.client", "Dano.Server"]) {
+        const path = `ReplicatedStorage/${name}`;
+        expect(fromFilePath(toFilePath(path, cls))).toEqual({ path, className: cls });
+      }
+    }
+    expect(toFilePath("ReplicatedStorage/Dano.server", "ModuleScript")).toBe("ReplicatedStorage/Dano%2Eserver.luau");
+  });
+
   it("ignora arquivos que não são scripts ou estão na raiz", () => {
     expect(fromFilePath("README.md")).toBeNull();
     expect(fromFilePath("Solto.luau")).toBeNull();
@@ -54,6 +64,8 @@ describe("sincronização com o Studio", () => {
   /** Studio de mentira: caminho -> script. */
   let studio: Map<string, { className: string; source: string; ambiguous?: boolean }>;
   let setSourcesCalls: number;
+  /** Simula um lugar com scripts demais: o plugin devolve só os N primeiros e truncated = true. */
+  let listLimit: number | null;
 
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = await client.callTool({ name, arguments: args });
@@ -67,6 +79,7 @@ describe("sincronização com o Studio", () => {
     root = await mkdtemp(join(tmpdir(), "ragb-sync-"));
     scriptsDir = join(root, "studio-src");
     setSourcesCalls = 0;
+    listLimit = null;
     studio = new Map([
       ["ServerScriptService/Main", { className: "Script", source: 'print("oi")\n' }],
       ["ReplicatedStorage/Shared/Config", { className: "ModuleScript", source: "return { vida = 100 }\n" }],
@@ -81,6 +94,9 @@ describe("sincronização com o Studio", () => {
         const scripts = [...studio.entries()]
           .filter(([path]) => !prefix || path.startsWith(prefix))
           .map(([path, s]) => ({ path, className: s.className, source: s.source, ambiguous: s.ambiguous }));
+        if (listLimit !== null && scripts.length > listLimit) {
+          return { count: listLimit, truncated: true, scripts: scripts.slice(0, listLimit) };
+        }
         return { count: scripts.length, truncated: false, scripts };
       },
       get_sources: (p) =>
@@ -230,5 +246,71 @@ describe("sincronização com o Studio", () => {
     expect(push.failed).toEqual([{ file: "ServerScriptService/Main.client.luau", error: "classe diferente" }]);
     expect(push.sent).toBe(1);
     expect(studio.get("ReplicatedStorage/Shared/Config")!.source).toBe("return {}\n");
+  });
+
+  it("lista truncada pelo plugin não apaga arquivos nem acusa scripts apagados", async () => {
+    await call("studio_pull_scripts");
+    listLimit = 1; // só o primeiro script volta; os outros "somem" da lista
+    const pull = await call("studio_pull_scripts");
+    expect(pull.truncated).toBe(true);
+    expect(pull.removed).toBeUndefined();
+    expect(pull.truncatedHint).toMatch(/nenhum arquivo foi removido/);
+    expect(existsSync(file("ReplicatedStorage/Shared/Config.luau"))).toBe(true);
+    expect(existsSync(file("StarterPlayer/StarterPlayerScripts/Hud.client.luau"))).toBe(true);
+    const status = await call("studio_sync_status");
+    expect(status.deletedInStudio).toBeUndefined();
+    expect(status.clean).toBe(false);
+  });
+
+  it("script ambíguo que já estava no manifesto não aparece como apagado no Studio", async () => {
+    studio.set("Workspace/Porta/Script", { className: "Script", source: "-- duplicado\n" });
+    await call("studio_pull_scripts");
+    studio.set("Workspace/Porta/Script", { className: "Script", source: "-- duplicado\n", ambiguous: true });
+    const status = await call("studio_sync_status");
+    expect(status.deletedInStudio).toBeUndefined();
+    expect(status.notCompared).toEqual(["Workspace/Porta/Script.server.luau"]);
+  });
+
+  it("renomeação só de maiúsculas no Studio troca o arquivo sem perder o código", async () => {
+    await call("studio_pull_scripts");
+    const old = studio.get("ReplicatedStorage/Shared/Config")!;
+    studio.delete("ReplicatedStorage/Shared/Config");
+    studio.set("ReplicatedStorage/Shared/config", old);
+    const pull = await call("studio_pull_scripts");
+    expect(pull.conflicts).toBeUndefined();
+    expect(pull.removed).toEqual(["ReplicatedStorage/Shared/Config.luau"]);
+    expect(await readFile(file("ReplicatedStorage/Shared/config.luau"), "utf8")).toBe("return { vida = 100 }\n");
+    const manifest = await readManifest(scriptsDir);
+    expect(Object.keys(manifest.files)).toContain("ReplicatedStorage/Shared/config.luau");
+    expect(Object.keys(manifest.files)).not.toContain("ReplicatedStorage/Shared/Config.luau");
+  });
+
+  it("no plano, a entrada do manifesto é achada ignorando maiúsculas (disco do Windows/macOS)", async () => {
+    // Simula um disco que ignora maiúsculas: o arquivo antigo "Config.luau" é lido como "config.luau".
+    await mkdir(file("ReplicatedStorage/Shared"), { recursive: true });
+    await writeFile(file("ReplicatedStorage/Shared/config.luau"), "return { vida = 100 }\n");
+    const manifest = {
+      version: 1 as const,
+      updatedAt: "",
+      files: {
+        "ReplicatedStorage/Shared/Config.luau": {
+          path: "ReplicatedStorage/Shared/Config",
+          className: "ModuleScript" as const,
+          hash: hashSource("return { vida = 100 }\n"),
+        },
+      },
+    };
+    const plan = await planPull(scriptsDir, manifest, [
+      { path: "ReplicatedStorage/Shared/config", className: "ModuleScript", source: "return { vida = 200 }\n" },
+    ], false);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.write.map((w) => w.rel)).toEqual(["ReplicatedStorage/Shared/config.luau"]);
+  });
+
+  it("manifesto corrompido é um erro claro, não um primeiro pull silencioso", async () => {
+    await call("studio_pull_scripts");
+    await writeFile(join(scriptsDir, ".sync.json"), "{ quebrado");
+    await expect(call("studio_sync_status")).rejects.toThrow(/corrompido/);
+    await expect(call("studio_push_scripts")).rejects.toThrow(/corrompido/);
   });
 });

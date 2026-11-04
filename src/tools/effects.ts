@@ -29,8 +29,8 @@ export function registerEffectsTool(server: McpServer, bridge: StudioBridge, kit
     return `Instalei o kit ${KIT} (ele anima os objetos, aplica auras/trilhas de jogadores, clima e efeitos de tela em jogo).`;
   }
 
-  async function build(parent: string, nodes: unknown[]): Promise<BuildResult> {
-    return (await bridge.call("build", { parent, nodes }, 60_000)) as BuildResult;
+  async function build(parent: string, nodes: unknown[], uniqueNames = false): Promise<BuildResult> {
+    return (await bridge.call("build", { parent, nodes, uniqueNames }, 60_000)) as BuildResult;
   }
 
   async function anchorFor(target: string | undefined, position: number[] | undefined, parent: string, label: string, size?: number[]): Promise<Anchor> {
@@ -45,7 +45,7 @@ export function registerEffectsTool(server: McpServer, bridge: StudioBridge, kit
         name: `${label}_Ancora`,
         properties: { Anchored: true, CanCollide: false, CanTouch: false, CanQuery: false, CastShadow: false, Transparency: 1, Size: sz, Position: position },
       },
-    ]);
+    ], true);
     const path = built.roots?.[0];
     if (!path) throw new Error(`não consegui criar a peça-âncora: ${JSON.stringify(built.errors ?? [])}`);
     return { path, className: "Part", size: sz as [number, number, number] };

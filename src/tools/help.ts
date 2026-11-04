@@ -36,7 +36,9 @@ Chaves especiais: "@Nome" = atributo (número, texto, booleano, [x,y,z]); "$tags
 Nó: { "className", "name"?, "properties"?, "source"? (scripts), "children"?: [nós] }
 - Filhos são criados antes das propriedades do pai: "$pivot" e "./Filho" funcionam.
 - Referências a instâncias criadas no mesmo build são resolvidas no fim.
-- replaceExisting=true apaga, no pai, filhos com o mesmo nome dos nós do topo.
+- replaceExisting=true apaga, no pai, TODOS os filhos com o mesmo nome dos nós do topo.
+- uniqueNames=true: se o nome já existe no pai, o nó novo vira "Nome_2", "Nome_3"... (caminhos são por nome: com dois
+  irmãos iguais, "Workspace/Casa" sempre acha o primeiro). Use o caminho devolvido em "Raízes".
 Exemplo: {"parent":"Workspace","nodes":[{"className":"Model","name":"Torre",
  "properties":{"PrimaryPart":"./Base","$pivot":[0,0,40]},
  "children":[{"className":"Part","name":"Base","properties":{"Size":[12,2,12],"Anchored":true}}]}]}`,
@@ -60,20 +62,31 @@ Servidor: ctx.player, ctx.players, ctx.character, ctx.humanoid, ctx.check(nome, 
   ctx.teleport(alvo), ctx.moveTo(alvo, timeout?) -> bool, ctx.touch(alvo), ctx.wait(s), ctx.log(...),
   ctx.mark(nome) (marca na linha do tempo), ctx.timeLeft(), ctx.errorCount(), ctx.equip(nomeDaTool?) -> bool,
   ctx.walk(alvo, timeout?), ctx.turn(graus), ctx.look(alvo), ctx.move(direção, segundos?) -> (ok, detalhe),
-  ctx.prompt(alvo) -> (disparou, motivo), ctx.act(op, dados?, timeout?) -> (ok, detalhe), ctx.report(chave, valor)
+  ctx.prompt(alvo) -> (disparou, motivo), ctx.act(op, dados?, timeout?) -> (ok, detalhe), ctx.report(chave, valor),
+  ctx.shot(nome) -> (tirou, detalhe) (print AGORA, na hora certa), ctx.uiReport() -> {elements, issues}, ctx.perf()
 Cliente: ctx.player, ctx.character, ctx.gui (PlayerGui), ctx.findGui(nome), ctx.invoke(caminho RemoteFunction, ...),
   ctx.fire(caminho RemoteEvent, ...), ctx.check, ctx.find, ctx.wait, ctx.log,
-  ctx.prompt(alvo) -> (ok, motivo), ctx.activate(), ctx.jump(), ctx.camera(posição, olharPara)
+  ctx.prompt(alvo) -> (ok, motivo), ctx.activate(), ctx.jump(), ctx.camera(posição, olharPara), ctx.uiReport()
 Alvos: Vector3, {x,y,z}, peça/modelo ou caminho.
 Ações do jogador (experimentais; o resultado diz por que algo não funcionou): ctx.act ops prompt, activate (usa a Tool
   equipada), jump, camera ({position, lookAt} ou {reset=true}). Botões de interface NÃO podem ser clicados (o Roblox bloqueia):
   use ctx.invoke/ctx.fire e prints. Dica: ctx.equip("Machado") e ctx.act("activate") para usar ferramentas.
-Prints: screenshots=[segundos…] (até 6, contados desde o envio do comando; o Play leva ~6–12 s para abrir) devolve imagens do
-  que o jogador vê, salvas em .roblox-ai/screenshots. Cada print é cruzado com a linha do tempo (ctx.mark) pela hora.
-  Precisa de "Capturas de tela pela IA" ligado; captura só a janela do Studio (ela vai para a frente) e o Studio não pode ficar minimizado.
+Prints (até 6 por teste; salvos em .roblox-ai/screenshots; precisa de "Capturas de tela pela IA" ligado e o Studio visível):
+  - ctx.shot("loja aberta") nas serverChecks: o jogo pede o print na hora e ele vem com esse nome (o melhor jeito).
+  - shotOnMark=true: cada ctx.mark também tira um print.
+  - screenshots=[segundos…]: por tempo, contado desde o envio (o Play leva ~6–12 s para abrir); só como reserva.
+  A imagem vem recortada só na área do jogo (marcadores magenta nos cantos, que somem no recorte) e com aviso se saiu
+  preta, de uma cor só (carregando) ou igual à anterior; print preto é refeito uma vez. Com 3+ prints, a primeira imagem é
+  uma folha com todos numerados.
+checkUi=true: no fim confere a interface que o jogador vê (texto que não cabe, fora da tela ou cortado, botões sobrepostos,
+  texto < 12 px, botões < 32 px); cada problema vira uma verificação ✗.
+Desempenho (sempre): FPS do cliente, Heartbeat e memória do servidor, instâncias e peças soltas; avisa FPS < 30 por 3 s+,
+  memória subindo 100 MB+, +2000 instâncias e mais de 150 peças soltas.
+Testes salvos (regressão): save="loja" guarda os parâmetros em .roblox-ai/tests/loja.json; scenario="loja" roda de novo;
+  scenario="all" roda todos (até 10) e devolve passou/falhou com os detalhes só das falhas. Rode "all" antes de dar algo por pronto.
 explore=true: teste automático (duração padrão 45 s). Visita peças com tags dos kits (Checkpoint, ObjetivoMissao, PontoDeVenda,
   Coletavel, Recurso, OvoPet, NPCDialogo, SpawnRoubo, Inimigo) e ProximityPrompts, age em cada uma e lista o que mudou; sem
-  screenshots tira 5 prints (10, 15, 20, 25, 30 s). Suas serverChecks rodam antes da exploração.
+  screenshots, tira um print de cada alvo na hora certa (até 6). Suas serverChecks rodam antes da exploração.
 Exemplos:
   serverChecks: ctx.touch("Workspace/Checkpoints/C1") ctx.check("estágio 1", ctx.player.leaderstats["Estágio"].Value == 1)
   clientChecks: local r = ctx.invoke("ReplicatedStorage/Loja/Comprar", "espada") ctx.check("compra", r ~= nil, r and r.message)
@@ -94,19 +107,25 @@ steps (um texto por passo):
   jump   use [vezes] (usa a Tool; equipa a primeira se precisar)   equip [nome]
   prompt <alvo>   aperta o ProximityPrompt (anda até ele se estiver longe)   touch <alvo>   teleport <alvo>
   wait <s>   around [raio]   state   shot (print agora)
+  ui   confere a interface na tela (texto cortado, fora da tela, botões sobrepostos ou pequenos)
+  perf   FPS do cliente, servidor e memória até agora
 Orientação: 0° = norte (-Z), 90° = leste (+X). "Por perto" diz à frente/à direita/à esquerda/atrás em relação à câmera.
 Exemplo: start; do ["look Loja","walk Loja","prompt Loja","wait 1","shot"]; do ["turn 90","move forward 3","shot"]; stop.
 Dicas: um "wait 1" antes do "shot" deixa a câmera assentar; "around 120" lista mais longe; precisa de "Capturas de tela pela IA" ligado para shot.
+O print vem só com a área do jogo e avisa se saiu preto ou igual ao anterior; 3+ prints numa chamada vêm também numa folha numerada.
 Se start falhar com HttpService/ponte: use studio_run_playtest (explore) como alternativa.`,
 
   ver: `studio_view — a IA ver o lugar
 - screenshot: aponta a câmera para target (caminho) ou position [x,y,z] e devolve uma imagem da tela.
   angle: iso (padrão), top ou front; a distância vem do tamanho do alvo. A câmera volta depois.
-  Precisa que o usuário ligue "Capturas de tela pela IA" no painel do plugin (captura a tela inteira).
+  Precisa que o usuário ligue "Capturas de tela pela IA" no painel do plugin. Traz o Studio para a frente, captura e recorta
+  só a viewport (o plugin põe marcadores magenta nos cantos por um instante); sem marcadores (plugin antigo, viewport
+  coberta) vem a janela inteira no Windows ou a tela no macOS/Linux, com aviso. Avisa também se o print saiu preto, de uma
+  cor só ou igual ao anterior (nada mudou).
 - map: mapa visto de cima em texto — center [x,z], size (studs), resolution (até 64). Materiais com legenda
   (~ água, , grama, . areia, ^ rocha, # e letras = peças) e alturas 0–9. Não precisa de permissão.
-- screen: captura a tela como está agora, sem mexer na câmera (use quando o usuário está jogando). Traz o Studio para a frente
-  e captura só a janela dele (macOS: a tela). Mesma permissão; o arquivo fica em .roblox-ai/screenshots.
+- screen: captura a viewport como está agora, sem mexer na câmera. Mesma permissão e recorte; o arquivo fica em
+  .roblox-ai/screenshots.
 - focus: só aponta a câmera, para mostrar algo ao usuário.`,
 
   terreno: `studio_terrain — terreno (um Ctrl+Z por chamada)

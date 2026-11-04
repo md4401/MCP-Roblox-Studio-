@@ -42,21 +42,23 @@ local function zoneOf(spot: Instance): number
 	return 1
 end
 
-local function zoneInfo(order: number): (number, boolean)
+-- Meta da zona `order` e a PRÓXIMA zona que existe (a menor Ordem maior que `order`): com zonas 1, 3, 4 a zona 1
+-- libera a 3 (antes liberava a "2", que não existe, e o jogador ficava preso).
+local function zoneInfo(order: number): (number, number?)
 	local goal = Config.UNLOCK_SPOTS
-	local hasNext = false
+	local nextOrder: number? = nil
 	for _, zone in CollectionService:GetTagged(Config.ZONE_TAG) do
 		if zone:IsDescendantOf(workspace) then
 			local zoneOrder = zone:GetAttribute("Ordem")
 			if zoneOrder == order and type(zone:GetAttribute("Meta")) == "number" then
 				goal = zone:GetAttribute("Meta")
 			end
-			if type(zoneOrder) == "number" and zoneOrder > order then
-				hasNext = true
+			if type(zoneOrder) == "number" and zoneOrder > order and (nextOrder == nil or zoneOrder < nextOrder) then
+				nextOrder = zoneOrder
 			end
 		end
 	end
-	return goal, hasNext
+	return goal, nextOrder
 end
 
 -- Progresso sem o kit Dados fica só na sessão.
@@ -84,10 +86,10 @@ end
 local function publish(player: Player)
 	local value = progressOf(player)
 	local unlocked = value.unlocked or 1
-	local goal, hasNext = zoneInfo(unlocked)
+	local goal, nextOrder = zoneInfo(unlocked)
 	player:SetAttribute("ZonaLiberada", unlocked)
 	player:SetAttribute("ZonaProgresso", (value.progress or {})[tostring(unlocked)] or 0)
-	player:SetAttribute("ZonaMeta", if hasNext then goal else 0)
+	player:SetAttribute("ZonaMeta", if nextOrder then goal else 0)
 end
 
 local function addProgress(player: Player, zone: number)
@@ -97,11 +99,11 @@ local function addProgress(player: Player, zone: number)
 	local key = tostring(zone)
 	progress[key] = (progress[key] or 0) + 1
 	local newValue = { unlocked = unlocked, progress = progress }
-	local goal, hasNext = zoneInfo(unlocked)
-	if zone == unlocked and hasNext and progress[key] >= goal then
-		newValue.unlocked = unlocked + 1
-		zoneUnlockedEvent:Fire(player, unlocked + 1)
-		noticeRemote:FireClient(player, ("Zona %d liberada!"):format(unlocked + 1))
+	local goal, nextOrder = zoneInfo(unlocked)
+	if zone == unlocked and nextOrder and progress[key] >= goal then
+		newValue.unlocked = nextOrder
+		zoneUnlockedEvent:Fire(player, nextOrder)
+		noticeRemote:FireClient(player, ("Zona %d liberada!"):format(nextOrder))
 	end
 	saveProgress(player, newValue)
 	publish(player)
@@ -109,6 +111,8 @@ end
 
 -- ------------------------------------------------------------------ manchas
 type Spot = {
+	-- Zona da mancha, calculada uma vez (antes subia a hierarquia a cada golpe de cada jogador).
+	zone: number,
 	dirt: number,
 	max: number,
 	baseTransparency: { [Instance]: number },
@@ -128,7 +132,7 @@ local function setupSpot(instance: Instance)
 			base[child] = child.Transparency
 		end
 	end
-	spots[instance] = { dirt = max, max = max, baseTransparency = base, contributions = {} }
+	spots[instance] = { zone = zoneOf(instance), dirt = max, max = max, baseTransparency = base, contributions = {} }
 	instance.Destroying:Connect(function()
 		spots[instance] = nil
 	end)
@@ -156,7 +160,7 @@ local function finish(part: BasePart, spot: Spot)
 	end
 	local coins = part:GetAttribute("Moedas")
 	local rewardValue = if type(coins) == "number" and coins > 0 then coins else Config.COINS_PER_SPOT
-	local zone = zoneOf(part)
+	local zone = spot.zone
 	for player, amount in spot.contributions do
 		if player.Parent and total > 0 then
 			local share = amount / total
@@ -199,7 +203,7 @@ local function nearestSpot(player: Player, position: Vector3, reach: number): Ba
 	local unlocked = progressOf(player).unlocked or 1
 	local best, bestDistance = nil, math.huge
 	for part, spot in spots do
-		if spot.dirt > 0 and zoneOf(part) <= unlocked then
+		if spot.dirt > 0 and spot.zone <= unlocked then
 			local distance = (part.Position - position).Magnitude - part.Size.Magnitude / 2
 			if distance <= reach and distance < bestDistance then
 				best, bestDistance = part, distance
@@ -236,7 +240,7 @@ cleanRemote.OnServerEvent:Connect(function(player: Player, target: unknown)
 
 	local reach = upgradeValue(player, Config.REACH_ID, Config.REACH)
 	local part = if typeof(target) == "Instance" then spotFrom(target) else nil
-	if part and (spots[part].dirt <= 0 or zoneOf(part) > (progressOf(player).unlocked or 1)) then
+	if part and (spots[part].dirt <= 0 or spots[part].zone > (progressOf(player).unlocked or 1)) then
 		part = nil
 	end
 	part = part or nearestSpot(player, root.Position, reach)
@@ -247,7 +251,7 @@ cleanRemote.OnServerEvent:Connect(function(player: Player, target: unknown)
 	if (part.Position - root.Position).Magnitude - part.Size.Magnitude / 2 > reach + 2 then
 		return
 	end
-	local zone = zoneOf(part)
+	local zone = spot.zone
 	if zone > (progressOf(player).unlocked or 1) then
 		noticeRemote:FireClient(player, ("Libere a zona %d primeiro."):format(zone))
 		return
@@ -269,7 +273,22 @@ end)
 
 local function setup(player: Player)
 	if PlayerData then
-		PlayerData.WaitForData(player)
+		if PlayerData.WaitForData(player) then
+			-- O que o jogador limpou enquanto os dados carregavam ficou na sessão: junta ao que está salvo.
+			local early = sessionProgress[player]
+			sessionProgress[player] = nil
+			if early then
+				local saved = progressOf(player)
+				local progress = table.clone(saved.progress or {})
+				for key, n in early.progress or {} do
+					progress[key] = (progress[key] or 0) + n
+				end
+				saveProgress(player, {
+					unlocked = math.max(saved.unlocked or 1, early.unlocked or 1),
+					progress = progress,
+				})
+			end
+		end
 	end
 	publish(player)
 end

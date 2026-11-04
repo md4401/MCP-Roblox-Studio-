@@ -73,21 +73,36 @@ export function blockCharacter(
 }
 
 // ---------------------------------------------------------------- obby
+/**
+ * Vão máximo (de borda a borda) que um personagem padrão (WalkSpeed 16, JumpHeight 7,2) atravessa com folga:
+ * no ar ele anda ~8,7 studs no plano e ~7,8 subindo 2,5. Os saltos do percurso ficam abaixo disso.
+ */
+export const OBBY_MAX_GAP = { rising: 6, flat: 8 } as const;
+
 function obbyCourse(): BuildNode[] {
   const nodes: BuildNode[] = [spawn("Inicio", [0, 0.5, 0])];
   let x = 0;
   let y = 1;
+  let prevHalf = 6; // metade do SpawnLocation (12 de lado)
   const colors = ["#2196f3", "#9c27b0", "#ff9800", "#00bcd4"];
   for (let i = 1; i <= 15; i++) {
-    x += 14 + (i % 3) * 2;
-    y += i % 4 === 0 ? 0 : 2.5;
+    const rising = i % 4 !== 0;
     const isCheckpoint = i % 5 === 0;
+    const half = isCheckpoint ? 5 : 3;
+    // Dificuldade sobe aos poucos dentro de cada trio: 4, 5, 6 subindo; 6, 7, 8 no plano.
+    const gap = (rising ? OBBY_MAX_GAP.rising - 2 : OBBY_MAX_GAP.flat - 2) + (i % 3);
+    const prevEdge = x + prevHalf;
+    const prevY = y;
+    x = prevEdge + gap + half;
+    if (rising) y += 2.5;
     const props: Record<string, unknown> = { Material: "SmoothPlastic", Color: isCheckpoint ? "#4caf50" : colors[i % colors.length] };
     if (isCheckpoint) Object.assign(props, { $tags: ["Checkpoint"], "@Ordem": i / 5 });
-    nodes.push(part(isCheckpoint ? `Checkpoint${i / 5}` : `Plataforma${i}`, [isCheckpoint ? 10 : 6, 1, isCheckpoint ? 10 : 6], [x, y, 0], props));
+    nodes.push(part(isCheckpoint ? `Checkpoint${i / 5}` : `Plataforma${i}`, [half * 2, 1, half * 2], [x, y, 0], props));
     if (i % 4 === 2) {
-      nodes.push(part(`Lava${i}`, [8, 0.6, 14], [x - 7, y - 4, 0], { Material: "Neon", Color: "#ff3d00", $tags: ["Lava"] }));
+      // Lava embaixo do vão: quem cai, recomeça do último checkpoint.
+      nodes.push(part(`Lava${i}`, [gap + 2, 0.6, 14], [prevEdge + gap / 2, Math.min(prevY, y) - 4, 0], { Material: "Neon", Color: "#ff3d00", $tags: ["Lava"] }));
     }
+    prevHalf = half;
   }
   return nodes;
 }

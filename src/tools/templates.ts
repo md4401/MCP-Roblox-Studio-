@@ -9,6 +9,7 @@ import { TEMPLATES } from "../templates.js";
 import type { BuildResult } from "./format.js";
 import { documentContracts, isInstalled, performInstall } from "./kits.js";
 import { safe, text } from "./util.js";
+import { builtModelPaths } from "./world.js";
 
 export function registerTemplateTool(server: McpServer, bridge: StudioBridge, store: ProjectStore, kitsDir?: string): void {
   server.registerTool(
@@ -57,10 +58,9 @@ export function registerTemplateTool(server: McpServer, bridge: StudioBridge, st
       for (const p of template.prefabs) {
         const { nodes, modelNames, folder } = prefabNodes({ count: 1, radius: 30, scale: 1, seed: 1, ...p });
         const parent = p.parent ?? "Workspace";
-        const r = (await bridge.call("build", { parent, nodes }, 120_000)) as BuildResult;
+        const r = (await bridge.call("build", { parent, nodes, uniqueNames: true }, 120_000)) as BuildResult;
         created += r.createdCount ?? 0;
-        const base = folder ? `${parent}/${folder}` : parent;
-        await bridge.call("snap_to_ground", { paths: modelNames.map((m) => `${base}/${m}`) }, 60_000);
+        await bridge.call("snap_to_ground", { paths: builtModelPaths(r, parent, modelNames, folder) }, 60_000);
       }
       log.push(`Mapa base: ${created} instâncias.${errors.length ? ` Erros: ${errors.join("; ")}` : ""}`);
 

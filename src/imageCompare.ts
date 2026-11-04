@@ -479,3 +479,70 @@ export function encodePng(img: Raster): Buffer {
   png.data = Buffer.from(img.data);
   return PNG.sync.write(png);
 }
+
+// ---------------------------------------------------------------- folha de contato
+
+/** Dígitos 3×5 (1 = aceso), para numerar as miniaturas sem depender de fonte. */
+const DIGITS: Record<string, string[]> = {
+  "0": ["111", "101", "101", "101", "111"],
+  "1": ["010", "110", "010", "010", "111"],
+  "2": ["111", "001", "111", "100", "111"],
+  "3": ["111", "001", "111", "001", "111"],
+  "4": ["101", "101", "111", "001", "001"],
+  "5": ["111", "100", "111", "001", "111"],
+  "6": ["111", "100", "111", "101", "111"],
+  "7": ["111", "001", "010", "010", "010"],
+  "8": ["111", "101", "111", "101", "111"],
+  "9": ["111", "101", "111", "001", "111"],
+};
+
+function fillRect(png: PNG, x: number, y: number, w: number, h: number, rgb: RGB): void {
+  for (let yy = Math.max(0, y); yy < Math.min(png.height, y + h); yy++) {
+    for (let xx = Math.max(0, x); xx < Math.min(png.width, x + w); xx++) {
+      const o = (yy * png.width + xx) * 4;
+      png.data[o] = rgb[0];
+      png.data[o + 1] = rgb[1];
+      png.data[o + 2] = rgb[2];
+      png.data[o + 3] = 255;
+    }
+  }
+}
+
+/** Número branco numa etiqueta preta no canto de uma miniatura. */
+function drawNumber(png: PNG, x: number, y: number, value: number, scale = 4): void {
+  const text = String(value);
+  const w = text.length * 4 * scale + scale;
+  fillRect(png, x, y, w, 7 * scale, [0, 0, 0]);
+  [...text].forEach((ch, k) => {
+    const glyph = DIGITS[ch];
+    if (!glyph) return;
+    glyph.forEach((row, gy) => {
+      [...row].forEach((bit, gx) => {
+        if (bit === "1") fillRect(png, x + scale + k * 4 * scale + gx * scale, y + scale + gy * scale, scale, scale, [255, 255, 255]);
+      });
+    });
+  });
+}
+
+/** Várias imagens numa só, em grade e numeradas (1, 2, 3…), para ver a sequência de prints de uma vez. */
+export function contactSheet(images: Raster[], thumbWidth = 360, columns = 3): Buffer {
+  if (images.length === 0) throw new Error("sem imagens para a folha de contato");
+  const cols = Math.min(columns, images.length);
+  const rows = Math.ceil(images.length / cols);
+  const thumbHeight = Math.max(40, Math.round((thumbWidth * images[0].height) / images[0].width));
+  const gap = 6;
+  const png = new PNG({ width: cols * thumbWidth + (cols + 1) * gap, height: rows * thumbHeight + (rows + 1) * gap });
+  fillRect(png, 0, 0, png.width, png.height, [40, 40, 40]);
+  images.forEach((img, i) => {
+    const thumb = resize(img, thumbWidth, thumbHeight);
+    const ox = gap + (i % cols) * (thumbWidth + gap);
+    const oy = gap + Math.floor(i / cols) * (thumbHeight + gap);
+    for (let y = 0; y < thumbHeight; y++) {
+      const from = y * thumbWidth * 4;
+      const to = ((oy + y) * png.width + ox) * 4;
+      png.data.set(thumb.data.subarray(from, from + thumbWidth * 4), to);
+    }
+    drawNumber(png, ox + 4, oy + 4, i + 1);
+  });
+  return PNG.sync.write(png);
+}

@@ -83,7 +83,9 @@ local animadores: { [string]: (Instance, any, number) -> () } = {
 		local fator = 1 + (maximo - 1) * (0.5 + 0.5 * math.sin(t * atributo(inst, "Velocidade", 1.5) * math.pi * 2))
 		if inst:IsA("BasePart") then
 			inst.Size = estado.tamanho * fator
-		else
+		elseif math.abs(fator - (estado.ultimoFator or 0)) > 0.01 then
+			-- ScaleTo em modelo é caro: só quando a escala muda de verdade (passos de 1%).
+			estado.ultimoFator = fator;
 			(inst :: Model):ScaleTo(estado.escala * fator)
 		end
 	end,
@@ -204,13 +206,26 @@ local function aplicarClima()
 	climaEfeito = Efeitos.Anexar(peca, nome, { Intensidade = if type(intensidade) == "number" then intensidade else 1 })
 end
 
-RunService.Heartbeat:Connect(function()
+-- RenderStepped (depois de a câmera andar): no Heartbeat a região de clima ficava um quadro atrasada e tremia.
+RunService.RenderStepped:Connect(function()
 	local camera = workspace.CurrentCamera
 	if climaPeca and camera then
 		climaPeca.Position = camera.CFrame.Position + Vector3.new(0, climaAltura, 0)
 	end
 end)
 
-pasta:GetAttributeChangedSignal("Clima"):Connect(aplicarClima)
-pasta:GetAttributeChangedSignal("ClimaIntensidade"):Connect(aplicarClima)
+-- Efeitos.Clima muda dois atributos de uma vez: junta as duas mudanças numa reconstrução só.
+local climaPendente = false
+local function agendarClima()
+	if climaPendente then
+		return
+	end
+	climaPendente = true
+	task.defer(function()
+		climaPendente = false
+		aplicarClima()
+	end)
+end
+pasta:GetAttributeChangedSignal("Clima"):Connect(agendarClima)
+pasta:GetAttributeChangedSignal("ClimaIntensidade"):Connect(agendarClima)
 aplicarClima()

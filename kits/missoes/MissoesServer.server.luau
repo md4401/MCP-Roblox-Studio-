@@ -44,7 +44,8 @@ local combate = ServerScriptService:FindFirstChild("Combate")
 local abate = combate and combate:FindFirstChild("Abate")
 if abate and abate:IsA("BindableEvent") then
 	abate.Event:Connect(function(victim: Model, killer: Player?)
-		if killer then
+		-- Abates de jogadores (PvP) não contam como objetivo de missão.
+		if killer and not Players:GetPlayerFromCharacter(victim) then
 			local kind = victim:GetAttribute("Tipo")
 			Quests.Progress(killer, "derrotar", if type(kind) == "string" then kind else victim.Name, 1)
 		end
@@ -61,7 +62,7 @@ if itemAdded and itemAdded:IsA("BindableEvent") then
 end
 
 -- Objetivos "ir": peças de destino.
-local touchDebounce: { [Player]: number } = {}
+local touchDebounce: { [Player]: { [string]: number } } = {}
 local function setupObjective(part: Instance)
 	-- Só objetos no Workspace (cópias em snapshots/ServerStorage mantêm as tags e devem ser ignoradas).
 	if not part:IsA("BasePart") or not part:IsDescendantOf(workspace) then
@@ -74,11 +75,14 @@ local function setupObjective(part: Instance)
 		if not player or type(target) ~= "string" then
 			return
 		end
+		-- Intervalo por jogador E por alvo: tocar no objetivo A não bloqueia o B logo em seguida.
 		local now = os.clock()
-		if (touchDebounce[player] or 0) > now then
+		local perTarget = touchDebounce[player] or {}
+		touchDebounce[player] = perTarget
+		if (perTarget[target] or 0) > now then
 			return
 		end
-		touchDebounce[player] = now + 1
+		perTarget[target] = now + 1
 		Quests.Progress(player, "ir", target, 1)
 	end)
 end
@@ -118,8 +122,11 @@ local function setupGiver(giver: Instance)
 	prompt.ObjectText = quest.name
 	prompt.HoldDuration = 0.3
 	prompt.Triggered:Connect(function(player)
-		local _, message = Quests.Start(player, quest.id)
-		noticeRemote:FireClient(player, message)
+		-- Quests.Start já avisa "Nova missão" quando dá certo; aqui só o motivo de não ter começado.
+		local ok, message = Quests.Start(player, quest.id)
+		if not ok then
+			noticeRemote:FireClient(player, message)
+		end
 	end)
 end
 for _, giver in CollectionService:GetTagged(Config.GIVER_TAG) do
@@ -130,3 +137,14 @@ CollectionService:GetInstanceAddedSignal(Config.GIVER_TAG):Connect(setupGiver)
 Players.PlayerRemoving:Connect(function(player)
 	touchDebounce[player] = nil
 end)
+
+-- Missões prontas que esperavam espaço no inventário: tenta concluir de tempos em tempos.
+task.spawn(function()
+	while true do
+		task.wait(5)
+		for _, player in Players:GetPlayers() do
+			task.spawn(Quests.RetryReady, player)
+		end
+	end
+end)
+Players.PlayerRemoving:Connect(Quests.Forget)

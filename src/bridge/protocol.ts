@@ -36,6 +36,8 @@ export interface StudioSession {
   pluginVersion?: string;
   protocolVersion?: number;
   connectedAt: string;
+  /** Esta sessão substituiu outra que ainda estava ativa (outra janela do Studio, ou outro processo local). */
+  replacedPrevious?: boolean;
 }
 
 /** Motivos de um 409 no /poll. */
@@ -49,9 +51,27 @@ export function isBridgeResult(value: unknown): value is BridgeResult {
   return true;
 }
 
+/** Um item da seleção do Studio mandado junto com a mensagem (o plugin antigo manda só o caminho). */
+export interface SelectionItem {
+  path: string;
+  class?: string;
+  /** Tamanho [x, y, z] em studs (peças e modelos). */
+  size?: number[];
+  /** Posição [x, y, z] do centro. */
+  position?: number[];
+  children?: number;
+  /** Scripts: número de linhas e o começo do código. */
+  lines?: number;
+  preview?: string;
+}
+
 /** Corpo de POST /chat: o que o painel de chat do Studio envia ao servidor. */
 export type ChatInbound =
-  | { kind: "message"; text: string; selection?: string[] }
+  | { kind: "message"; text: string; selection?: (string | SelectionItem)[] }
+  /** Imagem anexada pelo botão do painel (base64), com um texto opcional. */
+  | { kind: "attachment"; name: string; data: string; text?: string }
+  /** Aviso do painel para o Claude (ex.: o usuário desfez a última resposta). */
+  | { kind: "note"; text: string }
   | { kind: "verdict"; requestId: string; behavior: "allow" | "deny" };
 
-export type ChatHandler = (input: ChatInbound) => Promise<{ ok: boolean; error?: string }>;
+export type ChatHandler = (input: ChatInbound) => Promise<{ ok: boolean; error?: string; file?: string }>;

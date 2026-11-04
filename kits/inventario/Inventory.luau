@@ -6,6 +6,7 @@
 	  Inventory.Count(jogador, itemId) -> número
 	  Inventory.Add(jogador, itemId, n?) -> boolean        false se o item não existe ou não cabe
 	  Inventory.Remove(jogador, itemId, n?) -> boolean     false se não houver o suficiente
+	  Inventory.CanAdd(jogador, { {id, n}, ... }) -> boolean  todos cabem juntos? (não muda nada)
 	  Inventory.Item(itemId) -> definição do catálogo ou nil
 	Eventos (BindableEvents em ServerScriptService/Inventario):
 	  ItemAdicionado:Fire(jogador, itemId, n)
@@ -53,6 +54,34 @@ end
 
 local function push(player: Player)
 	updatedRemote:FireClient(player, Inventory.Get(player))
+end
+
+-- Cabem todos estes itens juntos? (lista de { id, n }). Não muda nada: use antes de dar uma recompensa com vários itens.
+function Inventory.CanAdd(player: Player, items: { { id: string, n: number? } }): boolean
+	local inventory = Inventory.Get(player)
+	local slots = 0
+	for _ in inventory do
+		slots += 1
+	end
+	for _, entry in items do
+		local item = itemsById[entry.id]
+		local count = entry.n or 1
+		if not item or type(count) ~= "number" or count < 1 then
+			return false
+		end
+		local current = inventory[entry.id] or 0
+		if current == 0 then
+			slots += 1
+			if slots > Config.MAX_SLOTS then
+				return false
+			end
+		end
+		if current + count > (item.maxStack or math.huge) then
+			return false
+		end
+		inventory[entry.id] = current + count
+	end
+	return true
 end
 
 function Inventory.Add(player: Player, itemId: string, n: number?): boolean

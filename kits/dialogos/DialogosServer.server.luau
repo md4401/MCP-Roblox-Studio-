@@ -58,6 +58,15 @@ local function markClaimed(player: Player, key: string)
 	PlayerData.Set(player, Config.DATA_KEY, done)
 end
 
+-- Quantidade de uma ação (item/moedas): inteiro >= 1 (0, negativo ou NaN no catálogo viraria erro dentro do remote).
+local function amountOf(action: any): number
+	local n = tonumber(action.n) or 1
+	if n ~= n then
+		return 1
+	end
+	return math.max(1, math.floor(n))
+end
+
 -- Executa a ação de uma opção; devolve uma mensagem opcional para mostrar ao fechar.
 local function runAction(player: Player, action: any, rewardKey: string): string?
 	if not action or action.type == "fim" then
@@ -77,7 +86,7 @@ local function runAction(player: Player, action: any, rewardKey: string): string
 		if alreadyClaimed(player, rewardKey) then
 			return "Você já recebeu isso."
 		end
-		if Inventory.Add(player, action.id, action.n or 1) then
+		if Inventory.Add(player, action.id, amountOf(action)) then
 			markClaimed(player, rewardKey)
 			local item = Inventory.Item(action.id)
 			return ("Você recebeu %s."):format(if item then item.name else action.id)
@@ -91,9 +100,9 @@ local function runAction(player: Player, action: any, rewardKey: string): string
 		if alreadyClaimed(player, rewardKey) then
 			return "Você já recebeu isso."
 		end
-		Currency.Add(player, math.floor(action.n or 1))
+		Currency.Add(player, amountOf(action))
 		markClaimed(player, rewardKey)
-		return ("Você recebeu %d moedas."):format(math.floor(action.n or 1))
+		return ("Você recebeu %d moedas."):format(amountOf(action))
 	end
 	warn(("[Diálogos] ação desconhecida: %s"):format(tostring(action.type)))
 	return nil
@@ -117,10 +126,14 @@ chooseRemote.OnServerEvent:Connect(function(player: Player, dialogId: unknown, n
 		close(player, "Você se afastou.")
 		return
 	end
-	local message = runAction(player, option.action, ("%s:%s:%d"):format(session.dialogId, session.nodeId, index))
+	-- Com option.id a recompensa fica ligada à opção (reordenar as opções no catálogo não a libera de novo).
+	local rewardKey = if type(option.id) == "string" and option.id ~= ""
+		then ("%s:%s"):format(session.dialogId, option.id)
+		else ("%s:%s:%d"):format(session.dialogId, session.nodeId, index)
+	local message = runAction(player, option.action, rewardKey)
 	if option.next and Catalog[session.dialogId].nodes[option.next] then
 		session.nodeId = option.next
-		openRemote:FireClient(player, session.dialogId, session.nodeId)
+		openRemote:FireClient(player, session.dialogId, session.nodeId, message)
 	else
 		close(player, message)
 	end
@@ -163,4 +176,21 @@ CollectionService:GetInstanceAddedSignal(Config.TAG):Connect(setupNpc)
 
 Players.PlayerRemoving:Connect(function(player)
 	sessions[player] = nil
+end)
+
+-- Quem se afasta do NPC sai da conversa (antes, a caixa ficava aberta até escolher uma opção).
+task.spawn(function()
+	while true do
+		task.wait(1)
+		for player, session in sessions do
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if
+				not root
+				or not session.anchor.Parent
+				or (root.Position - session.anchor.Position).Magnitude > Config.MAX_DISTANCE
+			then
+				close(player, "Você se afastou.")
+			end
+		end
+	end
 end)

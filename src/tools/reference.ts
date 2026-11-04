@@ -9,6 +9,7 @@ import { formatBuild, type BuildResult } from "./format.js";
 import { parseElements, uiNodes } from "../uiLayout.js";
 import { analyze, compareImages, cropFractions, decodeImage, formatAnalysis, type Raster } from "../imageCompare.js";
 import { saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
+import { processShot } from "../shotCheck.js";
 import { safe } from "./util.js";
 import { ensureScreenshotsAllowed } from "./view.js";
 
@@ -78,8 +79,17 @@ export function registerReferenceTool(
         source = shotPath;
       } else {
         await ensureScreenshotsAllowed(bridge);
-        got = decodeImage(Buffer.from(await capture({ focus: true }), "base64"));
-        source = "captura agora da janela do Studio";
+        // Sem crop manual, recorta a viewport pelos marcadores do plugin (plugin antigo: janela inteira).
+        const markers = crop ? null : await bridge.call("viewport_markers", { show: true }, 10_000).catch(() => null);
+        let data: string;
+        try {
+          data = await capture({ focus: true });
+        } finally {
+          if (markers !== null) await bridge.call("viewport_markers", { show: false }, 10_000).catch(() => undefined);
+        }
+        const processed = processShot(data, { markers: markers !== null });
+        got = processed.raster ?? decodeImage(Buffer.from(data, "base64"));
+        source = processed.cropped ? "captura agora da viewport do Studio (recortada pelos marcadores)" : "captura agora da janela do Studio";
       }
       if (crop) got = cropFractions(got, crop as [number, number, number, number]);
 

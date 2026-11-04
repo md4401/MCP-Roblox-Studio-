@@ -23,6 +23,19 @@ local TAGS = {
 	Inimigo = "ferramenta",
 }
 
+-- Ordem fixa das famílias (o dicionário TAGS não tem ordem garantida: o mesmo lugar daria visitas diferentes).
+local TAG_ORDER = {
+	"Checkpoint",
+	"ObjetivoMissao",
+	"PontoDeVenda",
+	"SpawnRoubo",
+	"Coletavel",
+	"OvoPet",
+	"NPCDialogo",
+	"Recurso",
+	"Inimigo",
+}
+
 local MAX_TARGETS = 10
 local MAX_PER_KEY = 2
 local DWELL = 1.5 -- pausa em cada alvo: é a "janela" para o print
@@ -108,31 +121,40 @@ return function(ctx)
 		return false
 	end
 
-	local function add(key: string, kind: string, inst: Instance)
+	local function add(key: string, kind: string, inst: Instance): boolean
 		if seen[inst] or seenAbove(inst) or not inst:IsDescendantOf(workspace) then
-			return
+			return false
 		end
 		local position = positionOf(inst)
 		if not position then
-			return
+			return false
 		end
 		seen[inst] = true
 		table.insert(found, { key = key, name = inst.Name, kind = kind, instance = inst, position = position })
+		return true
 	end
 
-	for tag, kind in TAGS do
+	for _, tag in TAG_ORDER do
 		for _, inst in CollectionService:GetTagged(tag) do
-			add(tag .. "|" .. string.gsub(inst.Name, "%d+$", ""), kind, inst)
+			add(tag .. "|" .. (string.gsub(inst.Name, "%d+$", "")), TAGS[tag], inst)
 		end
 	end
-	local scanned = 0
+	local accepted = 0
 	for _, descendant in workspace:GetDescendants() do
 		if descendant:IsA("ProximityPrompt") and descendant.Enabled and descendant.Parent then
-			add("prompt|" .. string.gsub(descendant.Parent.Name, "%d+$", ""), "prompt", descendant.Parent)
-			scanned += 1
-			if scanned >= MAX_PROMPTS_SCAN then
-				break
+			-- Conta só os prompts aceitos: repetidos (já vistos por uma tag) não gastam o limite.
+			if add("prompt|" .. (string.gsub(descendant.Parent.Name, "%d+$", "")), "prompt", descendant.Parent) then
+				accepted += 1
+				if accepted >= MAX_PROMPTS_SCAN then
+					break
+				end
 			end
+		end
+	end
+	-- Um alvo cujo ancestral também virou alvo (filho marcado antes do pai) seria visitado duas vezes.
+	for i = #found, 1, -1 do
+		if seenAbove(found[i].instance) then
+			table.remove(found, i)
 		end
 	end
 
@@ -189,8 +211,10 @@ return function(ctx)
 		local before = snapshot()
 		local errorsBefore = ctx.errorCount()
 
-		-- Chegar: andando; se não der, teletransporta para perto e anota.
-		local reached = ctx.moveTo(target.instance, 8)
+		-- Chegar: andando; se não der, teletransporta para perto e anota. A caminhada nunca passa do tempo que sobra
+		-- (o fallback do Runner pode somar mais alguns segundos, por isso a folga).
+		local walkBudget = math.clamp(ctx.timeLeft() - DWELL - 6, 1, 8)
+		local reached = ctx.moveTo(target.instance, walkBudget)
 		if not reached then
 			local ok = pcall(ctx.teleport, target.position + Vector3.new(0, 4, 0))
 			result.note = if ok
@@ -215,9 +239,11 @@ return function(ctx)
 			)
 		end
 
-		-- Agir.
+		-- Agir (só se ainda houver tempo para a ação e a pausa do print).
 		local note = nil
-		if reached then
+		if reached and ctx.timeLeft() < DWELL + 2 then
+			note = "sem tempo para agir"
+		elseif reached then
 			if target.kind == "prompt" then
 				promptsTotal += 1
 				local triggered, detail = ctx.prompt(target.instance)
@@ -231,6 +257,9 @@ return function(ctx)
 				if ctx.equip() then
 					local anyOk, lastDetail = false, nil
 					for _ = 1, 3 do
+						if ctx.timeLeft() < DWELL + 1 then
+							break
+						end
 						local ok, detail = ctx.act("activate", nil, 3)
 						anyOk = anyOk or ok
 						lastDetail = detail
@@ -249,7 +278,13 @@ return function(ctx)
 			end
 		end
 
-		ctx.wait(DWELL)
+		-- Print do alvo na hora certa (com a câmera apontada e depois da ação), quando o teste pode pedir prints.
+		if ctx.shotsEnabled and ctx.shotsEnabled() and ctx.timeLeft() > 3 then
+			ctx.wait(0.4)
+			ctx.shot(target.name)
+		end
+
+		ctx.wait(math.clamp(ctx.timeLeft() - 0.5, 0, DWELL))
 		result.changes = diff(before, snapshot())
 		local newErrors = ctx.errorCount() - errorsBefore
 		if newErrors > 0 then
@@ -272,10 +307,11 @@ return function(ctx)
 		ctx.errorCount() == errorsAtStart,
 		("%d erro(s) durante a exploração"):format(ctx.errorCount() - errorsAtStart)
 	)
+	local attempted = #route - skipped
 	ctx.check(
-		("exploração: chegou a %d de %d alvos"):format(reachedCount, #route - skipped),
-		reachedCount >= #route - skipped,
-		nil
+		("exploração: chegou a %d de %d alvos"):format(reachedCount, attempted),
+		attempted > 0 and reachedCount >= attempted,
+		if attempted == 0 then "nenhum alvo visitado: aumente durationSeconds" else nil
 	)
 	if promptsTotal > 0 then
 		ctx.check(

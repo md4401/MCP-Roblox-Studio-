@@ -127,12 +127,13 @@ function wallPieces(
     cursor = x1;
     if (o.kind === "window") {
       const pane = place(o.c, (o.y0 + o.y1) / 2, o.w, o.y1 - o.y0, 0.3);
-      out.push(part(`Vidro${out.length}`, pane.size, pane.position, glass, { Transparency: 0.45, CanCollide: false }));
+      // O prefixo (Vidro, Peitoril, Verga) vem primeiro: studio_region reconhece o papel da peça pelo começo do nome.
+      out.push(part(`Vidro${name}${out.length}`, pane.size, pane.position, glass, { Transparency: 0.45, CanCollide: false }));
       const sill = place(o.c, o.y0 - 0.25, o.w + 1, 0.5, thickness + 0.6);
-      out.push(part(`Peitoril${out.length}`, sill.size, sill.position, trim));
+      out.push(part(`Peitoril${name}${out.length}`, sill.size, sill.position, trim));
     } else {
       const lintel = place(o.c, o.y1 + 0.2, o.w + 1.2, 0.4, thickness + 0.4);
-      out.push(part(`Verga${out.length}`, lintel.size, lintel.position, door));
+      out.push(part(`Verga${name}${out.length}`, lintel.size, lintel.position, door));
     }
   }
   solid(cursor, len / 2, 0, h);
@@ -360,7 +361,8 @@ function towerNodes(req: StructureRequest, pal: Palette): BuildNode[] {
 function wallNodes(req: StructureRequest, pal: Palette): BuildNode[] {
   const [len = 40, h = 14, t = 3] = req.size ?? [];
   const out: BuildNode[] = [part("Muralha", [len, h, t], [0, h / 2, 0], pal.wall)];
-  out.push(part("Base", [len + 1, 1.2, t + 1], [0, 0.6, 0], pal.trim));
+  // "Rodape" e não "Base": o modelo já tem a peça invisível "Base" (PrimaryPart); irmãos com o mesmo nome tornam o caminho ambíguo.
+  out.push(part("Rodape", [len + 1, 1.2, t + 1], [0, 0.6, 0], pal.trim));
   if ((req.roof ?? "battlement") === "battlement") {
     out.push(part("Passarela", [len, 0.6, t + 0.6], [0, h + 0.3, 0], pal.trim));
     let k = 0;

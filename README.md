@@ -12,7 +12,7 @@ Roblox Studio. Com ele, o **Claude Code** consegue:
 - **montar mundos**: terreno procedural, presets de iluminação, objetos prontos e modelos da Creator Store
   (com remoção de scripts suspeitos);
 - **começar de um template** (obby, simulador, RPG, arena, "roube", "corte", "limpe") ou de **kits prontos**
-  (19 sistemas: dados, moedas, combate, missões, pets, renascimento, roubo…);
+  (20 sistemas: dados, moedas, combate, missões, pets, renascimento, roubo…);
 - **ver o que construiu**: mapa em texto e capturas de tela (opcional);
 - **testar**: playtest com um ou vários jogadores, Output estruturado, desfazer e snapshots;
 - **lembrar do projeto**: design, decisões e um quadro de tarefas por papel, salvos em `.roblox-ai/`;
@@ -357,20 +357,31 @@ Os passos 1 e 4 da [instalação](#instalação-passo-a-passo) precisam estar fe
    `--dangerously-load-development-channels`; o script já passa a opção certa).
 2. No Studio, conecte o plugin e abra **Plugins → AI Game Builder → Chat** (painel **AI Chat**).
 3. Escreva e envie (**Enter** envia, **Shift+Enter** quebra a linha; **↑** e **↓** repetem as mensagens enviadas).
-   O botão **Seleção** manda junto as peças que você selecionou — por exemplo, selecione uma torre e escreva *"deixa
-   isso maior"*.
+   O botão **Seleção** manda junto as peças que você selecionou, com classe, tamanho, posição, número de filhos e, em
+   scripts, o começo do código — por exemplo, selecione uma torre e escreva *"deixa isso maior"*.
+4. **📎 Imagem** abre o seletor de arquivos do Studio: a imagem (PNG/JPEG, até 8 MB) vai para `.roblox-ai/references/`
+   e o Claude recebe o caminho para ver, medir e replicar (`/replicar`). O texto da caixa vai junto como legenda.
 
 **O que o painel mostra:**
 
 - **Barra de status ao vivo:** *Desconectado* · *Aguardando o servidor* · *Claude pensando…* · *Trabalhando: construindo
-  (12 ações)* (o que o Claude está fazendo no Studio, em português) · *Respondeu* · *Pronto*.
-- **Respostas com formatação:** negrito, itálico, `código`, blocos de código, listas e títulos (o texto é escapado:
-  nada vira marcação do Studio). **Copiar** abaixo da resposta troca o balão por um texto selecionável (Ctrl+C).
-- **Atalhos:** *Testar jogo* (teste automático com prints), *Tirar print*, *Ver mapa* e *Desfazer*.
+  (12 ações · 40 s)* (o que o Claude está fazendo no Studio, em português) · *Respondeu* · *Pronto*.
+- **Respostas com formatação:** negrito, itálico, `código`, blocos de código, listas, títulos e links sublinhados (o
+  texto é escapado: nada vira marcação do Studio). Respostas longas são divididas em blocos. **Copiar** abaixo da
+  resposta troca o balão por um texto selecionável (Ctrl+C); cada bloco de código tem o seu **Copiar código**.
+- **↶ Desfazer esta resposta:** aparece no balão quando a resposta mudou o lugar e desfaz de uma vez só as alterações
+  daquela resposta (cada uma aparece no Ctrl+Z como `AI: build #12`). Se você mexeu depois, ou o Claude já fez coisas
+  mais novas, ele para e explica em vez de desfazer o que não é dele. O Claude fica sabendo do desfazer.
+- **Atalhos que mudam com o momento:** *Testar jogo*, *Tirar print*, *Ver mapa* e *Desfazer*; depois de uma resposta
+  que mudou o lugar, *Testar de novo* e *↶ Desfazer resposta*; com o jogo rodando, *Print agora*, *Ver interface* e
+  *Parar o jogo*.
+- **Comandos `/`:** `/testar [o quê]`, `/print`, `/mapa [descrição]`, `/desfazer` (a última resposta), `/limpar`,
+  `/som` (liga/desliga o aviso sonoro) e `/ajuda`.
 - **Tema claro/escuro:** as cores seguem o tema do Studio. Balões com nome e hora; a caixa de texto cresce.
 - **Histórico:** as últimas 40 mensagens ficam salvas entre sessões do Studio (**Limpar** apaga).
-- **Aviso com o painel fechado:** o título vira **AI Chat •** e o botão da barra acende quando chega uma resposta;
-  **Abrir ao responder** abre o painel sozinho. Pedidos de permissão sempre abrem o painel.
+- **Aviso de resposta nova:** com o painel fechado, o título vira **AI Chat •** e o botão da barra acende (**Abrir ao
+  responder** abre o painel sozinho); com o painel aberto mas sem foco, o título vira **AI Chat • nova resposta**. Um
+  som curto toca nos dois casos (`/som` desliga). Pedidos de permissão sempre abrem o painel.
 
 **Permissões:** quando o Claude Code pede permissão para uma ação (rodar um comando, editar um arquivo), o
 pedido aparece no painel com os botões **Permitir** e **Negar**; responder no terminal também funciona, vale
@@ -451,14 +462,14 @@ Os arquivos ficam em `.claude/agents/` e `.claude/commands/` e podem ser editado
 | `studio_get_script_source` / `studio_set_script_source` | Ler (inteiro ou por intervalo de linhas, numerado) e escrever scripts (cria se não existir); a sintaxe é checada ao gravar |
 | `studio_edit_script` | Troca só trechos exatos de um script (mais barato e seguro que reenviar o arquivo) |
 | `studio_search_scripts` | Busca texto (ou padrão Lua) em todos os scripts: caminho, linha e trecho |
-| `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível |
+| `studio_build` | Cria uma hierarquia inteira a partir de JSON, numa única ação desfazível; `uniqueNames` dá um sufixo (`_2`) quando o nome já existe no pai, e `replaceExisting` apaga todos os homônimos antes |
 | `studio_batch` | Várias operações (criar, alterar, apagar, mover, clonar, script, editar, construir) numa chamada e num só Ctrl+Z; atômico por padrão |
 | `studio_history` | `undo`/`redo` (N passos) e snapshots: `snapshot` copia uma pasta/modelo, `restore` volta a ele, `list`, `delete` |
 | `studio_chat_reply` | Responde no painel de chat do Studio (usada pelo Claude nas mensagens do [chat](#chat-dentro-do-studio)) |
 | `studio_help` | Referência sob demanda: caminhos, valores, build, batch, playtest, ver, terreno, prefabs, kits, sync |
 | `studio_diagnose` | **Diagnóstico estático** (sem executar): referências a instâncias que não existem, remotes sem par entre cliente e servidor, argumentos de remote sem validação, scripts no lugar errado, laços sem `task.wait`, DataStore sem `pcall`, backdoors; `overview` resume um script para explicar como ele funciona |
 | `studio_run_luau` | Executa Luau no Studio e devolve prints e retornos |
-| `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes + verificações Luau |
+| `studio_run_playtest` | **Playtest com jogador** (modo Play, `players` 1–8): erros e Output do servidor e dos clientes, verificações Luau, prints na hora certa (`ctx.shot`), interface (`checkUi`), desempenho e testes salvos (`save` / `scenario`, `all` para todos) |
 | `studio_play` | **Jogar de verdade**: sessão ao vivo em que o Claude anda, vira a câmera, aperta prompts, usa ferramentas e tira prints, vendo o resultado de cada passo (`start` / `do` / `stop`) |
 | `studio_start_simulation` / `studio_stop_simulation` | Roda o jogo no modo Run (sem jogador) para testes rápidos do servidor |
 | `studio_get_output` | Lê a janela Output e os erros de script estruturados (script, linha, stack); `clear` esvazia o buffer |
@@ -508,13 +519,19 @@ Exemplo de `studio_build`:
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`; ou `from` = posição exata da câmera + `fov`, para reproduzir o ponto de vista de uma imagem), captura e devolve a **imagem**; `screen`: captura **como está agora**, sem mexer na câmera (para quando você mesmo está jogando); `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
+| `studio_view` | `screenshot`: aponta a câmera para um caminho ou posição (ângulo `iso`, `top` ou `front`; ou `from` = posição exata da câmera + `fov`, para reproduzir o ponto de vista de uma imagem), captura e devolve a **imagem** só da viewport; `screen`: captura **como está agora**, sem mexer na câmera; `map`: planta vista de cima em texto (materiais e alturas, por raycasts); `focus`: só aponta a câmera para mostrar algo ao usuário |
 
 A captura de tela é **opcional e desligada por padrão**: só funciona depois que você liga **Capturas de tela pela
 IA** no painel do plugin. Antes de capturar, o servidor **traz o Roblox Studio para a frente** (senão o print sairia do
 terminal que está por cima) e, no **Windows, captura só a janela do Studio** (se não achar a janela, cai para a tela
 principal); no macOS captura a tela principal depois de ativar o Studio. O Studio não pode estar minimizado. A câmera
-volta à posição anterior depois do `screenshot`. Usa PowerShell no Windows, `screencapture`/`sips` + `osascript` no
+volta à posição anterior depois do `screenshot`.
+
+**Só a área do jogo:** por um instante o plugin desenha quatro quadradinhos magenta nos cantos da viewport; o servidor
+os acha no print e recorta só a cena 3D (sem Explorer, Properties, Output e barras) — vale para o Windows, o macOS e o
+Linux, e para os prints do Play. Se não achar os marcadores (plugin antigo, viewport coberta), devolve a imagem inteira
+e avisa. **Conferência:** todo print avisa quando saiu quase preto, de uma cor só (tela de carregamento) ou igual ao
+anterior (nada mudou); no Play, um print preto é refeito uma vez depois de 1 s. Usa PowerShell no Windows, `screencapture`/`sips` + `osascript` no
 macOS e `import` (ImageMagick) ou `gnome-screenshot` no Linux; a imagem é reduzida para no máximo 1280 px e salva em
 `.roblox-ai/screenshots/` (os 60 mais novos). O modo `map` não precisa de permissão.
 
@@ -579,8 +596,20 @@ As verificações são corpos de função Luau que recebem `ctx`:
 
 | Lado | `ctx` |
 | --- | --- |
-| Servidor | `player`, `players`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)`, `mark(nome)`, `timeLeft()`, `errorCount()`, `equip(nome?)`, `prompt(alvo)`, `act(op, dados?)`, `report(chave, valor)` |
-| Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log`, `prompt(alvo)`, `activate()`, `jump()`, `camera(posição, olharPara)` |
+| Servidor | `player`, `players`, `character`, `humanoid`, `check(nome, condição, detalhe?)`, `find(caminho)`, `teleport(alvo)`, `moveTo(alvo, timeout?)`, `touch(alvo)`, `wait(s)`, `log(...)`, `mark(nome)`, `shot(nome)`, `timeLeft()`, `errorCount()`, `equip(nome?)`, `prompt(alvo)`, `act(op, dados?)`, `uiReport()`, `perf()`, `report(chave, valor)` |
+| Cliente | `player`, `character`, `gui`, `findGui(nome)`, `invoke(caminho, ...)`, `fire(caminho, ...)`, `check`, `find`, `wait`, `log`, `prompt(alvo)`, `activate()`, `jump()`, `camera(posição, olharPara)`, `uiReport()` |
+
+**Interface (`checkUi: true` ou `ctx.uiReport()`):** confere o que o jogador vê — texto que não cabe (`TextFits`),
+elemento fora da tela ou cortado pelo pai, botões sobrepostos, texto com menos de 12 px e botões com menos de 32 px.
+Com `checkUi`, cada problema vira uma verificação que falha.
+
+**Desempenho (sempre):** o relatório traz FPS do cliente (mínimo/média/máximo), Heartbeat e memória do servidor,
+instâncias e peças soltas no Workspace, e avisa FPS abaixo de 30 por 3 s ou mais, memória subindo 100 MB+, +2.000
+instâncias durante o teste e mais de 150 peças soltas.
+
+**Testes salvos (regressão):** `save: "loja"` guarda os parâmetros do teste em `.roblox-ai/tests/loja.json`;
+`scenario: "loja"` roda de novo; `scenario: "all"` roda todos (até 10) e devolve a tabela passou/falhou com os detalhes
+só das falhas. O testador e o `/melhorar-design` rodam `all` antes de dar algo por pronto.
 
 Com `players` de 2 a 8, o teste usa `ExecuteMultiplayerTestAsync` (servidor local com vários clientes): o
 servidor espera todos entrarem, `ctx.players` lista os jogadores e as verificações de cliente rodam em cada
@@ -611,7 +640,9 @@ instância injetada em vez de `GetTestArgs`, que tem relatos de devolver `nil`.
 | `jump`, `use`, `equip` | `use 3` | Pula, usa a Tool (equipa uma se precisar) |
 | `prompt`, `touch`, `teleport` | `prompt Vendedor` | Aperta o ProximityPrompt (anda até ele), toca uma peça, teletransporta |
 | `wait`, `around`, `state` | `around 120` | Espera, lista o que há por perto (distância e lado), mostra o estado |
-| `shot` | `shot` | Tira um print da janela do Studio naquele ponto |
+| `ui` | `ui` | Confere a interface na tela (texto cortado, fora da tela, botões sobrepostos ou pequenos) |
+| `perf` | `perf` | FPS do cliente, servidor e memória até agora |
+| `shot` | `shot` | Tira um print só da área do jogo naquele ponto (3+ prints numa chamada vêm também numa folha numerada) |
 
 Exemplo: `start`; `do ["look Loja","walk Loja","prompt Loja","wait 1","shot"]`; `do ["turn 90","move forward 3","shot"]`; `stop`.
 
@@ -704,7 +735,7 @@ O comando **`/mapa [rapido|avancado|cidade|interior|terreno] <descrição>`** se
 calçadas → construções → áreas públicas → vegetação → iluminação → decoração → revisão com prints. Exemplo: `/mapa cidade Uma cidade moderna para roleplay, com ruas
 largas, prédios comerciais, casas, praça central, árvores, postes e calçadas`.
 
-**Limites:** tudo é feito de peças (sem malhas nem texturas próprias); a cidade é uma grade planejada, não orgânica; uma cidade de 240x240 tem cerca de 2.500 a 4.000 peças
+**Limites:** tudo é feito de peças (sem malhas nem texturas próprias); a cidade é uma grade planejada, não orgânica; uma cidade de 240x240 tem cerca de 2.400 a 4.000 peças
 (use `density: "baixa"` para celular). **Não testado em um Studio real nesta versão:** a aparência e as proporções, o rio escavado no terreno, a escala por `ScaleTo` e o desempenho.
 A geometria é conferida por testes automáticos (lotes fora das ruas, sem sobreposição, móveis dentro do cômodo e longe da porta).
 
@@ -744,9 +775,12 @@ Além das verificações em Luau, o Claude consegue **ver o jogo rodando** e **t
 
 | Quero… | Como | O que volta |
 | --- | --- | --- |
-| Prints do jogo durante o teste | `studio_run_playtest` com `screenshots: [10, 15, 20]` (segundos desde o envio; o Play leva ~6–12 s para abrir) | até 6 imagens do que o jogador vê, salvas em `.roblox-ai/screenshots/` |
-| Teste automático | `studio_run_playtest` com `explore: true` (duração padrão 45 s) | relatório do que foi visitado e do que mudou + 5 prints |
-| Ver a minha tela agora | `studio_view` com `mode: "screen"` | imagem da janela do Studio como está |
+| Print na hora certa | `ctx.shot("loja aberta")` nas `serverChecks` (ou `shotOnMark: true`: um print a cada `ctx.mark`) | até 6 imagens do que o jogador vê, com o nome dado, salvas em `.roblox-ai/screenshots/` |
+| Prints por tempo (reserva) | `studio_run_playtest` com `screenshots: [10, 15, 20]` (segundos desde o envio; o Play leva ~6–12 s para abrir) | as mesmas imagens, cruzadas com a linha do tempo |
+| Teste automático | `studio_run_playtest` com `explore: true` (duração padrão 45 s) | relatório do que foi visitado e do que mudou + um print de cada alvo |
+| Ver a minha tela agora | `studio_view` com `mode: "screen"` | imagem da viewport do Studio como está |
+
+Com 3 prints ou mais, a primeira imagem é uma **folha de contato** com todos numerados na ordem.
 
 **Teste automático (`explore`):** o jogador nasce, e o teste procura peças com as tags dos kits (`Checkpoint`,
 `ObjetivoMissao`, `PontoDeVenda`, `Coletavel`, `Recurso`, `OvoPet`, `NPCDialogo`, `SpawnRoubo`, `Inimigo`) e todo
@@ -759,14 +793,14 @@ Exploração: chegou a 4/5 alvos
 - Checkpoint1 (toque): chegou · placar Estágio 0→1
 - PontoDeVenda (toque): chegou
 - Ovo (prompt): chegou · ação sem efeito · o prompt não disparou (fora de alcance, desabilitado…)
-Prints (a hora do print é cruzada com a linha do tempo do teste):
-- print 1 · ≈ 4 s do Play · indo até Checkpoint1 (toque) — .roblox-ai/screenshots/playtest-1-….png
+Prints (📷 = pedido pelo jogo; os outros são cruzados com a linha do tempo do teste):
+- print 1 · ≈ 9 s do Play · 📷 Checkpoint1 — .roblox-ai/screenshots/playtest-1-….png
 ```
 
-**Como o print combina com o teste:** o Studio só devolve o resultado no fim do teste, então não há como o plugin
-avisar "o Play começou". Em vez de adivinhar atrasos, o teste grava a hora de cada passo e o servidor grava a hora de
-cada print; no fim os dois são cruzados ("print 2 ≈ 14 s do Play, perto de PontoDeVenda"). Se um print saiu antes do
-jogo abrir, o relatório diz.
+**Como o print combina com o teste:** o próprio jogo pede o print pela ponte local (`ctx.shot`, o explore em cada alvo)
+e espera ele sair, então a imagem mostra exatamente aquele momento. Os prints por tempo (`screenshots`) continuam como
+reserva: o teste grava a hora de cada passo e o servidor a hora de cada print, e no fim os dois são cruzados ("print 2
+≈ 14 s do Play, perto de PontoDeVenda"). Se um print saiu antes do jogo abrir, o relatório diz.
 
 **Ações do jogador nas suas verificações (experimental):** servidor — `ctx.mark(nome)`, `ctx.timeLeft()`,
 `ctx.equip(nomeDaTool?)`, `ctx.prompt(alvo)` (segura o ProximityPrompt e confirma pelo `Triggered`),
@@ -809,14 +843,14 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 
 | Kit | O que instala | Requer |
 | --- | --- | --- |
-| `dados` | Salvamento dos jogadores (DataStore com tentativas, autosave, `BindToClose`) e API `PlayerData` | — |
+| `dados` | Salvamento dos jogadores (DataStore com tentativas, autosave, `BindToClose`, bloqueio de sessão entre servidores) e API `PlayerData` | — |
 | `moedas` | Moeda salva, API `Currency` (`Add`/`Spend`) e placar (leaderstats) | dados |
 | `checkpoints` | Checkpoints por tag + atributo `Ordem`, renascimento no último alcançado | dados |
-| `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim | — |
+| `rodadas` | Intervalo → rodada na arena → fim, estado em atributos, HUD e eventos de início/fim; com 2+ jogadores acaba quando sobra um (`LAST_STANDING`) | — |
 | `loja` | Catálogo compartilhado e compra validada no servidor (RemoteFunction), itens salvos e entregues | moedas |
 | `combate` | Ataque corpo a corpo validado no servidor (alcance, direção, intervalo, dano por arma), inimigos que perseguem e golpeiam, reaparecimento, números de dano, evento `Abate` e moedas por abate | — (usa `moedas` se houver) |
-| `inventario` | Itens empilháveis salvos (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor e janela padrão (tecla I) | dados |
-| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas (moedas, XP, itens), rastreador e avisos | dados (integra `combate`, `inventario`, `moedas`, `niveis` se houver) |
+| `inventario` | Itens empilháveis salvos (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor, janela padrão (tecla I) e `Inventory.CanAdd` (cabem todos?) | dados |
+| `missoes` | Objetivos ir/coletar/derrotar/evento, pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas (moedas, XP, itens — a missão espera espaço no inventário em vez de perder o item), rastreador e avisos | dados (integra `combate`, `inventario`, `moedas`, `niveis` se houver) |
 | `niveis` | XP salvo com curva configurável, vida extra por nível, placar, barra de XP e aviso de subida; XP por abate e por missão | dados (integra `combate`) |
 | `habilidades` | Habilidades em Q/E/R e botões de toque com recarga validada no servidor (investida, golpe em área, cura), nível mínimo | — (integra `combate`, `niveis` se houver) |
 | `dialogos` | Árvores de diálogo em NPCs (ProximityPrompt) com escolhas validadas no servidor; podem iniciar missões ou dar itens/moedas uma vez por jogador | dados (integra `missoes`, `inventario`, `moedas`) |
@@ -825,10 +859,10 @@ conexões), instalados com uma chamada em vez de reescritos pela IA a cada jogo:
 | `renascimento` | Renascer zera moedas (e melhorias/mochila, por opção) por um multiplicador permanente de moedas | moedas (integra `melhorias`, `mochila`) |
 | `mochila` | Recursos com capacidade (melhorável) e pontos de venda que trocam tudo por moedas; HUD de carga | moedas (integra `melhorias`) |
 | `pets` | Ovos no mapa com chances por raridade; pets salvos seguem o jogador e multiplicam moedas; janela (tecla P) | moedas |
-| `coleta` | **"Corte/minere/quebre um…"**: objetos com vida golpeados com ferramenta (Machado incluso), barra de vida, recompensa e reaparecimento | — (integra `mochila`, `melhorias`, `moedas`) |
+| `coleta` | **"Corte/minere/quebre um…"**: objetos com vida golpeados com ferramenta (Machado incluso), barra de vida, recompensa dividida pelo dano de cada jogador (`SHARE_REWARD`) e reaparecimento | — (integra `mochila`, `melhorias`, `moedas`) |
 | `limpeza` | **"Limpe um…"**: manchas que somem com o esfregão (incluso), moedas proporcionais, regeneração, zonas que liberam a próxima com barreiras | — (integra `dados`, `moedas`, `melhorias`) |
 | `efeitos` | **Efeitos em jogo**: `Efeitos.Tocar/Anexar/Raio/Anel/Numero`, auras e trilhas por atributo do jogador, clima que segue a câmera, efeitos de tela (flash, vinheta, tremor, desfoque, transição) e de interface (confete, brilho, aviso), animação por tag e ligação automática com os outros kits (abate, nível, coleta, compra, missão...) | — |
-| `roubo` | **"Roube um…"**: base por jogador com vagas, loja de itens que rendem moedas/s, roubo com entrega, devolução e tranca da base | moedas |
+| `roubo` | **"Roube um…"**: base por jogador com vagas, loja de itens que rendem moedas/s, roubo com entrega (conferida no servidor), devolução e tranca da base; o item roubado só sai dos dados do dono na entrega, e se o dono sai o roubo é cancelado | moedas |
 
 Os multiplicadores são do kit `moedas`: `Currency.AddBoosted(jogador, base)` aplica todos os registrados
 (`renascimento`, `pets`, e os que o jogo criar com `Currency.RegisterMultiplier`), então toda recompensa dos
@@ -908,7 +942,8 @@ Se você usa um plano com limite de uso, o consumo sobe: use `/melhorar-design`,
 | O print sai do terminal / de outra janela | Deixe o Studio aberto e **não minimizado**: o servidor o traz para a frente antes de capturar. Se ainda sair errado, atualize o plugin (`npm.cmd run install-plugin`) |
 | `studio_play start` diz *"não consegui entrar no jogo"* | Atualize o plugin (`npm.cmd run install-plugin`) e reconecte; confirme que o Studio permitiu requisições a `127.0.0.1`; sem `StudioTestService`/Play travado use `studio_run_playtest` com `explore` |
 | Durante o `studio_play` os outros comandos dizem *"sessão de jogo"* | É esperado: o Studio está dentro do Play. Encerre com `studio_play stop` (ou clique em Stop no Studio) |
-| O print mostra o jogo ainda carregando | O Play leva 6–12 s para abrir: peça `screenshots` mais tarde (ex.: `[12, 18]`); o relatório diz "antes do jogo abrir" quando isso acontece |
+| O print mostra o jogo ainda carregando | Use `ctx.shot("nome")` nas verificações (o print sai na hora certa); com `screenshots`, peça mais tarde (ex.: `[12, 18]`). O relatório avisa print preto ou de uma cor só |
+| O print vem com a janela inteira e o aviso "não recortei a viewport" | Atualize o plugin (`npm.cmd run install-plugin`); confira que nada cobre os cantos da viewport (janelas flutuantes) |
 | `explore` diz "o prompt não disparou" / "ação sem efeito" | Ações de jogador são experimentais: o prompt pode estar fora de alcance, desabilitado ou bloqueado por uma regra do jogo; confira o print e o Output |
 | Chat sem resposta | O Claude Code foi aberto com `npm.cmd run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio))? O terminal está aberto? Em Team/Enterprise, um admin precisa ativar channels |
 | Chat diz "plugin antigo" ou "servidor não tem o chat" | Rode `npm.cmd run build` e `npm.cmd run install-plugin` e reconecte |
@@ -924,13 +959,20 @@ npm run typecheck    # verificação de tipos (código e testes)
 npm test             # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes, versões)
 npm run smoke        # inicia o servidor compilado via stdio e confere as ferramentas
 npm run token-report # custo fixo em tokens (definições + instruções) e as maiores ferramentas
-npm run lint:luau    # sintaxe e formatação do plugin Luau (StyLua)
-npm run format:luau  # formata o plugin
+npm run lint:luau    # sintaxe e formatação do Luau (plugin, kits, harness, testes) com o StyLua
+npm run format:luau  # formata o Luau
+npm run luau:setup   # baixa e compila o Luau oficial (git, cmake e C++); depois o npm test EXECUTA os kits
 ```
 
+**Testes que executam os kits.** `test/luau.test.ts` roda o código real dos kits (salvamento e bloqueio de sessão do
+`dados`, `moedas`, `niveis`, `inventario`) com o Luau oficial, sobre um mock do Roblox em `test/luau/roblox.luau`
+(serviços, eventos, `task` num relógio virtual, DataStore em memória com latência e falhas). Sem o binário (`npm run
+luau:setup`, ou `LUAU_BIN=<caminho>`), esse teste é pulado; no CI ele é obrigatório. O mock cobre só lógica de servidor:
+interface, física e replicação continuam precisando do Studio.
+
 O CI (GitHub Actions, `.github/workflows/ci.yml`) roda tipos, build, testes e smoke em Node 22 e 24 a cada
-push na `main` e em pull requests, checa sintaxe e formatação do plugin Luau e confere que o servidor
-compilado roda em Node 20. Para desenvolver é
+push na `main` e em pull requests, checa sintaxe e formatação do Luau, executa os kits com o Luau oficial e confere
+que o servidor compilado roda em Node 20. Para desenvolver é
 preciso Node 22.12+ (exigência do vitest); para apenas usar o servidor, Node 20+.
 
 Estrutura:
@@ -948,6 +990,8 @@ src/prefabs.ts           objetos procedurais (studio_prefab)
 src/presets/             presets de iluminação
 src/templates.ts         templates por gênero
 src/screenshot.ts        captura de tela por sistema operacional
+src/shotCheck.ts         recorte da viewport pelos marcadores e conferência do print (preto, igual ao anterior)
+src/scenarios.ts         testes salvos do studio_run_playtest (.roblox-ai/tests)
 src/project/store.ts     memória persistente
 src/prompts.ts           prompts novo_jogo / continuar_jogo
 plugin/                  plugin do Roblox Studio (Luau, arquivo único)
@@ -963,10 +1007,16 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 - `studio_run_luau` executa código arbitrário no Studio com permissões de plugin. Revise as ações do
   agente e mantenha o lugar versionado/salvo.
 - Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão); no Windows capturam só a janela
-  do Studio e ficam em `.roblox-ai/screenshots/` (apague quando quiser).
+  do Studio, são recortadas na viewport quando os marcadores aparecem e ficam em `.roblox-ai/screenshots/` (apague
+  quando quiser).
+- Imagens anexadas pelo chat só são aceitas se forem PNG ou JPEG de verdade (pelo conteúdo), até 8 MB, e ficam em
+  `.roblox-ai/references/`.
 - Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).
 - O chat só aceita mensagens da sessão do Studio conectada (identificador aleatório), com limite de tamanho e
   de frequência; um pedido de permissão só é liberado com um identificador que o próprio Claude Code emitiu.
+- A ponte não autentica quem conecta: qualquer programa do seu computador pode abrir uma sessão em `127.0.0.1`
+  (o plugin não tem onde guardar um segredo). Risco aceito por ser só local; quando uma conexão substitui outra que
+  ainda estava ativa, o `studio_status` avisa.
 
 ## Próximos passos (roadmap)
 

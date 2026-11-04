@@ -101,6 +101,108 @@ local function addCheck(source: string, name: any, passed: boolean, detail: any)
 	})
 end
 
+-- Desempenho durante o jogo: quadros por segundo do cliente (enviados pelo Reporter), Heartbeat e memória do
+-- servidor a cada 1 s, instâncias e peças soltas no Workspace a cada 5 s.
+local perf = {
+	clientFps = {},
+	clientMem = {},
+	serverHz = {},
+	serverMem = {},
+	instances = {},
+	unanchored = {},
+}
+local MAX_PERF_SAMPLES = 400
+
+local function pushSample(list: { number }, value: any)
+	if type(value) == "number" and value == value and #list < MAX_PERF_SAMPLES then
+		table.insert(list, value)
+	end
+end
+
+local function addClientPerf(payload: any)
+	if type(payload.fps) == "table" then
+		for _, value in payload.fps do
+			pushSample(perf.clientFps, value)
+		end
+	end
+	pushSample(perf.clientMem, payload.mem)
+end
+
+local function countWorld(): (number, number)
+	local total, loose = 0, 0
+	for _, descendant in workspace:GetDescendants() do
+		total += 1
+		if descendant:IsA("BasePart") and not descendant.Anchored then
+			-- Personagens não contam como "peças soltas".
+			local model = descendant:FindFirstAncestorOfClass("Model")
+			if not (model and model:FindFirstChildOfClass("Humanoid")) then
+				loose += 1
+			end
+		end
+	end
+	return total, loose
+end
+
+task.spawn(function()
+	local Stats = game:GetService("Stats")
+	local beats = 0
+	RunService.Heartbeat:Connect(function()
+		beats += 1
+	end)
+	local seconds = 0
+	while true do
+		task.wait(1)
+		pushSample(perf.serverHz, beats)
+		beats = 0
+		local okMemory, memory = pcall(Stats.GetTotalMemoryUsageMb, Stats)
+		if okMemory then
+			pushSample(perf.serverMem, memory)
+		end
+		if seconds % 5 == 0 then
+			local total, loose = countWorld()
+			pushSample(perf.instances, total)
+			pushSample(perf.unanchored, loose)
+		end
+		seconds += 1
+	end
+end)
+
+-- Resumo de cada série: mínimo, média, máximo, primeiro e último valor; segundos com FPS do cliente abaixo de 30.
+local function summarize(list: { number }): any
+	if #list == 0 then
+		return nil
+	end
+	local low, high, sum = math.huge, -math.huge, 0
+	for _, value in list do
+		low = math.min(low, value)
+		high = math.max(high, value)
+		sum += value
+	end
+	local function r(n: number): number
+		return math.floor(n * 10 + 0.5) / 10
+	end
+	return { min = r(low), avg = r(sum / #list), max = r(high), first = r(list[1]), last = r(list[#list]), n = #list }
+end
+
+local function perfSummary(): any
+	-- O primeiro segundo do cliente é o carregamento: não conta para "FPS baixo".
+	local lowSeconds = 0
+	for i, value in perf.clientFps do
+		if i > 1 and value < 30 then
+			lowSeconds += 1
+		end
+	end
+	return {
+		clientFps = summarize(perf.clientFps),
+		clientMem = summarize(perf.clientMem),
+		serverHz = summarize(perf.serverHz),
+		serverMem = summarize(perf.serverMem),
+		instances = summarize(perf.instances),
+		unanchored = summarize(perf.unanchored),
+		lowFpsSeconds = lowSeconds,
+	}
+end
+
 LogService.MessageOut:Connect(function(message, messageType)
 	addOutput("server", MESSAGE_TYPES[messageType] or "output", message)
 end)
@@ -131,6 +233,8 @@ report.OnServerEvent:Connect(function(_player, kind, payload)
 		end
 	elseif kind == "checksDone" then
 		clientChecksDone += 1
+	elseif kind == "perf" then
+		addClientPerf(payload)
 	end
 end)
 
@@ -156,6 +260,7 @@ local function finish()
 		startedWall = startedWall,
 		timeline = timeline,
 		explore = extra.explore,
+		perf = perfSummary(),
 		durationSeconds = elapsed(),
 		players = #Players:GetPlayers(),
 		errorCount = #errors,
@@ -287,10 +392,57 @@ function ctx.touch(target: any)
 	task.wait(0.5)
 end
 
--- Marca um momento do teste (aparece na "linha do tempo" e é cruzado com os prints).
-function ctx.mark(label: any)
+-- Canal HTTP com a ponte do servidor MCP (studio_play e prints pedidos pelo jogo). Só existe com args.token.
+local bridgeBase = ("http://127.0.0.1:%d/play"):format(tonumber(args.port) or 44877)
+local bridgeQuery = "?token=" .. HttpService:UrlEncode(tostring(args.token))
+local function bridgeRequest(method: string, route: string, body: any?): (boolean, any)
+	return pcall(function()
+		return HttpService:RequestAsync({
+			Url = bridgeBase .. route .. bridgeQuery,
+			Method = method,
+			Headers = { ["Content-Type"] = "application/json" },
+			Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
+		})
+	end)
+end
+local shotChannel = false -- a ponte respondeu ao olá: ctx.shot funciona
+
+local function addMark(label: string)
 	if #timeline < MAX_MARKS then
-		table.insert(timeline, { t = elapsed(), wall = DateTime.now().UnixTimestampMillis, label = tostring(label) })
+		table.insert(timeline, { t = elapsed(), wall = DateTime.now().UnixTimestampMillis, label = label })
+	end
+end
+
+-- Pede um print AGORA ao servidor MCP (a resposta só volta depois da captura). Devolve (tirou, detalhe).
+function ctx.shot(label: any): (boolean, string?)
+	local name = if label ~= nil then tostring(label) else "print"
+	addMark("📷 " .. name)
+	if not shotChannel then
+		return false, "prints pelo jogo indisponíveis (sem permissão de captura ou sem conexão com a ponte)"
+	end
+	local ok, response = bridgeRequest("POST", "/shot", { label = name })
+	if not ok then
+		return false, tostring(response)
+	end
+	local okDecode, body = pcall(HttpService.JSONDecode, HttpService, response.Body)
+	if not okDecode or type(body) ~= "table" then
+		return false, ("resposta inválida da ponte (HTTP %d)"):format(response.StatusCode)
+	end
+	if body.ok ~= true then
+		return false, tostring(body.error)
+	end
+	return true, ("print %s"):format(tostring(body.index))
+end
+function ctx.shotsEnabled(): boolean
+	return shotChannel
+end
+
+-- Marca um momento do teste (aparece na "linha do tempo" e é cruzado com os prints). Com shotOnMark, tira um print.
+function ctx.mark(label: any)
+	if args.shotOnMark == true and shotChannel then
+		ctx.shot(label)
+	else
+		addMark(tostring(label))
 	end
 end
 function ctx.timeLeft(): number
@@ -801,6 +953,44 @@ ops.state = function(_)
 	return true, nil
 end
 
+ops.ui = function(_)
+	local ok, result = ctx.act("ui", nil, 8)
+	if not ok or type(result) ~= "table" then
+		return false, "não consegui ler a interface: " .. tostring(result)
+	end
+	local issues = result.issues or {}
+	if #issues == 0 then
+		return true, ("%d elemento(s) visível(is), sem problemas"):format(result.elements or 0)
+	end
+	local lines = { ("%d problema(s) em %d elemento(s) visível(is):"):format(#issues, result.elements or 0) }
+	for i = 1, math.min(#issues, 15) do
+		table.insert(lines, ("  - %s: %s"):format(tostring(issues[i].path), tostring(issues[i].reason)))
+	end
+	return false, table.concat(lines, "\n")
+end
+
+ops.perf = function(_)
+	local summary = perfSummary()
+	local fps, hz, mem = summary.clientFps, summary.serverHz, summary.serverMem
+	local bits = {}
+	if fps then
+		table.insert(bits, ("FPS do cliente %s/%s/%s (mín/média/máx)"):format(fps.min, fps.avg, fps.max))
+	end
+	if summary.lowFpsSeconds > 0 then
+		table.insert(bits, ("%d s abaixo de 30 FPS"):format(summary.lowFpsSeconds))
+	end
+	if hz then
+		table.insert(bits, ("servidor %s Hz em média"):format(hz.avg))
+	end
+	if mem then
+		table.insert(bits, ("memória do servidor %s→%s MB"):format(mem.first, mem.last))
+	end
+	if summary.unanchored then
+		table.insert(bits, ("%s peça(s) solta(s)"):format(summary.unanchored.last))
+	end
+	return true, if #bits > 0 then table.concat(bits, " · ") else "ainda sem amostras (espere 2 s)"
+end
+
 local function runStep(step: any): (boolean, string?)
 	local op = ops[tostring(step.op)]
 	if not op then
@@ -826,6 +1016,18 @@ end
 function ctx.move(direction: string, seconds: number?): (boolean, string?)
 	return runStep({ op = "move", dir = direction, seconds = seconds or 1 })
 end
+-- Problemas da interface que o jogador está vendo agora: { elements, issues = { { path, reason } } }, ou nil e o motivo.
+function ctx.uiReport(): (any, any)
+	local ok, result = ctx.act("ui", nil, 8)
+	if ok and type(result) == "table" then
+		return result, nil
+	end
+	return nil, result
+end
+-- Resumo do desempenho até agora (FPS do cliente, Heartbeat e memória do servidor, instâncias, peças soltas).
+function ctx.perf(): any
+	return perfSummary()
+end
 
 local function doSteps(steps: any): any
 	local results = {}
@@ -841,18 +1043,7 @@ end
 
 -- Sessão interativa: o jogo fica conectado à ponte do servidor MCP (HttpService) e executa os passos que a IA manda.
 local function interactiveLoop()
-	local base = ("http://127.0.0.1:%d/play"):format(tonumber(args.port) or 44877)
-	local query = "?token=" .. HttpService:UrlEncode(tostring(args.token))
-	local function request(method: string, route: string, body: any?): (boolean, any)
-		return pcall(function()
-			return HttpService:RequestAsync({
-				Url = base .. route .. query,
-				Method = method,
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
-			})
-		end)
-	end
+	local request = bridgeRequest
 
 	local connected, lastError = false, "sem resposta"
 	for _ = 1, 6 do
@@ -876,7 +1067,8 @@ local function interactiveLoop()
 		return
 	end
 
-	ctx.mark("sessão interativa conectada")
+	shotChannel = false -- no studio_play os prints são pedidos pela IA (passo shot)
+	addMark("sessão interativa conectada")
 	lastSnapshot = snapshotPlayer()
 	local idleLimit = tonumber(args.idleSeconds) or 300
 	local lastCommandAt = os.clock()
@@ -955,21 +1147,62 @@ if args.interactive then
 	return
 end
 
+-- Prints pedidos pelo jogo (ctx.shot): avisa a ponte que o teste começou. Sem resposta, o teste segue sem eles.
+if type(args.token) == "string" then
+	for attempt = 1, 3 do
+		local ok, response = bridgeRequest("POST", "/hello", {})
+		if ok and response.Success then
+			shotChannel = true
+			break
+		end
+		if attempt == 3 then
+			table.insert(
+				notes,
+				"prints pelo jogo indisponíveis: o teste não conseguiu falar com a ponte ("
+					.. tostring(if ok then ("HTTP %d"):format(response.StatusCode) else response)
+					.. ")"
+			)
+		else
+			task.wait(1)
+		end
+	end
+end
+
 local serverChecks = script.Parent:FindFirstChild("Checks")
 if serverChecks then
 	runModule("verificações do servidor", serverChecks)
 end
 local explorer = if args.explore then script.Parent:FindFirstChild("Explore") else nil
 if explorer then
-	ctx.mark("início da exploração")
+	addMark("início da exploração")
 	runModule("exploração automática", explorer)
-	ctx.mark("fim da exploração")
+	addMark("fim da exploração")
 end
 
 -- Observa o jogo pelo tempo restante.
 local remaining = (args.durationSeconds or 10) - elapsed()
 if remaining > 0 then
 	task.wait(remaining)
+end
+
+-- Interface conferida no fim (checkUi): cada problema vira uma verificação que falha.
+if args.checkUi == true then
+	local result, problem = ctx.uiReport()
+	if not result then
+		addCheck("client", "interface: não consegui ler a interface", false, problem)
+	elseif #(result.issues or {}) == 0 then
+		addCheck(
+			"client",
+			("interface: %d elemento(s) visível(is), sem problemas"):format(result.elements or 0),
+			true,
+			nil
+		)
+	else
+		for i = 1, math.min(#result.issues, 15) do
+			local issue = result.issues[i]
+			addCheck("client", "interface: " .. tostring(issue.path), false, issue.reason)
+		end
+	end
 end
 
 if

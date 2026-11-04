@@ -9,6 +9,7 @@ import {
   type ChatHandler,
   type ChatInbound,
   type PollConflictReason,
+  type SelectionItem,
   type StudioSession,
 } from "./protocol.js";
 
@@ -35,7 +36,17 @@ interface Pending {
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
   delivered: boolean;
+  /** Quando entrou na fila (ms): limita a espera total enquanto o plugin está ocupado com outros comandos. */
+  queuedAt: number;
+  /** Tempo de execução: o relógio recomeça quando o plugin recebe o comando. */
+  timeoutMs: number;
+  onTimeout: () => void;
 }
+
+/** Quanto tempo um comando pode esperar na fila enquanto o plugin executa outros (ex.: um playtest longo). */
+const MAX_QUEUE_WAIT_MS = 10 * 60_000;
+/** Por quanto tempo lembrar de comandos que expiraram, para aceitar o resultado que chegar atrasado. */
+const LATE_RESULT_MEMORY_MS = 15 * 60_000;
 
 interface PollWaiter {
   res: ServerResponse;
@@ -72,6 +83,8 @@ export class StudioBridge {
   private waiters: PollWaiter[] = [];
   private _session: StudioSession | null = null;
   private lastSeen = 0;
+  /** Comandos que expiraram depois de entregues: id -> tipo e hora em que expiraram. */
+  private expired = new Map<string, { type: string; at: number }>();
   /** Erro ao iniciar (ex.: porta em uso), exposto às ferramentas. */
   startError: string | null = null;
   /** Quem recebe as mensagens do painel de chat (definido pelo ChatChannel). */
@@ -171,7 +184,7 @@ export class StudioBridge {
   call<T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     if (this.startError) return Promise.reject(new BridgeError(this.startError));
     // Durante uma sessão de jogo (studio_play) o plugin está ocupado dentro do run_playtest: um comando novo ficaria preso.
-    if (this.play.active && type !== "run_playtest") {
+    if (this.play.active && !(type === "run_playtest" && this.play.matches(params.token))) {
       return Promise.reject(
         new BridgeError("O Studio está dentro de uma sessão de jogo (studio_play): encerre com studio_play stop para voltar a editar."),
       );
@@ -185,33 +198,51 @@ export class StudioBridge {
     }
     const command: BridgeCommand = { id: randomUUID(), type, params };
     const timeout = timeoutMs ?? this.defaultCallTimeoutMs;
+    const seconds = Math.round(timeout / 1000);
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const expire = () => {
         const p = this.pending.get(command.id);
         if (!p) return;
+        const busy = [...this.pending.values()].some((other) => other !== p && other.delivered);
+        // O plugin executa um comando por vez: enquanto ele está ocupado (e vivo), quem está na fila continua esperando.
+        if (!p.delivered && busy && this.isConnected() && Date.now() - p.queuedAt < MAX_QUEUE_WAIT_MS) {
+          p.timer = setTimeout(expire, Math.min(timeout, 5_000));
+          return;
+        }
         this.pending.delete(command.id);
         this.queue = this.queue.filter((c) => c.id !== command.id);
-        const seconds = Math.round(timeout / 1000);
         let message: string;
         if (p.delivered) {
-          message = `O Studio não respondeu ao comando "${type}" em ${seconds}s.`;
-        } else if ([...this.pending.values()].some((other) => other.delivered)) {
-          message = `O comando "${type}" esperou ${seconds}s na fila: o plugin estava ocupado com outros comandos. Tente de novo ou use um timeout maior.`;
+          this.rememberExpired(command.id, type);
+          message =
+            `O Studio não respondeu ao comando "${type}" em ${seconds}s. Ele ainda pode estar executando e ` +
+            "a mudança pode ser aplicada mesmo assim: confira o estado (studio_get_tree, studio_get_output) antes de repetir.";
+        } else if (busy) {
+          message = `O comando "${type}" esperou demais na fila: o plugin está ocupado há mais de ${Math.round(MAX_QUEUE_WAIT_MS / 60_000)} min. Se o Studio travou num Play, clique em Stop.`;
         } else {
           message = `O comando "${type}" não foi buscado pelo plugin em ${seconds}s (plugin desconectado?).`;
         }
         reject(new BridgeError(message));
-      }, timeout);
+      };
       this.pending.set(command.id, {
         command,
         resolve: resolve as (d: unknown) => void,
         reject,
-        timer,
+        timer: setTimeout(expire, timeout),
         delivered: false,
+        queuedAt: Date.now(),
+        timeoutMs: timeout,
+        onTimeout: expire,
       });
       this.queue.push(command);
       this.flush();
     });
+  }
+
+  private rememberExpired(id: string, type: string): void {
+    const now = Date.now();
+    for (const [key, value] of this.expired) if (now - value.at > LATE_RESULT_MEMORY_MS) this.expired.delete(key);
+    this.expired.set(id, { type, at: now });
   }
 
   /** Entrega comandos da fila aos polls em espera. */
@@ -230,7 +261,11 @@ export class StudioBridge {
    */
   private deliver(res: ServerResponse, command: BridgeCommand): void {
     const p = this.pending.get(command.id);
-    if (p) p.delivered = true;
+    if (p) {
+      p.delivered = true;
+      clearTimeout(p.timer);
+      p.timer = setTimeout(p.onTimeout, p.timeoutMs);
+    }
     res.once("close", () => {
       if (res.writableFinished) return;
       const still = this.pending.get(command.id);
@@ -284,6 +319,7 @@ export class StudioBridge {
         }
         const b = body as Record<string, unknown>;
         const previous = this._session;
+        const previousAlive = previous !== null && this.isConnected();
         this._session = {
           sessionId: randomUUID(),
           placeName: typeof b.placeName === "string" ? b.placeName : undefined,
@@ -292,6 +328,7 @@ export class StudioBridge {
           pluginVersion: typeof b.pluginVersion === "string" ? b.pluginVersion : undefined,
           protocolVersion: typeof b.protocolVersion === "number" ? b.protocolVersion : undefined,
           connectedAt: new Date().toISOString(),
+          ...(previousAlive ? { replacedPrevious: true } : {}),
         };
         this.lastSeen = Date.now();
         // Polls abertos de uma sessão anterior (outra janela do Studio) são encerrados.
@@ -350,7 +387,8 @@ export class StudioBridge {
         if (!this._session) return this.conflict(res, "no_session");
         if (sessionId !== this._session.sessionId) return this.conflict(res, "superseded");
         this.lastSeen = Date.now();
-        const input = parseChatInbound(await readJson(req, 256 * 1024));
+        // Anexos de imagem vêm em base64 (até 8 MB de imagem ≈ 11 MB de texto).
+        const input = parseChatInbound(await readJson(req, CHAT_MAX_BODY_BYTES));
         if (!this.onChat) return sendJson(res, 503, { ok: false, error: "o chat não está ativo neste servidor" });
         return sendJson(res, 200, await this.onChat(input));
       }
@@ -360,7 +398,16 @@ export class StudioBridge {
         const body = await readJson(req, this.maxBodyBytes);
         if (!isBridgeResult(body)) return sendJson(res, 400, { error: "resultado inválido" });
         const p = this.pending.get(body.id);
-        if (!p) return sendJson(res, 404, { error: "comando desconhecido ou expirado" });
+        if (!p) {
+          const late = this.expired.get(body.id);
+          if (late) {
+            // Chegou depois do tempo: a ferramenta já respondeu com erro, mas o comando foi executado no Studio.
+            this.expired.delete(body.id);
+            this.log(`resultado de "${late.type}" chegou depois do tempo (${body.ok ? "executado" : `falhou: ${body.error}`})`);
+            return sendJson(res, 200, { ok: true, late: true });
+          }
+          return sendJson(res, 404, { error: "comando desconhecido ou expirado" });
+        }
         clearTimeout(p.timer);
         this.pending.delete(body.id);
         if (body.ok) p.resolve(body.data ?? null);
@@ -384,16 +431,50 @@ function parseChatInbound(body: unknown): ChatInbound {
   if (b.kind === "message") {
     if (typeof b.text !== "string") throw new ClientError("text deve ser texto");
     const selection = Array.isArray(b.selection)
-      ? b.selection.filter((p): p is string => typeof p === "string").slice(0, 20)
+      ? b.selection
+          .map(parseSelectionItem)
+          .filter((p): p is string | SelectionItem => p !== undefined)
+          .slice(0, 20)
       : undefined;
     return { kind: "message", text: b.text, selection };
+  }
+  if (b.kind === "attachment") {
+    if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 200) throw new ClientError("name inválido");
+    if (typeof b.data !== "string" || !b.data) throw new ClientError("data deve ser a imagem em base64");
+    return { kind: "attachment", name: b.name, data: b.data, text: typeof b.text === "string" ? b.text : undefined };
+  }
+  if (b.kind === "note") {
+    if (typeof b.text !== "string" || !b.text.trim()) throw new ClientError("text deve ser texto");
+    return { kind: "note", text: b.text.slice(0, 500) };
   }
   if (b.kind === "verdict") {
     if (typeof b.requestId !== "string" || !REQUEST_ID.test(b.requestId)) throw new ClientError("requestId inválido");
     if (b.behavior !== "allow" && b.behavior !== "deny") throw new ClientError("behavior deve ser allow ou deny");
     return { kind: "verdict", requestId: b.requestId, behavior: b.behavior };
   }
-  throw new ClientError('kind deve ser "message" ou "verdict"');
+  throw new ClientError('kind deve ser "message", "attachment", "note" ou "verdict"');
+}
+
+const CHAT_MAX_BODY_BYTES = 12 * 1024 * 1024;
+
+/** Um item da seleção: texto (plugin antigo) ou objeto com caminho e detalhes (números saneados). */
+function parseSelectionItem(value: unknown): string | SelectionItem | undefined {
+  if (typeof value === "string") return value.slice(0, 300);
+  if (typeof value !== "object" || value === null) return undefined;
+  const v = value as Record<string, unknown>;
+  if (typeof v.path !== "string") return undefined;
+  const vec = (x: unknown) =>
+    Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === "number" && Number.isFinite(n)) ? (x as number[]) : undefined;
+  const int = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.round(x) : undefined);
+  return {
+    path: v.path.slice(0, 300),
+    class: typeof v.class === "string" ? v.class.slice(0, 60) : undefined,
+    size: vec(v.size),
+    position: vec(v.position),
+    children: int(v.children),
+    lines: int(v.lines),
+    preview: typeof v.preview === "string" ? v.preview.slice(0, 300) : undefined,
+  };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

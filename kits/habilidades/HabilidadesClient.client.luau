@@ -115,9 +115,20 @@ for index, ability in Catalog do
 	overlays[ability.id] = overlay
 end
 
-cooldownRemote.OnClientEvent:Connect(function(abilityId: string, seconds: number)
+cooldownRemote.OnClientEvent:Connect(function(abilityId: string, seconds: number, reason: string?)
 	local overlay = overlays[abilityId]
 	if not overlay then
+		return
+	end
+	if type(reason) == "string" then
+		-- Uso recusado (ex.: nível baixo): mostra o motivo por um instante.
+		overlay.Text = reason
+		overlay.TextSize = 13
+		overlay.Visible = true
+		task.delay(1.2, function()
+			overlay.TextSize = 22
+			overlay.Visible = false
+		end)
 		return
 	end
 	local endsAt = os.clock() + seconds
