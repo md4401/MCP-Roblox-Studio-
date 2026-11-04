@@ -21,7 +21,8 @@ Pedido do usuário: **$ARGUMENTS** (vazio = `tudo`, no estilo que o jogo já tem
    avise o usuário: sem prints a crítica fica só em texto (`studio_view` `map` continua funcionando).
 3. **Olhar (estado atual):**
    - mapa: `studio_view` `screenshot` em pelo menos 3 ângulos (`iso`, `front`, `top`) e `map`; `studio_summarize_place` `perf: true`;
-   - interface: `studio_view` `screen` com a tela aberta, ou jogue com `studio_play` (`start`, abrir a tela, `shot`, `stop`).
+   - interface: `studio_view` `screen` com a tela aberta, ou jogue com `studio_play` (`start`, abrir a tela, `ui`, `shot`, `stop`);
+     o passo `ui` lista texto cortado, elementos fora da tela e botões sobrepostos ou pequenos.
 3b. **Vida e movimento:** nada parado? Procure luzes sem partículas, fontes de calor sem fumaça, áreas mortas sem clima/vaga-lumes, itens
    sem animação. `studio_effect` `list` e `studio_help efeitos`; a interface precisa de feedback (confete, brilho em botão, aviso).
 4. **Criticar:** com o checklist de `studio_help design`, liste os **5 maiores problemas** em ordem de impacto (cada um com o
@@ -30,7 +31,8 @@ Pedido do usuário: **$ARGUMENTS** (vazio = `tudo`, no estilo que o jogo já tem
    você mesmo se for pequeno. Depois de **cada** correção, um print novo na mesma câmera. Algo piorou? `studio_history` para voltar.
 6. **Comparar:** `studio_reference` `compare` usando um print do estado anterior (`shot`) como referência mede o que mudou; se o
    usuário deu uma imagem de referência, compare com ela e corrija a maior diferença (`/replicar`).
-7. Repita 3–6 até o ganho acabar (~4 voltas). Faça um último passe: `testador` (jogar e ver erros) e `studio_get_output`.
+7. Repita 3–6 até o ganho acabar (~4 voltas). Faça um último passe: `testador` (jogar e ver erros), `studio_get_output` e
+   `studio_run_playtest` `scenario: "all"` (os testes salvos do jogo continuam passando depois das mudanças de design?).
 8. Entregue: antes e depois (prints), o que mudou, o que ficou de fora (texturas e malhas próprias não existem; sugira modelos da
    Creator Store com `studio_asset`) e o próximo passo.
 

@@ -44,7 +44,7 @@ export function createMcpServer(
   );
   const chat = new ChatChannel(server, bridge);
   bridge.onChat = chat.handle;
-  registerStudioTools(server, bridge, opts.captureScreen, join(store.dir, "screenshots"));
+  registerStudioTools(server, bridge, opts.captureScreen, join(store.dir, "screenshots"), join(store.dir, "tests"));
   registerProjectTools(server, store);
   registerKitTools(server, bridge, store, opts.kitsDir);
   registerSyncTools(server, bridge, opts.scriptsDir ?? join(dirname(store.dir), "studio-src"));

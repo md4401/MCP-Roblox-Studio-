@@ -6,6 +6,7 @@ import type { StudioBridge } from "../bridge/server.js";
 import { loadHarness, wrapChecks } from "../harness.js";
 import { contactSheet, decodeImage, type Raster } from "../imageCompare.js";
 import { ShotScheduler, describeShot, planShotTimes, type Shot } from "../playtestShots.js";
+import { MAX_SCENARIOS_PER_RUN, listScenarios, loadScenario, saveScenario, scenarioName, type Scenario } from "../scenarios.js";
 import { saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
 import { SERVER_VERSION } from "../version.js";
 import {
@@ -47,6 +48,7 @@ export function registerStudioTools(
   bridge: StudioBridge,
   capture: CaptureFn = takeScreenshot,
   shotsDir?: string,
+  testsDir?: string,
 ): void {
   const call = <T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
     bridge.call<T>(type, params, timeoutMs);
@@ -408,12 +410,91 @@ export function registerStudioTools(
     }),
   );
 
+  /** Roda um playtest e monta a resposta (texto, prints, folha de contato). */
+  async function runPlaytest(
+    opts: Omit<Scenario, "name" | "savedAt"> & { players: number; shotOnMark: boolean; checkUi: boolean; explore: boolean },
+    includeOutput: boolean,
+    title: string,
+  ): Promise<{ report: RunReport; content: CallToolResult["content"]; lines: string[] }> {
+    const { durationSeconds, players, serverChecks, clientChecks, screenshots, shotOnMark, checkUi, explore } = opts;
+    const duration = durationSeconds ?? (explore ? 45 : 10);
+    const timeoutSeconds = duration + 75 + (players > 1 ? 45 : 0);
+    const times = planShotTimes(screenshots, explore, duration);
+    // Prints pedidos pelo próprio jogo (ctx.shot, shotOnMark, alvos do explore): saem na hora certa.
+    const asksShot = /ctx\.shot\s*\(/.test(serverChecks ?? "");
+    const gameShots = shotOnMark || explore || asksShot;
+    const wantsShots = times.length > 0 || shotOnMark || asksShot;
+    if (wantsShots) await ensureScreenshotsAllowed(bridge);
+    const scheduler = wantsShots ? new ShotScheduler(capture, Date.now, { markers: true, retryBlankMs: 1000 }) : null;
+    const channel =
+      scheduler && gameShots
+        ? bridge.play.open(timeoutSeconds * 1000, {
+            onShot: async ({ label }) => {
+              const shot = await scheduler.shootNow(label);
+              if ("error" in shot && shot.error) return { ok: false, error: shot.error };
+              return { ok: true, index: (shot as Shot).index, warnings: (shot as Shot).warnings };
+            },
+          })
+        : null;
+    // Explore sem instantes pedidos: os prints por tempo são só a reserva para quando o jogo não consegue pedir.
+    if (channel && explore && !screenshots?.length) channel.hello.then(() => scheduler?.cancelTimers(), () => undefined);
+    scheduler?.start(times);
+    let report: RunReport;
+    let shots: Shot[] = [];
+    try {
+      const harness = loadHarness();
+      report = await call<RunReport>(
+        "run_playtest",
+        {
+          harness: { server: harness.server, client: harness.client, ...(explore ? { explore: harness.explore } : {}) },
+          durationSeconds: duration,
+          timeoutSeconds,
+          players,
+          explore,
+          markers: scheduler !== null,
+          shotOnMark,
+          checkUi,
+          ...(channel ? { token: channel.token, port: bridge.port } : {}),
+          ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
+          ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
+        },
+        (timeoutSeconds + 15) * 1000,
+      );
+    } finally {
+      shots = scheduler ? await scheduler.stop() : [];
+      if (channel) bridge.play.close("o playtest terminou");
+    }
+    const content: CallToolResult["content"] = [];
+    const lines: string[] = [formatRun(report, { includeOutput, title })];
+    if (shots.length) {
+      lines.push("Prints (📷 = pedido pelo jogo; os outros são cruzados com a linha do tempo do teste):");
+      const rasters: Raster[] = [];
+      for (const shot of shots) {
+        const file =
+          shot.data && shotsDir ? await saveScreenshot(shotsDir, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
+        lines.push(`- ${describeShot(shot, report.startedWall, report.timeline ?? [], report.durationSeconds)}${file ? ` — ${file}` : ""}`);
+        if (shot.data) {
+          content.push({ type: "image", data: shot.data, mimeType: "image/png" });
+          const raster = tryDecode(shot.data);
+          if (raster) rasters.push(raster);
+        }
+      }
+      if (rasters.length >= 3) {
+        const sheet = contactSheet(rasters).toString("base64");
+        const file = shotsDir ? await saveScreenshot(shotsDir, "playtest-sequencia", sheet) : undefined;
+        content.unshift({ type: "image", data: sheet, mimeType: "image/png" });
+        lines.push(`Primeira imagem: os ${rasters.length} prints lado a lado, numerados na ordem${file ? ` (${file})` : ""}.`);
+      }
+    }
+    return { report, content, lines };
+  }
+
   server.registerTool(
     "studio_run_playtest",
     {
       title: "Playtest com jogador",
       description:
-        "Playtest com jogador: erros, verificações Luau (ctx), prints do jogo (screenshots) e teste automático (explore). studio_help playtest.",
+        "Playtest com jogador: erros, verificações Luau (ctx), prints do jogo (ctx.shot, shotOnMark ou screenshots), interface (checkUi), desempenho e teste automático (explore). save guarda o teste com um nome; scenario roda um teste salvo, ou \"all\" para rodar todos (regressão). studio_help playtest.",
       inputSchema: {
         durationSeconds: z.number().min(2).max(180).optional(),
         players: z.number().int().min(1).max(8).default(1),
@@ -424,80 +505,56 @@ export function registerStudioTools(
         checkUi: z.boolean().default(false).describe("no fim, confere a interface (texto cortado, fora da tela, botões sobrepostos ou pequenos)"),
         explore: z.boolean().default(false),
         includeOutput: z.boolean().default(false).describe("Inclui prints, não só avisos/erros"),
+        save: z.string().max(60).optional().describe("salva este teste com este nome em .roblox-ai/tests (para rodar de novo com scenario)"),
+        scenario: z.string().max(60).optional().describe('roda um teste salvo pelo nome, ou "all" para todos (os outros parâmetros são ignorados)'),
       },
     },
-    safe(async ({ durationSeconds, players, serverChecks, clientChecks, screenshots, shotOnMark, checkUi, explore, includeOutput }): Promise<CallToolResult> => {
-      const duration = durationSeconds ?? (explore ? 45 : 10);
-      const timeoutSeconds = duration + 75 + (players > 1 ? 45 : 0);
-      const times = planShotTimes(screenshots, explore, duration);
-      // Prints pedidos pelo próprio jogo (ctx.shot, shotOnMark, alvos do explore): saem na hora certa.
-      const gameShots = shotOnMark || explore || /ctx\.shot\s*\(/.test(serverChecks ?? "");
-      const wantsShots = times.length > 0 || shotOnMark || /ctx\.shot\s*\(/.test(serverChecks ?? "");
-      if (wantsShots) await ensureScreenshotsAllowed(bridge);
-      const scheduler = wantsShots ? new ShotScheduler(capture, Date.now, { markers: true, retryBlankMs: 1000 }) : null;
-      const channel =
-        scheduler && gameShots
-          ? bridge.play.open(timeoutSeconds * 1000, {
-              onShot: async ({ label }) => {
-                const shot = await scheduler.shootNow(label);
-                if ("error" in shot && shot.error) return { ok: false, error: shot.error };
-                return { ok: true, index: (shot as Shot).index, warnings: (shot as Shot).warnings };
-              },
-            })
-          : null;
-      // Explore sem instantes pedidos: os prints por tempo são só a reserva para quando o jogo não consegue pedir.
-      if (channel && explore && !screenshots?.length) channel.hello.then(() => scheduler?.cancelTimers(), () => undefined);
-      scheduler?.start(times);
-      let result: RunReport;
-      let shots: Shot[] = [];
-      try {
-        const harness = loadHarness();
-        result = await call<RunReport>(
-          "run_playtest",
-          {
-            harness: { server: harness.server, client: harness.client, ...(explore ? { explore: harness.explore } : {}) },
-            durationSeconds: duration,
-            timeoutSeconds,
-            players,
-            explore,
-            markers: scheduler !== null,
-            shotOnMark,
-            checkUi,
-            ...(channel ? { token: channel.token, port: bridge.port } : {}),
-            ...(serverChecks ? { serverChecks: wrapChecks(serverChecks) } : {}),
-            ...(clientChecks ? { clientChecks: wrapChecks(clientChecks) } : {}),
-          },
-          (timeoutSeconds + 15) * 1000,
-        );
-      } finally {
-        shots = scheduler ? await scheduler.stop() : [];
-        if (channel) bridge.play.close("o playtest terminou");
+    safe(async ({ save, scenario, includeOutput, ...params }): Promise<CallToolResult> => {
+      if (scenario !== undefined) {
+        if (!testsDir) throw new Error("testes salvos precisam de um projeto (project_init)");
+        if (scenario.trim().toLowerCase() === "all") return runAllScenarios(includeOutput);
+        const saved = await loadScenario(testsDir, scenario);
+        const run = await runPlaytest(fromScenario(saved), includeOutput, `Teste salvo "${saved.name}"`);
+        return { content: [...run.content, { type: "text", text: run.lines.join("\n") }] };
       }
-      const content: CallToolResult["content"] = [];
-      const lines: string[] = [formatRun(result, { includeOutput, title: "Playtest" })];
-      if (shots.length) {
-        lines.push("Prints (📷 = pedido pelo jogo; os outros são cruzados com a linha do tempo do teste):");
-        const rasters: Raster[] = [];
-        for (const shot of shots) {
-          const file =
-            shot.data && shotsDir ? await saveScreenshot(shotsDir, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
-          lines.push(`- ${describeShot(shot, result.startedWall, result.timeline ?? [], result.durationSeconds)}${file ? ` — ${file}` : ""}`);
-          if (shot.data) {
-            content.push({ type: "image", data: shot.data, mimeType: "image/png" });
-            const raster = tryDecode(shot.data);
-            if (raster) rasters.push(raster);
-          }
-        }
-        if (rasters.length >= 3) {
-          const sheet = contactSheet(rasters).toString("base64");
-          const file = shotsDir ? await saveScreenshot(shotsDir, "playtest-sequencia", sheet) : undefined;
-          content.unshift({ type: "image", data: sheet, mimeType: "image/png" });
-          lines.push(`Primeira imagem: os ${rasters.length} prints lado a lado, numerados na ordem${file ? ` (${file})` : ""}.`);
-        }
+      let savedNote = "";
+      if (save !== undefined) {
+        if (!testsDir) throw new Error("testes salvos precisam de um projeto (project_init)");
+        const file = await saveScenario(testsDir, { name: save, ...params });
+        savedNote = `Teste salvo em ${file}: rode de novo com scenario "${scenarioName(save)}" (ou "all").`;
       }
-      return { content: [...content, { type: "text", text: lines.join("\n") }] };
+      const run = await runPlaytest(params, includeOutput, "Playtest");
+      if (savedNote) run.lines.push(savedNote);
+      return { content: [...run.content, { type: "text", text: run.lines.join("\n") }] };
     }),
   );
+
+  /** Roda todos os testes salvos, um depois do outro, e devolve a tabela passou/falhou. */
+  async function runAllScenarios(includeOutput: boolean): Promise<CallToolResult> {
+    const names = (await listScenarios(testsDir!)).slice(0, MAX_SCENARIOS_PER_RUN);
+    if (!names.length) throw new Error('nenhum teste salvo ainda: rode studio_run_playtest com save: "nome"');
+    const rows: string[] = [];
+    const details: string[] = [];
+    let passed = 0;
+    for (const name of names) {
+      try {
+        const saved = await loadScenario(testsDir!, name);
+        // Em lote, os prints ficam só nos arquivos (a resposta traria imagens demais).
+        const run = await runPlaytest(fromScenario(saved), includeOutput, `Teste "${name}"`);
+        const ok = run.report.ok !== false;
+        if (ok) passed += 1;
+        const checks = run.report.checks ?? [];
+        const failed = checks.filter((c) => !c.passed).length;
+        rows.push(`${ok ? "✓" : "✗"} ${name} — ${(run.report.errors ?? []).length} erro(s), ${failed}/${checks.length} verificação(ões) falharam`);
+        if (!ok) details.push(run.lines.join("\n"));
+      } catch (err) {
+        rows.push(`✗ ${name} — não rodou: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const total = await listScenarios(testsDir!);
+    const head = `Testes salvos: ${passed}/${names.length} passaram${total.length > names.length ? ` (rodei os primeiros ${names.length} de ${total.length})` : ""}.`;
+    return { content: [{ type: "text", text: [head, ...rows, ...(details.length ? ["", "Detalhes das falhas:", ...details] : [])].join("\n") }] };
+  }
 
   server.registerTool(
     "studio_stop_simulation",
@@ -546,4 +603,18 @@ function tryDecode(base64: string): Raster | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Parâmetros do playtest a partir de um teste salvo (com os padrões da ferramenta). */
+function fromScenario(s: Scenario): Omit<Scenario, "name" | "savedAt"> & { players: number; shotOnMark: boolean; checkUi: boolean; explore: boolean } {
+  return {
+    durationSeconds: s.durationSeconds,
+    players: Math.min(8, Math.max(1, Math.round(s.players ?? 1))),
+    serverChecks: s.serverChecks,
+    clientChecks: s.clientChecks,
+    screenshots: s.screenshots,
+    shotOnMark: s.shotOnMark ?? false,
+    checkUi: s.checkUi ?? false,
+    explore: s.explore ?? false,
+  };
 }
