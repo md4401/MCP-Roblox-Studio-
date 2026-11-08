@@ -53,6 +53,7 @@ export class PlayChannel {
   private helloWaiter: { resolve: () => void; reject: (err: Error) => void; timer: NodeJS.Timeout } | null = null;
   private lastSeen = 0;
   private onShot: ShotRequestHandler | null = null;
+  private helloPromise: Promise<void> | null = null;
 
   constructor(
     private readonly pollTimeoutMs: number,
@@ -94,7 +95,14 @@ export class PlayChannel {
     });
     // Evita aviso de promessa rejeitada sem tratamento se ninguém aguardar.
     hello.catch(() => undefined);
+    this.helloPromise = hello;
     return { token, hello };
+  }
+
+  /** Espera o jogo dizer olá (a mesma promessa devolvida pelo open). */
+  waitHello(): Promise<void> {
+    if (this.ready) return Promise.resolve();
+    return this.helloPromise ?? Promise.reject(new PlayError("sessão de jogo encerrada"));
   }
 
   /** Envia um comando ao jogo e espera o resultado. */
@@ -227,5 +235,136 @@ export class PlayChannel {
     else pending.reject(new PlayError(typeof body.error === "string" ? body.error : "erro no jogo"));
     sendJson(res, 200, { ok: true });
     return true;
+  }
+}
+
+interface PlayEntry {
+  channel: PlayChannel;
+  /** Sessão do Claude que abriu o jogo. */
+  owner: string;
+  /** Janela do Studio onde o jogo roda (definida quando o run_playtest com este token é enviado). */
+  windowId?: string;
+}
+
+/**
+ * Todas as sessões de jogo abertas na ponte, uma por token: cada sessão do Claude pode ter a sua, em janelas
+ * diferentes do Studio. As rotas /play/* são entregues ao canal do token da requisição.
+ */
+export class PlayRegistry {
+  private readonly entries = new Map<string, PlayEntry>();
+
+  constructor(
+    private readonly pollTimeoutMs: number,
+    private readonly maxBodyBytes: number,
+  ) {}
+
+  private prune(): void {
+    for (const [token, entry] of this.entries) if (!entry.channel.active) this.entries.delete(token);
+  }
+
+  open(owner: string, timeoutMs: number, opts: { onShot?: ShotRequestHandler } = {}): { token: string; hello: Promise<void> } {
+    this.prune();
+    const channel = new PlayChannel(this.pollTimeoutMs, this.maxBodyBytes);
+    const opened = channel.open(timeoutMs, opts);
+    this.entries.set(opened.token, { channel, owner });
+    return opened;
+  }
+
+  channel(token: unknown): PlayChannel | undefined {
+    if (typeof token !== "string") return undefined;
+    const entry = this.entries.get(token);
+    return entry && entry.channel.active ? entry.channel : undefined;
+  }
+
+  has(token: unknown): boolean {
+    return this.channel(token) !== undefined;
+  }
+
+  /** O run_playtest com este token foi para esta janela: a partir daí ela fica "dentro do jogo". */
+  bind(token: string, windowId: string): void {
+    const entry = this.entries.get(token);
+    if (entry) entry.windowId = windowId;
+  }
+
+  /** Há jogo rodando nesta janela? */
+  playingIn(windowId: string): boolean {
+    this.prune();
+    return [...this.entries.values()].some((e) => e.windowId === windowId);
+  }
+
+  /** A sessão do Claude abriu um jogo que ainda não foi para nenhuma janela (o run_playtest vem a seguir). */
+  startingFor(owner: string): boolean {
+    this.prune();
+    return [...this.entries.values()].some((e) => e.owner === owner && !e.windowId);
+  }
+
+  close(token: string | null | undefined, reason?: string): void {
+    if (!token) return;
+    const entry = this.entries.get(token);
+    if (!entry) return;
+    this.entries.delete(token);
+    entry.channel.close(reason);
+  }
+
+  /** Fecha tudo (a ponte vai parar) ou só o que é de uma sessão do Claude que saiu. */
+  closeAll(reason: string, owner?: string): void {
+    for (const [token, entry] of [...this.entries]) if (!owner || entry.owner === owner) this.close(token, reason);
+  }
+
+  /** Trata /play/*: entrega ao canal do token. Devolve false se a rota não for de jogo. */
+  async handle(route: string, url: URL, req: IncomingMessage, res: ServerResponse, read: Reader): Promise<boolean> {
+    const method = PLAY_ROUTES[url.pathname];
+    if (!method) return false;
+    if (route !== `${method} ${url.pathname}`) {
+      sendJson(res, 405, { error: `use ${method} ${url.pathname}` });
+      return true;
+    }
+    const channel = this.channel(url.searchParams.get("token"));
+    if (!channel) {
+      sendJson(res, 403, { error: "token inválido ou sessão de jogo encerrada" });
+      return true;
+    }
+    return channel.handle(route, url, req, res, read);
+  }
+}
+
+/** A sessão de jogo de UMA sessão do Claude, num registro local (o hub, ou testes). */
+export class LocalPlayLink {
+  private token: string | null = null;
+
+  constructor(
+    private readonly registry: PlayRegistry,
+    private readonly owner: string,
+  ) {}
+
+  get active(): boolean {
+    return this.registry.has(this.token);
+  }
+
+  /** O jogo já disse olá (compatibilidade com o PlayChannel). */
+  get connected(): boolean {
+    return this.registry.channel(this.token)?.connected ?? false;
+  }
+
+  open(timeoutMs: number, opts: { onShot?: ShotRequestHandler } = {}): { token: string; hello: Promise<void> } {
+    if (this.active) throw new PlayError("já existe uma sessão de jogo aberta: encerre com action stop");
+    const opened = this.registry.open(this.owner, timeoutMs, opts);
+    this.token = opened.token;
+    return opened;
+  }
+
+  send(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<unknown> {
+    const channel = this.registry.channel(this.token);
+    if (!channel) return Promise.reject(new PlayError("não há jogo conectado: inicie com action start"));
+    return channel.send(op, args, timeoutMs);
+  }
+
+  close(reason = "sessão encerrada"): void {
+    this.registry.close(this.token, reason);
+    this.token = null;
+  }
+
+  matches(token: unknown): boolean {
+    return this.token !== null && token === this.token && this.active;
   }
 }

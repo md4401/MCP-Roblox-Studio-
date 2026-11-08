@@ -1,4 +1,4 @@
-import type { BridgeCommand } from "../src/bridge/protocol.js";
+import { PROTOCOL_VERSION, type BridgeCommand } from "../src/bridge/protocol.js";
 
 export type FakeHandler = (params: Record<string, unknown>) => unknown | Promise<unknown>;
 
@@ -19,7 +19,7 @@ export class FakePlugin {
     private readonly handlers: Record<string, FakeHandler> = {},
   ) {}
 
-  async hello(info: Record<string, unknown> = { placeName: "Teste", placeId: 1, pluginVersion: "test", protocolVersion: 2 }) {
+  async hello(info: Record<string, unknown> = { placeName: "Teste", placeId: 1, pluginVersion: "test", protocolVersion: PROTOCOL_VERSION }) {
     const res = await fetch(`${this.baseUrl}/hello`, {
       method: "POST",
       headers: { "content-type": "application/json" },

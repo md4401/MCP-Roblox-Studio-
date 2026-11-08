@@ -1,6 +1,19 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { randomUUID } from "node:crypto";
-import { PlayChannel } from "./play.js";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { CHAT_MAX_BODY_BYTES, parseChatInbound } from "./chatInbound.js";
+import { BridgeError, ClientError } from "./errors.js";
+import {
+  describeWindows,
+  placeMatches,
+  resolveWindow,
+  type ClientInfo,
+  type LinkStatus,
+  type PlaceLink,
+  type StudioLink,
+  type StudioTarget,
+  type WindowInfo,
+} from "./link.js";
+import { LocalPlayLink, PlayError, PlayRegistry } from "./play.js";
 import {
   DEFAULT_PORT,
   PROTOCOL_VERSION,
@@ -9,9 +22,10 @@ import {
   type ChatHandler,
   type ChatInbound,
   type PollConflictReason,
-  type SelectionItem,
   type StudioSession,
 } from "./protocol.js";
+
+export { BridgeError } from "./errors.js";
 
 export interface BridgeOptions {
   port?: number;
@@ -28,10 +42,19 @@ export interface BridgeOptions {
   /** Tamanho máximo do corpo das requisições. */
   maxBodyBytes?: number;
   log?: (msg: string) => void;
+  /** Liga as rotas /relay/* (ponte compartilhada com outras sessões do Claude) com este segredo. */
+  hubToken?: string;
+  /** Identidade desta sessão do Claude (a que abriu a porta). */
+  clientId?: string;
+  label?: string;
+  /** Sem renovar o registro por este tempo, uma sessão remota sai da lista. */
+  clientTimeoutMs?: number;
 }
 
 interface Pending {
   command: BridgeCommand;
+  /** sessionId da janela que vai executar. */
+  window: string;
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
@@ -47,6 +70,8 @@ interface Pending {
 const MAX_QUEUE_WAIT_MS = 10 * 60_000;
 /** Por quanto tempo lembrar de comandos que expiraram, para aceitar o resultado que chegar atrasado. */
 const LATE_RESULT_MEMORY_MS = 15 * 60_000;
+/** Janela de plugin antigo (sem windowId): todas dividem a mesma vaga, como antes. */
+const LEGACY_WINDOW = "legacy";
 
 interface PollWaiter {
   res: ServerResponse;
@@ -54,43 +79,80 @@ interface PollWaiter {
   timer: NodeJS.Timeout;
 }
 
-export class BridgeError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BridgeError";
-  }
+/** Uma janela do Studio conectada: fila, polls abertos e quando foi vista. */
+interface StudioWindow {
+  session: StudioSession;
+  queue: BridgeCommand[];
+  waiters: PollWaiter[];
+  lastSeen: number;
 }
 
-/** Erro causado por uma requisição inválida do cliente (HTTP 400). */
-class ClientError extends BridgeError {}
+/** Evento do hub para uma sessão remota do Claude (mensagem do chat, print pedido pelo jogo). */
+interface RelayEvent {
+  id: string;
+  kind: "chat" | "shot";
+  payload: unknown;
+}
+
+interface RelayClient {
+  info: ClientInfo;
+  target: StudioTarget;
+  lastSeen: number;
+  events: RelayEvent[];
+  waiter: { res: ServerResponse; timer: NodeJS.Timeout } | null;
+  /** Janela que falou com esta sessão pelo chat por último: as respostas voltam para ela. */
+  lastChatWindow?: string;
+}
+
+/** Quem está chamando: esta sessão do Claude (local) ou uma remota pelo relay. */
+interface Caller {
+  clientId: string;
+  label: string;
+  target: StudioTarget;
+}
 
 /**
  * Ponte HTTP local entre o servidor MCP e o plugin do Roblox Studio.
- * Os comandos ficam numa fila FIFO; o plugin os busca via long-poll.
+ * Cada janela do Studio tem a sua fila FIFO; o plugin busca os comandos via long-poll.
+ * Com hubToken, a ponte também atende outras sessões do Claude (rotas /relay/*): elas mandam comandos para as
+ * janelas e recebem as mensagens do chat endereçadas a elas.
  */
-export class StudioBridge {
+export class StudioBridge implements StudioLink {
   readonly host: string;
   private _port: number;
   private readonly pollTimeoutMs: number;
   private readonly sessionTimeoutMs: number;
   private readonly defaultCallTimeoutMs: number;
   private readonly maxBodyBytes: number;
+  private readonly clientTimeoutMs: number;
   private readonly log: (msg: string) => void;
+  private readonly hubToken?: string;
 
   private server: Server | null = null;
-  private queue: BridgeCommand[] = [];
+  /** Janelas por windowId. */
+  private windows = new Map<string, StudioWindow>();
+  /** Sessões substituídas (sessionId -> windowId), para responder "superseded" e não "no_session". */
+  private retired = new Map<string, string>();
   private pending = new Map<string, Pending>();
-  private waiters: PollWaiter[] = [];
-  private _session: StudioSession | null = null;
-  private lastSeen = 0;
   /** Comandos que expiraram depois de entregues: id -> tipo e hora em que expiraram. */
   private expired = new Map<string, { type: string; at: number }>();
+  private clients = new Map<string, RelayClient>();
+  private pendingEvents = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; clientId: string }>();
+  private localLastChatWindow?: string;
+  private localLastCommand?: { type: string; at: string };
+
   /** Erro ao iniciar (ex.: porta em uso), exposto às ferramentas. */
   startError: string | null = null;
-  /** Quem recebe as mensagens do painel de chat (definido pelo ChatChannel). */
+  /** Quem recebe as mensagens do painel de chat endereçadas a esta sessão (definido pelo ChatChannel). */
   onChat: ChatHandler | null = null;
-  /** Canal ao vivo com o jogo em execução (studio_play). */
-  readonly play: PlayChannel;
+  readonly clientId: string;
+  label: string;
+  /** Janela fixada e lugar do projeto desta sessão. */
+  target: StudioTarget = {};
+  /** Sessões de jogo abertas (todas as sessões do Claude). */
+  readonly plays: PlayRegistry;
+  /** A sessão de jogo desta sessão do Claude (studio_play). */
+  readonly play: LocalPlayLink;
 
   constructor(opts: BridgeOptions = {}) {
     this.host = opts.host ?? "127.0.0.1";
@@ -99,31 +161,80 @@ export class StudioBridge {
     this.sessionTimeoutMs = opts.sessionTimeoutMs ?? 45_000;
     this.defaultCallTimeoutMs = opts.defaultCallTimeoutMs ?? 30_000;
     this.maxBodyBytes = opts.maxBodyBytes ?? 20 * 1024 * 1024;
+    this.clientTimeoutMs = opts.clientTimeoutMs ?? 30_000;
     this.log = opts.log ?? (() => {});
-    this.play = new PlayChannel(Math.min(this.pollTimeoutMs, 12_000), 1024 * 1024);
+    this.hubToken = opts.hubToken;
+    this.clientId = opts.clientId ?? randomUUID();
+    this.label = opts.label ?? "Claude";
+    this.plays = new PlayRegistry(Math.min(this.pollTimeoutMs, 12_000), 1024 * 1024);
+    this.play = new LocalPlayLink(this.plays, this.clientId);
   }
 
   get port(): number {
     return this._port;
   }
 
+  private local(): Caller {
+    return { clientId: this.clientId, label: this.label, target: this.target };
+  }
+
+  // ------------------------------------------------------------------ janelas
+
+  private alive(w: StudioWindow): boolean {
+    // Um poll aberto, ou um comando sendo executado pelo plugin, conta como presença.
+    if (w.waiters.length > 0) return true;
+    for (const p of this.pending.values()) if (p.delivered && p.window === w.session.sessionId) return true;
+    return Date.now() - w.lastSeen < this.sessionTimeoutMs;
+  }
+
+  private aliveWindows(): StudioWindow[] {
+    return [...this.windows.values()].filter((w) => this.alive(w));
+  }
+
+  private windowInfo(w: StudioWindow): WindowInfo {
+    const s = w.session;
+    return {
+      windowId: s.windowId,
+      sessionId: s.sessionId,
+      placeName: s.placeName,
+      placeId: s.placeId,
+      gameId: s.gameId,
+      pluginVersion: s.pluginVersion,
+      connectedAt: s.connectedAt,
+      ...(this.plays.playingIn(s.windowId) ? { playing: true } : {}),
+    };
+  }
+
+  /** Janelas do Studio conectadas agora. */
+  listWindows(): WindowInfo[] {
+    return this.aliveWindows().map((w) => this.windowInfo(w));
+  }
+
+  private resolve(target: StudioTarget): StudioWindow | { problem: string } {
+    const found = resolveWindow(this.listWindows(), target);
+    if ("problem" in found) return found;
+    return this.windows.get(found.windowId)!;
+  }
+
+  /** A janela que esta sessão usa agora (null se nenhuma, ou se há várias e nenhum critério). */
   get session(): StudioSession | null {
-    return this.isConnected() ? this._session : null;
+    const w = this.resolve(this.target);
+    return "problem" in w ? null : w.session;
   }
 
   isConnected(): boolean {
-    if (!this._session) return false;
-    // Um poll aberto, ou um comando sendo executado pelo plugin, conta como presença.
-    if (this.waiters.some((w) => w.sessionId === this._session?.sessionId)) return true;
-    for (const p of this.pending.values()) if (p.delivered) return true;
-    return Date.now() - this.lastSeen < this.sessionTimeoutMs;
+    return this.session !== null;
   }
+
+  // ------------------------------------------------------------------ ciclo de vida
 
   start(): Promise<number> {
     return new Promise((resolve, reject) => {
-      const fail = (message: string) => {
+      const fail = (message: string, code?: string) => {
         this.startError = message;
-        reject(new BridgeError(message));
+        const err = new BridgeError(message) as BridgeError & { code?: string };
+        err.code = code;
+        reject(err);
       };
       const server = createServer((req, res) => {
         this.handle(req, res).catch((err: unknown) => {
@@ -141,6 +252,7 @@ export class StudioBridge {
           err.code === "EADDRINUSE"
             ? `A porta ${this._port} já está em uso. Outra instância do servidor está rodando? Defina RAGB_PORT para usar outra porta (e ajuste no plugin).`
             : `Falha ao iniciar a ponte: ${err.message}`,
+          err.code,
         );
       });
       try {
@@ -159,19 +271,26 @@ export class StudioBridge {
   }
 
   async stop(): Promise<void> {
-    this.play.close("Ponte encerrada.");
-    for (const w of this.waiters) {
-      clearTimeout(w.timer);
-      if (!w.res.writableEnded && !w.res.destroyed) w.res.writeHead(204).end();
+    this.plays.closeAll("Ponte encerrada.");
+    for (const w of this.windows.values()) {
+      for (const waiter of w.waiters) {
+        clearTimeout(waiter.timer);
+        if (!waiter.res.writableEnded && !waiter.res.destroyed) waiter.res.writeHead(204).end();
+      }
     }
-    this.waiters = [];
+    this.windows.clear();
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
       p.reject(new BridgeError("Ponte encerrada."));
     }
     this.pending.clear();
-    this.queue = [];
-    this._session = null;
+    for (const client of this.clients.values()) this.dropClientWaiter(client);
+    this.clients.clear();
+    for (const e of this.pendingEvents.values()) {
+      clearTimeout(e.timer);
+      e.reject(new BridgeError("Ponte encerrada."));
+    }
+    this.pendingEvents.clear();
     const server = this.server;
     this.server = null;
     if (server) {
@@ -180,37 +299,63 @@ export class StudioBridge {
     }
   }
 
-  /** Envia um comando ao plugin e espera o resultado. */
+  // ------------------------------------------------------------------ comandos
+
+  /** Envia um comando ao plugin (na janela desta sessão) e espera o resultado. */
   call<T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+    this.localLastCommand = { type, at: new Date().toISOString() };
+    return this.callAs(this.local(), type, params, timeoutMs) as Promise<T>;
+  }
+
+  private callAs(caller: Caller, type: string, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
     if (this.startError) return Promise.reject(new BridgeError(this.startError));
-    // Durante uma sessão de jogo (studio_play) o plugin está ocupado dentro do run_playtest: um comando novo ficaria preso.
-    if (this.play.active && !(type === "run_playtest" && this.play.matches(params.token))) {
-      return Promise.reject(
-        new BridgeError("O Studio está dentro de uma sessão de jogo (studio_play): encerre com studio_play stop para voltar a editar."),
-      );
+    // Respostas do chat voltam para a janela que mandou a mensagem.
+    let w: StudioWindow | { problem: string } | undefined;
+    if (type === "chat_append") {
+      const chatWindow = caller.clientId === this.clientId ? this.localLastChatWindow : this.clients.get(caller.clientId)?.lastChatWindow;
+      const candidate = chatWindow ? this.windows.get(chatWindow) : undefined;
+      if (candidate && this.alive(candidate)) w = candidate;
+      params = { ...params, from: caller.label, fromId: caller.clientId };
     }
-    if (!this.isConnected()) {
+    w ??= this.resolve(caller.target);
+    if ("problem" in w) {
+      const none = this.aliveWindows().length === 0;
       return Promise.reject(
         new BridgeError(
-          `O Roblox Studio não está conectado. Abra o Studio, ative o plugin "AI Game Builder" (botão Conectar) e confirme que ele aponta para a porta ${this._port}.`,
+          none
+            ? `O Roblox Studio não está conectado. Abra o Studio, ative o plugin "AI Game Builder" (botão Conectar) e confirme que ele aponta para a porta ${this._port}.`
+            : `Não sei em qual janela do Studio executar: ${w.problem}.`,
         ),
       );
     }
-    const command: BridgeCommand = { id: randomUUID(), type, params };
+    const win = w;
+    const windowId = win.session.windowId;
+    // Durante uma sessão de jogo o plugin daquela janela está ocupado dentro do run_playtest: um comando novo ficaria preso.
+    if (type === "run_playtest" && this.plays.has(params.token)) {
+      this.plays.bind(params.token as string, windowId);
+    } else if (this.plays.playingIn(windowId) || this.plays.startingFor(caller.clientId)) {
+      return Promise.reject(
+        new BridgeError(
+          "O Studio está dentro de uma sessão de jogo (studio_play ou playtest): encerre com studio_play stop (ou espere o teste terminar) para voltar a editar.",
+        ),
+      );
+    }
+    const command: BridgeCommand = { id: randomUUID(), type, params, origin: caller.label };
     const timeout = timeoutMs ?? this.defaultCallTimeoutMs;
     const seconds = Math.round(timeout / 1000);
-    return new Promise<T>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const expire = () => {
         const p = this.pending.get(command.id);
         if (!p) return;
-        const busy = [...this.pending.values()].some((other) => other !== p && other.delivered);
+        const current = this.windowBySession(p.window);
+        const busy = [...this.pending.values()].some((other) => other !== p && other.delivered && other.window === p.window);
         // O plugin executa um comando por vez: enquanto ele está ocupado (e vivo), quem está na fila continua esperando.
-        if (!p.delivered && busy && this.isConnected() && Date.now() - p.queuedAt < MAX_QUEUE_WAIT_MS) {
+        if (!p.delivered && busy && current && this.alive(current) && Date.now() - p.queuedAt < MAX_QUEUE_WAIT_MS) {
           p.timer = setTimeout(expire, Math.min(timeout, 5_000));
           return;
         }
         this.pending.delete(command.id);
-        this.queue = this.queue.filter((c) => c.id !== command.id);
+        if (current) current.queue = current.queue.filter((c) => c.id !== command.id);
         let message: string;
         if (p.delivered) {
           this.rememberExpired(command.id, type);
@@ -226,7 +371,8 @@ export class StudioBridge {
       };
       this.pending.set(command.id, {
         command,
-        resolve: resolve as (d: unknown) => void,
+        window: win.session.sessionId,
+        resolve,
         reject,
         timer: setTimeout(expire, timeout),
         delivered: false,
@@ -234,9 +380,16 @@ export class StudioBridge {
         timeoutMs: timeout,
         onTimeout: expire,
       });
-      this.queue.push(command);
-      this.flush();
+      win.queue.push(command);
+      this.flush(win);
     });
+  }
+
+  private windowBySession(sessionId: string): StudioWindow | undefined {
+    for (const w of this.windows.values()) if (w.session.sessionId === sessionId) return w;
+    // A janela reconectou: o comando segue para a sessão nova da mesma janela.
+    const windowId = this.retired.get(sessionId);
+    return windowId ? this.windows.get(windowId) : undefined;
   }
 
   private rememberExpired(id: string, type: string): void {
@@ -245,13 +398,13 @@ export class StudioBridge {
     this.expired.set(id, { type, at: now });
   }
 
-  /** Entrega comandos da fila aos polls em espera. */
-  private flush(): void {
-    while (this.queue.length > 0 && this.waiters.length > 0) {
-      const waiter = this.waiters.shift()!;
+  /** Entrega comandos da fila aos polls em espera da janela. */
+  private flush(w: StudioWindow): void {
+    while (w.queue.length > 0 && w.waiters.length > 0) {
+      const waiter = w.waiters.shift()!;
       clearTimeout(waiter.timer);
       if (waiter.res.writableEnded || waiter.res.destroyed) continue;
-      this.deliver(waiter.res, this.queue.shift()!);
+      this.deliver(waiter.res, w, w.queue.shift()!);
     }
   }
 
@@ -259,10 +412,11 @@ export class StudioBridge {
    * Envia um comando num poll. Se a conexão cair antes da resposta ser escrita por completo,
    * o comando volta para o início da fila em vez de se perder.
    */
-  private deliver(res: ServerResponse, command: BridgeCommand): void {
+  private deliver(res: ServerResponse, w: StudioWindow, command: BridgeCommand): void {
     const p = this.pending.get(command.id);
     if (p) {
       p.delivered = true;
+      p.window = w.session.sessionId;
       clearTimeout(p.timer);
       p.timer = setTimeout(p.onTimeout, p.timeoutMs);
     }
@@ -271,8 +425,9 @@ export class StudioBridge {
       const still = this.pending.get(command.id);
       if (!still) return;
       still.delivered = false;
-      this.queue.unshift(command);
-      this.flush();
+      const current = this.windows.get(w.session.windowId) ?? w;
+      current.queue.unshift(command);
+      this.flush(current);
     });
     sendJson(res, 200, command);
   }
@@ -282,9 +437,142 @@ export class StudioBridge {
       reason,
       error:
         reason === "superseded"
-          ? "outra janela do Studio assumiu a conexão"
+          ? "esta janela do Studio reconectou em outra sessão"
           : "sessão desconhecida; envie POST /hello",
     });
+  }
+
+  // ------------------------------------------------------------------ sessões do Claude (relay)
+
+  private pruneClients(): void {
+    const now = Date.now();
+    for (const [id, client] of this.clients) {
+      if (now - client.lastSeen > this.clientTimeoutMs) this.removeClient(id, "a sessão do Claude parou de responder");
+    }
+  }
+
+  private removeClient(id: string, reason: string): void {
+    const client = this.clients.get(id);
+    if (!client) return;
+    this.clients.delete(id);
+    this.dropClientWaiter(client);
+    this.plays.closeAll(reason, id);
+    for (const [eventId, e] of this.pendingEvents) {
+      if (e.clientId !== id) continue;
+      clearTimeout(e.timer);
+      this.pendingEvents.delete(eventId);
+      e.reject(new BridgeError(`a sessão "${client.info.label}" saiu (${reason})`));
+    }
+  }
+
+  private dropClientWaiter(client: RelayClient): void {
+    if (!client.waiter) return;
+    clearTimeout(client.waiter.timer);
+    const { res } = client.waiter;
+    client.waiter = null;
+    if (!res.writableEnded && !res.destroyed) res.writeHead(204).end();
+  }
+
+  /** Sessões do Claude ligadas à ponte (esta primeiro). */
+  listClients(): ClientInfo[] {
+    this.pruneClients();
+    const local: ClientInfo = {
+      clientId: this.clientId,
+      label: this.label,
+      hub: true,
+      place: this.target.place,
+      ...(this.localLastCommand ? { lastCommand: this.localLastCommand.type, lastCommandAt: this.localLastCommand.at } : {}),
+    };
+    return [local, ...[...this.clients.values()].map((c) => c.info)];
+  }
+
+  /** Manda um evento a uma sessão remota e espera a resposta dela. */
+  private sendEvent(clientId: string, kind: RelayEvent["kind"], payload: unknown, timeoutMs: number): Promise<unknown> {
+    const client = this.clients.get(clientId);
+    if (!client) return Promise.reject(new BridgeError("essa sessão do Claude não está mais conectada"));
+    const event: RelayEvent = { id: randomUUID(), kind, payload };
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingEvents.delete(event.id);
+        reject(new BridgeError(`a sessão "${client.info.label}" não respondeu em ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
+      this.pendingEvents.set(event.id, { resolve, reject, timer, clientId });
+      client.events.push(event);
+      this.flushEvents(client);
+    });
+  }
+
+  private flushEvents(client: RelayClient): void {
+    if (!client.waiter || client.events.length === 0) return;
+    const { res, timer } = client.waiter;
+    clearTimeout(timer);
+    client.waiter = null;
+    if (res.writableEnded || res.destroyed) return;
+    sendJson(res, 200, { events: client.events.splice(0) });
+  }
+
+  /** Quem recebe por padrão as mensagens do chat desta janela. */
+  private defaultChatClient(w: StudioWindow): string {
+    const clients = this.listClients();
+    const info = this.windowInfo(w);
+    const local = { clientId: this.clientId, target: this.target, lastChatWindow: this.localLastChatWindow };
+    const all = [local, ...[...this.clients.values()].map((c) => ({ clientId: c.info.clientId, target: c.target, lastChatWindow: c.lastChatWindow }))];
+    const pinned = all.find((c) => c.target.pin === info.windowId);
+    if (pinned) return pinned.clientId;
+    const linked = all.find((c) => c.target.place && placeMatches(info, c.target.place));
+    if (linked) return linked.clientId;
+    const talked = all.find((c) => c.lastChatWindow === info.windowId);
+    if (talked) return talked.clientId;
+    return clients[0].clientId;
+  }
+
+  private async routeChat(w: StudioWindow, input: ChatInbound): Promise<{ ok: boolean; error?: string; file?: string }> {
+    const target = input.target ?? this.defaultChatClient(w);
+    const { target: _drop, ...message } = input;
+    if (target === this.clientId) {
+      if (!this.onChat) return { ok: false, error: "o chat não está ativo nesta sessão do Claude" };
+      this.localLastChatWindow = w.session.windowId;
+      return this.onChat(message as ChatInbound);
+    }
+    const client = this.clients.get(target);
+    if (!client) return { ok: false, error: "essa sessão do Claude fechou: escolha outra em \"Para:\"" };
+    client.lastChatWindow = w.session.windowId;
+    try {
+      return (await this.sendEvent(target, "chat", message, 60_000)) as { ok: boolean; error?: string; file?: string };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  // ------------------------------------------------------------------ estado
+
+  async status(): Promise<LinkStatus> {
+    return this.statusFor(this.local());
+  }
+
+  private statusFor(caller: Caller): LinkStatus {
+    const windows = this.listWindows();
+    const found = resolveWindow(windows, caller.target);
+    return {
+      role: this.server ? "hub" : "off",
+      port: this._port,
+      ...(this.startError ? { error: this.startError } : {}),
+      label: caller.label,
+      clientId: caller.clientId,
+      windows,
+      clients: this.listClients(),
+      ...("problem" in found ? { windowProblem: found.problem } : { window: found }),
+    };
+  }
+
+  // ------------------------------------------------------------------ HTTP
+
+  private relayAuthorized(req: IncomingMessage): boolean {
+    if (!this.hubToken) return false;
+    const given = String(req.headers["x-ragb-hub"] ?? "");
+    const a = Buffer.from(given);
+    const b = Buffer.from(this.hubToken);
+    return a.length === b.length && timingSafeEqual(a, b);
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -298,19 +586,25 @@ export class StudioBridge {
     const url = new URL(req.url ?? "/", "http://localhost");
     const route = `${req.method} ${url.pathname}`;
 
-    if (await this.play.handle(route, url, req, res, readJson)) return;
+    if (await this.plays.handle(route, url, req, res, readJson)) return;
+    if (url.pathname.startsWith("/relay/")) return this.handleRelay(route, url, req, res);
 
     switch (route) {
-      case "GET /health":
+      case "GET /health": {
+        const windows = this.listWindows();
         return sendJson(res, 200, {
           ok: true,
           protocolVersion: PROTOCOL_VERSION,
-          connected: this.isConnected(),
-          session: this.session,
-          queued: this.queue.length,
+          connected: windows.length > 0,
+          session: this.session ?? (windows[0] ? this.windows.get(windows[0].windowId)?.session ?? null : null),
+          windows: windows.length,
+          sessions: this.listClients().length,
+          hub: !!this.hubToken,
+          queued: [...this.windows.values()].reduce((n, w) => n + w.queue.length, 0),
           pending: this.pending.size,
           chat: this.onChat !== null,
         });
+      }
 
       case "POST /hello": {
         const body = await readJson(req, this.maxBodyBytes);
@@ -318,10 +612,12 @@ export class StudioBridge {
           throw new ClientError("o corpo do /hello deve ser um objeto JSON");
         }
         const b = body as Record<string, unknown>;
-        const previous = this._session;
-        const previousAlive = previous !== null && this.isConnected();
-        this._session = {
+        const windowId = typeof b.windowId === "string" && b.windowId.trim() ? b.windowId.trim().slice(0, 100) : LEGACY_WINDOW;
+        const previous = this.windows.get(windowId);
+        const previousAlive = previous !== undefined && this.alive(previous);
+        const session: StudioSession = {
           sessionId: randomUUID(),
+          windowId,
           placeName: typeof b.placeName === "string" ? b.placeName : undefined,
           placeId: typeof b.placeId === "number" ? b.placeId : undefined,
           gameId: typeof b.gameId === "number" ? b.gameId : undefined,
@@ -330,19 +626,23 @@ export class StudioBridge {
           connectedAt: new Date().toISOString(),
           ...(previousAlive ? { replacedPrevious: true } : {}),
         };
-        this.lastSeen = Date.now();
-        // Polls abertos de uma sessão anterior (outra janela do Studio) são encerrados.
+        const next: StudioWindow = { session, queue: [], waiters: [], lastSeen: Date.now() };
         if (previous) {
-          for (const w of this.waiters.filter((w) => w.sessionId !== this._session!.sessionId)) {
+          // Polls abertos da sessão anterior desta janela são encerrados; o que estava na fila segue para a nova.
+          for (const w of previous.waiters) {
             clearTimeout(w.timer);
             if (!w.res.writableEnded && !w.res.destroyed) this.conflict(w.res, "superseded");
           }
-          this.waiters = [];
+          next.queue = previous.queue;
+          this.retired.set(previous.session.sessionId, windowId);
+          if (this.retired.size > 200) this.retired.delete(this.retired.keys().next().value!);
         }
-        this.log(`Studio conectado: ${this._session.placeName ?? "?"}`);
+        this.windows.set(windowId, next);
+        for (const [id, w] of this.windows) if (id !== windowId && !this.alive(w) && w.queue.length === 0) this.windows.delete(id);
+        this.log(`Studio conectado: ${session.placeName ?? "?"}${windowId === LEGACY_WINDOW ? "" : ` (janela ${windowId.slice(0, 8)})`}`);
         return sendJson(res, 200, {
           ok: true,
-          sessionId: this._session.sessionId,
+          sessionId: session.sessionId,
           protocolVersion: PROTOCOL_VERSION,
         });
       }
@@ -355,49 +655,61 @@ export class StudioBridge {
             error: `plugin desatualizado: atualize o plugin (protocolo ${PROTOCOL_VERSION}) com npm run install-plugin`,
           });
         }
-        if (!this._session) return this.conflict(res, "no_session");
-        if (sessionId !== this._session.sessionId) return this.conflict(res, "superseded");
-        this.lastSeen = Date.now();
+        const w = [...this.windows.values()].find((x) => x.session.sessionId === sessionId);
+        if (!w) return this.conflict(res, this.retired.has(sessionId) ? "superseded" : "no_session");
+        w.lastSeen = Date.now();
 
-        const next = this.queue.shift();
-        if (next) return this.deliver(res, next);
+        const next = w.queue.shift();
+        if (next) return this.deliver(res, w, next);
 
         const waiter: PollWaiter = {
           res,
           sessionId,
           timer: setTimeout(() => {
-            this.waiters = this.waiters.filter((w) => w !== waiter);
-            this.lastSeen = Date.now();
+            w.waiters = w.waiters.filter((x) => x !== waiter);
+            w.lastSeen = Date.now();
             if (!res.writableEnded && !res.destroyed) res.writeHead(204).end();
           }, this.pollTimeoutMs),
         };
         res.on("close", () => {
           clearTimeout(waiter.timer);
-          if (this.waiters.includes(waiter)) {
-            this.waiters = this.waiters.filter((w) => w !== waiter);
-            this.lastSeen = Date.now();
+          if (w.waiters.includes(waiter)) {
+            w.waiters = w.waiters.filter((x) => x !== waiter);
+            w.lastSeen = Date.now();
           }
         });
-        this.waiters.push(waiter);
+        w.waiters.push(waiter);
         return;
       }
 
       case "POST /chat": {
-        const sessionId = url.searchParams.get("session");
-        if (!this._session) return this.conflict(res, "no_session");
-        if (sessionId !== this._session.sessionId) return this.conflict(res, "superseded");
-        this.lastSeen = Date.now();
-        // Anexos de imagem vêm em base64 (até 8 MB de imagem ≈ 11 MB de texto).
+        const w = this.chatWindow(url, res);
+        if (!w) return;
         const input = parseChatInbound(await readJson(req, CHAT_MAX_BODY_BYTES));
-        if (!this.onChat) return sendJson(res, 503, { ok: false, error: "o chat não está ativo neste servidor" });
-        return sendJson(res, 200, await this.onChat(input));
+        if (!this.onChat && this.clients.size === 0) return sendJson(res, 503, { ok: false, error: "o chat não está ativo neste servidor" });
+        return sendJson(res, 200, await this.routeChat(w, input));
+      }
+
+      case "GET /chat/sessions": {
+        const w = this.chatWindow(url, res);
+        if (!w) return;
+        const preferred = this.defaultChatClient(w);
+        return sendJson(res, 200, {
+          sessions: this.listClients().map((c) => ({
+            id: c.clientId,
+            label: c.label,
+            default: c.clientId === preferred,
+            ...(c.projectDir ? { project: c.projectDir } : {}),
+          })),
+        });
       }
 
       case "POST /result": {
-        this.lastSeen = Date.now();
         const body = await readJson(req, this.maxBodyBytes);
         if (!isBridgeResult(body)) return sendJson(res, 400, { error: "resultado inválido" });
         const p = this.pending.get(body.id);
+        const w = p ? this.windowBySession(p.window) : undefined;
+        if (w) w.lastSeen = Date.now();
         if (!p) {
           const late = this.expired.get(body.id);
           if (late) {
@@ -419,63 +731,165 @@ export class StudioBridge {
         return sendJson(res, 404, { error: "rota não encontrada" });
     }
   }
+
+  /** A janela do /chat (pela sessão do plugin) ou responde 409. */
+  private chatWindow(url: URL, res: ServerResponse): StudioWindow | undefined {
+    const sessionId = url.searchParams.get("session");
+    const w = [...this.windows.values()].find((x) => x.session.sessionId === sessionId);
+    if (!w) {
+      this.conflict(res, sessionId && this.retired.has(sessionId) ? "superseded" : "no_session");
+      return undefined;
+    }
+    w.lastSeen = Date.now();
+    return w;
+  }
+
+  /** Rotas das outras sessões do Claude (autenticadas pelo segredo do hub.json). */
+  private async handleRelay(route: string, url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.relayAuthorized(req)) return sendJson(res, 403, { error: "segredo da ponte compartilhada inválido" });
+    const body = req.method === "POST" ? ((await readJson(req, this.maxBodyBytes)) as Record<string, unknown>) : {};
+    const clientId = String(body.clientId ?? url.searchParams.get("client") ?? "");
+    this.pruneClients();
+
+    if (route === "POST /relay/register") {
+      if (!clientId) throw new ClientError("clientId obrigatório");
+      const existing = this.clients.get(clientId);
+      const info: ClientInfo = {
+        clientId,
+        label: typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : "Claude",
+        ...(typeof body.projectDir === "string" ? { projectDir: body.projectDir } : {}),
+        ...(isPlace(body.place) ? { place: body.place } : {}),
+        ...(existing?.info.lastCommand ? { lastCommand: existing.info.lastCommand, lastCommandAt: existing.info.lastCommandAt } : {}),
+      };
+      const target: StudioTarget = {
+        ...(typeof body.pin === "string" && body.pin ? { pin: body.pin } : {}),
+        ...(info.place ? { place: info.place } : {}),
+      };
+      if (existing) {
+        existing.info = info;
+        existing.target = target;
+        existing.lastSeen = Date.now();
+      } else {
+        this.clients.set(clientId, { info, target, lastSeen: Date.now(), events: [], waiter: null });
+        this.log(`sessão do Claude ligada à ponte: ${info.label}`);
+      }
+      return sendJson(res, 200, { ok: true, ...this.statusFor({ clientId, label: info.label, target }), role: "client" });
+    }
+
+    const client = this.clients.get(clientId);
+    if (!client) return sendJson(res, 410, { error: "sessão não registrada na ponte: registre de novo" });
+    client.lastSeen = Date.now();
+    const caller: Caller = { clientId, label: client.info.label, target: client.target };
+
+    switch (route) {
+      case "POST /relay/call": {
+        const type = String(body.type ?? "");
+        if (!type) throw new ClientError("type obrigatório");
+        const params = typeof body.params === "object" && body.params !== null ? (body.params as Record<string, unknown>) : {};
+        const timeoutMs = typeof body.timeoutMs === "number" ? body.timeoutMs : undefined;
+        client.info.lastCommand = type;
+        client.info.lastCommandAt = new Date().toISOString();
+        try {
+          const data = await this.callAs(caller, type, params, timeoutMs);
+          return sendJson(res, 200, { ok: true, data: data ?? null });
+        } catch (err) {
+          return sendJson(res, 200, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      case "GET /relay/events": {
+        if (client.events.length) return sendJson(res, 200, { events: client.events.splice(0) });
+        this.dropClientWaiter(client);
+        const timer = setTimeout(() => {
+          if (client.waiter?.res === res) client.waiter = null;
+          if (!res.writableEnded && !res.destroyed) res.writeHead(204).end();
+        }, Math.min(this.pollTimeoutMs, 12_000));
+        res.on("close", () => {
+          clearTimeout(timer);
+          if (client.waiter?.res === res) client.waiter = null;
+        });
+        client.waiter = { res, timer };
+        return;
+      }
+
+      case "POST /relay/reply": {
+        const pending = typeof body.eventId === "string" ? this.pendingEvents.get(body.eventId) : undefined;
+        if (!pending || pending.clientId !== clientId) return sendJson(res, 404, { error: "evento desconhecido ou expirado" });
+        clearTimeout(pending.timer);
+        this.pendingEvents.delete(body.eventId as string);
+        if (body.ok === true) pending.resolve(body.data ?? null);
+        else pending.reject(new BridgeError(typeof body.error === "string" ? body.error : "erro na sessão do Claude"));
+        return sendJson(res, 200, { ok: true });
+      }
+
+      case "POST /relay/play/open": {
+        const timeoutMs = typeof body.timeoutMs === "number" ? body.timeoutMs : 75_000;
+        const opened = this.plays.open(
+          clientId,
+          timeoutMs,
+          body.shots === true
+            ? {
+                onShot: async (request) =>
+                  (await this.sendEvent(clientId, "shot", { token: opened.token, ...request }, 120_000)) as {
+                    ok: boolean;
+                    index?: number;
+                    error?: string;
+                  },
+              }
+            : {},
+        );
+        return sendJson(res, 200, { ok: true, token: opened.token });
+      }
+
+      case "POST /relay/play/hello": {
+        const channel = this.plays.channel(body.token);
+        if (!channel) return sendJson(res, 200, { ok: false, error: "sessão de jogo encerrada" });
+        try {
+          await channel.waitHello();
+          return sendJson(res, 200, { ok: true });
+        } catch (err) {
+          return sendJson(res, 200, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
+      case "POST /relay/play/send": {
+        const channel = this.plays.channel(body.token);
+        if (!channel) return sendJson(res, 200, { ok: false, error: "não há jogo conectado: inicie com action start", play: true });
+        try {
+          const args = typeof body.args === "object" && body.args !== null ? (body.args as Record<string, unknown>) : {};
+          const data = await channel.send(String(body.op ?? ""), args, typeof body.timeoutMs === "number" ? body.timeoutMs : 30_000);
+          return sendJson(res, 200, { ok: true, data: data ?? null });
+        } catch (err) {
+          return sendJson(res, 200, { ok: false, error: err instanceof Error ? err.message : String(err), play: err instanceof PlayError });
+        }
+      }
+
+      case "POST /relay/play/close": {
+        if (typeof body.token === "string") this.plays.close(body.token, typeof body.reason === "string" ? body.reason : undefined);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      case "POST /relay/bye": {
+        this.removeClient(clientId, "a sessão do Claude encerrou");
+        return sendJson(res, 200, { ok: true });
+      }
+
+      case "GET /relay/status":
+        return sendJson(res, 200, { ok: true, ...this.statusFor(caller), role: "client" });
+
+      default:
+        return sendJson(res, 404, { error: "rota não encontrada" });
+    }
+  }
 }
 
-const REQUEST_ID = /^[a-km-z]{5}$/;
-
-function parseChatInbound(body: unknown): ChatInbound {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    throw new ClientError("o corpo do /chat deve ser um objeto JSON");
-  }
-  const b = body as Record<string, unknown>;
-  if (b.kind === "message") {
-    if (typeof b.text !== "string") throw new ClientError("text deve ser texto");
-    const selection = Array.isArray(b.selection)
-      ? b.selection
-          .map(parseSelectionItem)
-          .filter((p): p is string | SelectionItem => p !== undefined)
-          .slice(0, 20)
-      : undefined;
-    return { kind: "message", text: b.text, selection };
-  }
-  if (b.kind === "attachment") {
-    if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 200) throw new ClientError("name inválido");
-    if (typeof b.data !== "string" || !b.data) throw new ClientError("data deve ser a imagem em base64");
-    return { kind: "attachment", name: b.name, data: b.data, text: typeof b.text === "string" ? b.text : undefined };
-  }
-  if (b.kind === "note") {
-    if (typeof b.text !== "string" || !b.text.trim()) throw new ClientError("text deve ser texto");
-    return { kind: "note", text: b.text.slice(0, 500) };
-  }
-  if (b.kind === "verdict") {
-    if (typeof b.requestId !== "string" || !REQUEST_ID.test(b.requestId)) throw new ClientError("requestId inválido");
-    if (b.behavior !== "allow" && b.behavior !== "deny") throw new ClientError("behavior deve ser allow ou deny");
-    return { kind: "verdict", requestId: b.requestId, behavior: b.behavior };
-  }
-  throw new ClientError('kind deve ser "message", "attachment", "note" ou "verdict"');
-}
-
-const CHAT_MAX_BODY_BYTES = 12 * 1024 * 1024;
-
-/** Um item da seleção: texto (plugin antigo) ou objeto com caminho e detalhes (números saneados). */
-function parseSelectionItem(value: unknown): string | SelectionItem | undefined {
-  if (typeof value === "string") return value.slice(0, 300);
-  if (typeof value !== "object" || value === null) return undefined;
+function isPlace(value: unknown): value is PlaceLink {
+  if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
-  if (typeof v.path !== "string") return undefined;
-  const vec = (x: unknown) =>
-    Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === "number" && Number.isFinite(n)) ? (x as number[]) : undefined;
-  const int = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.round(x) : undefined);
-  return {
-    path: v.path.slice(0, 300),
-    class: typeof v.class === "string" ? v.class.slice(0, 60) : undefined,
-    size: vec(v.size),
-    position: vec(v.position),
-    children: int(v.children),
-    lines: int(v.lines),
-    preview: typeof v.preview === "string" ? v.preview.slice(0, 300) : undefined,
-  };
+  return typeof v.placeId === "number" || typeof v.gameId === "number" || typeof v.placeName === "string";
 }
+
+export { describeWindows };
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const data = JSON.stringify(body);

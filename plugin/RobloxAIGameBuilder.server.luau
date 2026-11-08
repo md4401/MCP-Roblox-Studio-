@@ -22,7 +22,9 @@ local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
 local VERSION = "0.19.0"
-local PROTOCOL_VERSION = 2
+local PROTOCOL_VERSION = 3
+-- Identifica esta janela do Studio na ponte: várias janelas (jogos) podem ficar conectadas ao mesmo tempo.
+local WINDOW_ID = game:GetService("HttpService"):GenerateGUID(false)
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
 local MAX_SCRIPT_ERRORS = 500
@@ -64,7 +66,7 @@ local nextLogId = 1
 
 local ui = {} -- preenchido mais abaixo
 local function refreshUi() end -- substituída quando a UI é criada
-local chatNote: (string) -> () = function(_commandType: string) end -- substituída quando o painel de chat é criado
+local chatNote: (string, string?) -> () = function(_commandType: string, _origin: string?) end -- substituída quando o painel de chat é criado
 -- O chat muda os atalhos enquanto um playtest roda (studio_play / studio_run_playtest).
 local playtestActive = false
 local chatRefreshChips: () -> () = function() end -- substituída quando o painel de chat é criado
@@ -623,7 +625,15 @@ local historyDepth = 0
 
 -- Gravações da IA com nome único ("AI: build #12"): o chat sabe exatamente quais alterações cada resposta fez
 -- e o botão "Desfazer esta resposta" só desfaz essas (para se o topo do Ctrl+Z for outra coisa).
-local aiHistory = { count = 0, names = {} :: { [number]: string }, undone = {} :: { [string]: boolean } }
+local aiHistory = {
+	count = 0,
+	names = {} :: { [number]: string },
+	-- Sessão do Claude que fez cada alteração (com várias sessões, o "Desfazer esta resposta" só conta as dela).
+	origins = {} :: { [number]: string },
+	undone = {} :: { [string]: boolean },
+}
+-- Rótulo da sessão do Claude do comando em execução (vem da ponte em command.origin).
+local currentOrigin: string? = nil
 local AI_HISTORY_KEEP = 400
 pcall(function()
 	ChangeHistoryService.OnUndo:Connect(function(waypoint: string)
@@ -636,7 +646,9 @@ end)
 
 local function withHistory(name: string, fn: () -> any): any
 	local recording = nil
-	local recordingName = ("AI: %s #%d"):format(name, aiHistory.count + 1)
+	local recordingName = if currentOrigin
+		then ("AI (%s): %s #%d"):format(currentOrigin, name, aiHistory.count + 1)
+		else ("AI: %s #%d"):format(name, aiHistory.count + 1)
 	if historyDepth == 0 then
 		pcall(function()
 			recording = ChangeHistoryService:TryBeginRecording(recordingName)
@@ -653,7 +665,9 @@ local function withHistory(name: string, fn: () -> any): any
 		if ok then
 			aiHistory.count += 1
 			aiHistory.names[aiHistory.count] = recordingName
+			aiHistory.origins[aiHistory.count] = currentOrigin or ""
 			aiHistory.names[aiHistory.count - AI_HISTORY_KEEP] = nil
+			aiHistory.origins[aiHistory.count - AI_HISTORY_KEEP] = nil
 		end
 	end
 	if not ok then
@@ -3250,7 +3264,10 @@ end
 
 local function handleCommand(command: any)
 	commandCount += 1
-	chatNote(tostring(command.type))
+	currentOrigin = if type(command.origin) == "string" and command.origin ~= ""
+		then string.sub(command.origin, 1, 60)
+		else nil
+	chatNote(tostring(command.type), currentOrigin)
 	lastActivity = ("%s (%s)"):format(tostring(command.type), os.date("%H:%M:%S"))
 	refreshUi()
 	local handler = handlers[command.type]
@@ -3307,6 +3324,7 @@ local function connectLoop(token: number)
 				placeName = game.Name,
 				placeId = game.PlaceId,
 				gameId = game.GameId,
+				windowId = WINDOW_ID,
 				pluginVersion = VERSION,
 				protocolVersion = PROTOCOL_VERSION,
 			})
@@ -3366,9 +3384,7 @@ local function connectLoop(token: number)
 			end
 		elseif response.StatusCode == 409 then
 			if decodeBody(response).reason == "superseded" then
-				stopWith(
-					"Desconectado: outra janela do Studio assumiu a conexão. Clique em Conectar para retomar aqui."
-				)
+				stopWith("Desconectado: esta janela reconectou em outra sessão. Clique em Conectar para retomar aqui.")
 				break
 			end
 			sessionId = nil
@@ -3693,6 +3709,7 @@ do
 		lastLabel = "",
 		commands = 0,
 		lastReplyAt = 0,
+		lastOrigin = nil :: string?,
 	}
 
 	---------------------------------------------------------------------
@@ -4196,10 +4213,11 @@ do
 			text, color = "Aguardando o servidor — abra o Claude Code (npm.cmd run chat)", STATUS_COLORS.thinking
 		elseif now - chatState.lastCommandAt < WORK_WINDOW and chatState.lastCommandAt > 0 then
 			local since = if chatState.thinkingSince then math.floor(now - chatState.thinkingSince) else nil
-			text = ("Trabalhando: %s (%d ações%s)"):format(
+			text = ("Trabalhando: %s (%d ações%s)%s"):format(
 				chatState.lastLabel,
 				chatState.commands,
-				if since then (" · %d s"):format(since) else ""
+				if since then (" · %d s"):format(since) else "",
+				if chatState.lastOrigin then " · " .. chatState.lastOrigin else ""
 			)
 			color = STATUS_COLORS.working
 		elseif chatState.thinkingSince then
@@ -4214,12 +4232,13 @@ do
 		statusDot.BackgroundColor3 = color
 	end
 
-	chatNote = function(commandType: string)
+	chatNote = function(commandType: string, origin: string?)
 		if commandType == "chat_append" or commandType == "screenshot_check" then
 			return
 		end
 		chatState.lastCommandAt = os.clock()
 		chatState.lastLabel = COMMAND_LABELS[commandType] or ("executando " .. commandType)
+		chatState.lastOrigin = origin
 		chatState.commands += 1
 	end
 

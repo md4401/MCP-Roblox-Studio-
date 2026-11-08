@@ -8,11 +8,13 @@
  *   POST /chat?session=<id>  -> mensagem do painel de chat do Studio (texto ou veredito de permissão)
  *   GET  /health             -> estado da ponte
  *
- * Só uma janela do Studio fica ativa por vez: um /hello novo substitui a sessão anterior,
- * e os polls da sessão antiga recebem 409 com reason "superseded".
+ * Várias janelas do Studio podem ficar conectadas ao mesmo tempo, cada uma com o seu windowId (plugin novo).
+ * Um /hello com o mesmo windowId (ou de um plugin antigo, sem windowId) substitui a sessão anterior daquela
+ * janela, e os polls da sessão antiga recebem 409 com reason "superseded".
+ * Outras sessões do Claude chegam pela ponte compartilhada (rotas /relay/*, ver server.ts).
  */
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const DEFAULT_PORT = 44877;
 
 /** Comando enviado ao plugin. */
@@ -20,6 +22,8 @@ export interface BridgeCommand {
   id: string;
   type: string;
   params: Record<string, unknown>;
+  /** Rótulo da sessão do Claude que mandou (aparece no Ctrl+Z e no status do chat). */
+  origin?: string;
 }
 
 /** Resultado devolvido pelo plugin. */
@@ -30,6 +34,8 @@ export type BridgeResult =
 /** Informações enviadas pelo plugin em /hello. */
 export interface StudioSession {
   sessionId: string;
+  /** Identifica a janela do Studio (o plugin sorteia ao carregar); "legacy" para plugins antigos. */
+  windowId: string;
   placeName?: string;
   placeId?: number;
   gameId?: number;
@@ -66,12 +72,16 @@ export interface SelectionItem {
 }
 
 /** Corpo de POST /chat: o que o painel de chat do Studio envia ao servidor. */
-export type ChatInbound =
+export type ChatInbound = (
   | { kind: "message"; text: string; selection?: (string | SelectionItem)[] }
   /** Imagem anexada pelo botão do painel (base64), com um texto opcional. */
   | { kind: "attachment"; name: string; data: string; text?: string }
   /** Aviso do painel para o Claude (ex.: o usuário desfez a última resposta). */
   | { kind: "note"; text: string }
-  | { kind: "verdict"; requestId: string; behavior: "allow" | "deny" };
+  | { kind: "verdict"; requestId: string; behavior: "allow" | "deny" }
+) & {
+  /** Sessão do Claude que deve receber (escolhida no seletor do painel); sem isso, a padrão daquela janela. */
+  target?: string;
+};
 
 export type ChatHandler = (input: ChatInbound) => Promise<{ ok: boolean; error?: string; file?: string }>;

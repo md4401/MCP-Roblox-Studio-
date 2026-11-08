@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../src/bridge/protocol.js";
 import { request as httpRequest } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { StudioBridge } from "../src/bridge/server.js";
@@ -28,7 +29,7 @@ describe("StudioBridge", () => {
   it("registra a sessão no /hello e expõe no /health", async () => {
     plugin = new FakePlugin(base);
     const hello = await plugin.hello({ placeName: "Meu Jogo", placeId: 42, pluginVersion: "0.2.0" });
-    expect(hello).toMatchObject({ ok: true, protocolVersion: 2 });
+    expect(hello).toMatchObject({ ok: true, protocolVersion: PROTOCOL_VERSION });
     expect(hello.sessionId).toEqual(expect.any(String));
     expect(bridge.isConnected()).toBe(true);
     expect(bridge.session).toMatchObject({ placeName: "Meu Jogo", placeId: 42 });
