@@ -362,6 +362,12 @@ describe("chat do Studio (canal do Claude Code)", () => {
       "p.blocks",
       "Copiar código",
       "playtestActive = true",
+      // várias sessões do Claude: seletor, rótulo de quem respondeu e desfazer só da sessão da resposta
+      '"/chat/sessions?session="',
+      '"Para: " .. target.label',
+      "aiHistory.origins[index] == from",
+      "target = fromId",
+      "windowId = WINDOW_ID",
     ]) {
       expect(plugin, needle).toContain(needle);
     }
