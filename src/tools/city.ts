@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { ROAD_KINDS, roadNodes, TRAIL_MATERIALS, type Point } from "../roads.js";
 import { cityNodes, describePlan } from "../city.js";
 import { PALETTES } from "../presets/palettes.js";
@@ -10,7 +10,7 @@ import { safe, text } from "./util.js";
 
 const point = z.array(z.number()).length(2);
 
-export function registerRoadTool(server: McpServer, bridge: StudioBridge): void {
+export function registerRoadTool(server: McpServer, bridge: StudioLink): void {
   server.registerTool(
     "studio_road",
     {
@@ -40,7 +40,7 @@ export function registerRoadTool(server: McpServer, bridge: StudioBridge): void 
 
 const vec3 = z.array(z.number()).length(3);
 
-export function registerCityTool(server: McpServer, bridge: StudioBridge): void {
+export function registerCityTool(server: McpServer, bridge: StudioLink): void {
   server.registerTool(
     "studio_city",
     {

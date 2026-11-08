@@ -74,6 +74,11 @@ export class ProjectStore {
     this.dir = join(rootDir, ".roblox-ai");
   }
 
+  /** Pasta do projeto (a que contém .roblox-ai). */
+  get root(): string {
+    return dirname(this.dir);
+  }
+
   private get projectFile(): string {
     return join(this.dir, "project.json");
   }

@@ -31,7 +31,10 @@ export interface WindowInfo {
   placeId?: number;
   gameId?: number;
   pluginVersion?: string;
+  protocolVersion?: number;
   connectedAt: string;
+  /** Esta conexão substituiu outra da mesma janela que ainda estava ativa. */
+  replacedPrevious?: boolean;
   /** Há um jogo (studio_play / playtest com prints) rodando nesta janela. */
   playing?: boolean;
 }

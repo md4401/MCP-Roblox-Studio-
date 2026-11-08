@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { PlayError } from "../bridge/play.js";
 import { loadHarness } from "../harness.js";
 import {
@@ -42,7 +42,7 @@ interface Session {
 
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
-export function registerPlayTool(server: McpServer, bridge: StudioBridge, capture: CaptureFn = takeScreenshot, shotsDir?: string): void {
+export function registerPlayTool(server: McpServer, bridge: StudioLink, capture: CaptureFn = takeScreenshot, shotsDir?: string): void {
   let session: Session | null = null;
 
   const endedMessage = (s: Session): string => {

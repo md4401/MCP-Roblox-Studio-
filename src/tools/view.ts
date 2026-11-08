@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { SCREENSHOT_BLOCKED, saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
 import { ShotTaker, type ProcessedShot } from "../shotCheck.js";
 import { safe, text } from "./util.js";
@@ -97,7 +97,7 @@ export function renderMap(m: MapSample): string {
 }
 
 /** Pergunta ao plugin se o usuário ligou "Capturas de tela pela IA". Lança o erro da ponte (plugin antigo explicado). */
-async function askScreenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+async function askScreenshotsAllowed(bridge: StudioLink): Promise<boolean> {
   try {
     return ((await bridge.call("screenshot_check", {}, 10_000)) as { allowed?: boolean }).allowed === true;
   } catch (err) {
@@ -108,12 +108,12 @@ async function askScreenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
 }
 
 /** true se o usuário ligou "Capturas de tela pela IA" (false também se não der para perguntar ao plugin). */
-export async function screenshotsAllowed(bridge: StudioBridge): Promise<boolean> {
+export async function screenshotsAllowed(bridge: StudioLink): Promise<boolean> {
   return askScreenshotsAllowed(bridge).catch(() => false);
 }
 
 /** Falha cedo, com a explicação, se o usuário não ligou "Capturas de tela pela IA" no painel do plugin. */
-export async function ensureScreenshotsAllowed(bridge: StudioBridge): Promise<void> {
+export async function ensureScreenshotsAllowed(bridge: StudioLink): Promise<void> {
   if (!(await askScreenshotsAllowed(bridge))) throw new Error(SCREENSHOT_BLOCKED);
 }
 
@@ -130,7 +130,7 @@ export function shotWarnings(shot: ProcessedShot): string {
 
 export function registerViewTool(
   server: McpServer,
-  bridge: StudioBridge,
+  bridge: StudioLink,
   capture: CaptureFn = takeScreenshot,
   shotsDir?: string,
 ): void {

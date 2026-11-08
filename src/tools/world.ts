@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { PREFABS, prefabNodes } from "../prefabs.js";
 import { PALETTES } from "../presets/palettes.js";
 import { ROOFS, SIDES, STRUCTURE_KINDS, structureNodes, type StructureRequest } from "../structures.js";
@@ -20,7 +20,7 @@ export function builtModelPaths(built: BuildResult, parent: string, modelNames: 
   return built.roots?.length ? built.roots : modelNames.map((m) => `${parent}/${m}`);
 }
 
-export function registerWorldTools(server: McpServer, bridge: StudioBridge): void {
+export function registerWorldTools(server: McpServer, bridge: StudioLink): void {
   server.registerTool(
     "studio_terrain",
     {

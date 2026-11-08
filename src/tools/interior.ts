@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { FURNITURE } from "../furniture.js";
 import { ROOM_DESCRIPTIONS, ROOM_PRESETS, furnitureOne, roomNodes, type RoomPreset } from "../interior.js";
 import { PALETTES } from "../presets/palettes.js";
@@ -29,7 +29,7 @@ const SUGGESTED: Record<RoomPreset, string> = {
   sala_de_jantar: "14x12",
 };
 
-export function registerInteriorTool(server: McpServer, bridge: StudioBridge): void {
+export function registerInteriorTool(server: McpServer, bridge: StudioLink): void {
   server.registerTool(
     "studio_interior",
     {

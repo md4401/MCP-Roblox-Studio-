@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { StudioBridge } from "./bridge/server.js";
+import type { StudioLink } from "./bridge/link.js";
 import type { ProjectStore } from "./project/store.js";
 import { CHANNEL_CAPABILITIES, ChatChannel } from "./chat.js";
 import { WORKFLOW, registerPrompts } from "./prompts.js";
@@ -29,7 +29,7 @@ import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 export { SERVER_NAME, SERVER_VERSION };
 
 export function createMcpServer(
-  bridge: StudioBridge,
+  bridge: StudioLink,
   store: ProjectStore,
   opts: {
     kitsDir?: string;

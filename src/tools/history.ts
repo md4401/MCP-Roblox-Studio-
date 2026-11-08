@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { safe, text } from "./util.js";
 
 interface Snapshot {
@@ -10,7 +10,7 @@ interface Snapshot {
   descendants: number;
 }
 
-export function registerHistoryTool(server: McpServer, bridge: StudioBridge): void {
+export function registerHistoryTool(server: McpServer, bridge: StudioLink): void {
   server.registerTool(
     "studio_history",
     {

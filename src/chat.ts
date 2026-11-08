@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "./bridge/server.js";
+import type { StudioLink } from "./bridge/link.js";
 import type { ChatInbound, SelectionItem } from "./bridge/protocol.js";
 import { decodeImage } from "./imageCompare.js";
 
@@ -87,7 +87,7 @@ export class ChatChannel {
 
   constructor(
     private readonly server: McpServer,
-    private readonly bridge: StudioBridge,
+    private readonly bridge: StudioLink,
     private readonly now: () => number = () => Date.now(),
     /** Onde as imagens anexadas no painel são salvas (.roblox-ai/references). */
     private readonly referencesDir?: string,

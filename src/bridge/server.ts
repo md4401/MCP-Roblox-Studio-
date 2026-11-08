@@ -200,7 +200,9 @@ export class StudioBridge implements StudioLink {
       placeId: s.placeId,
       gameId: s.gameId,
       pluginVersion: s.pluginVersion,
+      protocolVersion: s.protocolVersion,
       connectedAt: s.connectedAt,
+      ...(s.replacedPrevious ? { replacedPrevious: true } : {}),
       ...(this.plays.playingIn(s.windowId) ? { playing: true } : {}),
     };
   }
@@ -824,21 +826,27 @@ export class StudioBridge implements StudioLink {
 
       case "POST /relay/play/open": {
         const timeoutMs = typeof body.timeoutMs === "number" ? body.timeoutMs : 75_000;
-        const opened = this.plays.open(
-          clientId,
-          timeoutMs,
-          body.shots === true
-            ? {
-                onShot: async (request) =>
-                  (await this.sendEvent(clientId, "shot", { token: opened.token, ...request }, 120_000)) as {
-                    ok: boolean;
-                    index?: number;
-                    error?: string;
-                  },
-              }
-            : {},
-        );
-        return sendJson(res, 200, { ok: true, token: opened.token });
+        // O cliente sorteia o token (precisa dele na hora para mandar o run_playtest).
+        const token = typeof body.token === "string" && /^[0-9a-f-]{20,64}$/i.test(body.token) ? body.token : undefined;
+        if (!token) throw new ClientError("token de jogo inválido");
+        try {
+          this.plays.open(clientId, timeoutMs, {
+            token,
+            ...(body.shots === true
+              ? {
+                  onShot: async (request) =>
+                    (await this.sendEvent(clientId, "shot", { token, ...request }, 120_000)) as {
+                      ok: boolean;
+                      index?: number;
+                      error?: string;
+                    },
+                }
+              : {}),
+          });
+        } catch (err) {
+          return sendJson(res, 200, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return sendJson(res, 200, { ok: true, token });
       }
 
       case "POST /relay/play/hello": {

@@ -79,9 +79,9 @@ export class PlayChannel {
    * Abre uma sessão e espera o jogo dizer olá (ou falha em `timeoutMs`). Devolve o token a entregar ao harness.
    * `onShot` atende os prints pedidos pelo jogo (sem ele, /play/shot responde que não há prints nesta sessão).
    */
-  open(timeoutMs: number, opts: { onShot?: ShotRequestHandler } = {}): { token: string; hello: Promise<void> } {
+  open(timeoutMs: number, opts: { onShot?: ShotRequestHandler; token?: string } = {}): { token: string; hello: Promise<void> } {
     if (this.token) throw new PlayError("já existe uma sessão de jogo aberta: encerre com action stop");
-    const token = randomUUID();
+    const token = opts.token ?? randomUUID();
     this.token = token;
     this.onShot = opts.onShot ?? null;
     this.ready = false;
@@ -262,8 +262,9 @@ export class PlayRegistry {
     for (const [token, entry] of this.entries) if (!entry.channel.active) this.entries.delete(token);
   }
 
-  open(owner: string, timeoutMs: number, opts: { onShot?: ShotRequestHandler } = {}): { token: string; hello: Promise<void> } {
+  open(owner: string, timeoutMs: number, opts: { onShot?: ShotRequestHandler; token?: string } = {}): { token: string; hello: Promise<void> } {
     this.prune();
+    if (opts.token && this.entries.has(opts.token)) throw new PlayError("token de jogo repetido");
     const channel = new PlayChannel(this.pollTimeoutMs, this.maxBodyBytes);
     const opened = channel.open(timeoutMs, opts);
     this.entries.set(opened.token, { channel, owner });

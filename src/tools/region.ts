@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { PALETTES } from "../presets/palettes.js";
 import { SETUP_DESCRIPTIONS, SETUP_PRESETS, describeColors, matchStyle, restyleRules, setupRules, spawnNodes, type BulkRule, type StyleColor } from "../region.js";
 import { formatBuild, type BuildResult } from "./format.js";
@@ -22,7 +22,7 @@ interface Bounds {
   yaw: number;
 }
 
-export function registerRegionTool(server: McpServer, bridge: StudioBridge): void {
+export function registerRegionTool(server: McpServer, bridge: StudioLink): void {
   async function bulk(path: string, rules: BulkRule[], region?: { center: number[]; size: number[] }, dryRun = false): Promise<BulkResult> {
     return (await bridge.call("bulk_set", { path, rules, region, dryRun }, 180_000)) as BulkResult;
   }

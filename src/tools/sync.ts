@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import {
   hashSource,
   isScriptClass,
@@ -46,7 +46,7 @@ function list<T>(items: T[]): T[] | undefined {
   return items.length ? items : undefined;
 }
 
-export function registerSyncTools(server: McpServer, bridge: StudioBridge, scriptsDir: string): void {
+export function registerSyncTools(server: McpServer, bridge: StudioLink, scriptsDir: string): void {
   server.registerTool(
     "studio_pull_scripts",
     {

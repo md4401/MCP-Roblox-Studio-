@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { safe, text } from "./util.js";
 
 export interface AssetHit {
@@ -75,7 +75,7 @@ interface InsertResult {
   removedScripts: boolean;
 }
 
-export function registerAssetTool(server: McpServer, bridge: StudioBridge, get: Fetcher = defaultFetch): void {
+export function registerAssetTool(server: McpServer, bridge: StudioLink, get: Fetcher = defaultFetch): void {
   server.registerTool(
     "studio_asset",
     {
