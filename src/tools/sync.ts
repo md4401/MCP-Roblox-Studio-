@@ -16,6 +16,7 @@ import {
   type StudioScript,
 } from "../sync.js";
 import { json, safe } from "./util.js";
+import { dirOf, type DirRef } from "../paths.js";
 
 interface ListScriptsResult {
   count: number;
@@ -46,19 +47,20 @@ function list<T>(items: T[]): T[] | undefined {
   return items.length ? items : undefined;
 }
 
-export function registerSyncTools(server: McpServer, bridge: StudioLink, scriptsDir: string): void {
+export function registerSyncTools(server: McpServer, bridge: StudioLink, scriptsRef: DirRef): void {
   server.registerTool(
     "studio_pull_scripts",
     {
       title: "Baixar scripts para o disco",
       description:
-        `Studio -> arquivos .luau em ${scriptsDir} (para Read/Grep/Edit e git). Não sobrescreve arquivos editados sem force (studio_help sync).`,
+        `Studio -> arquivos .luau em ${dirOf(scriptsRef)} (para Read/Grep/Edit e git). Não sobrescreve arquivos editados sem force (studio_help sync).`,
       inputSchema: {
         root: z.string().default("game"),
         force: z.boolean().default(false),
       },
     },
     safe(async ({ root, force }) => {
+      const scriptsDir = dirOf(scriptsRef);
       const studio = (await bridge.call("list_scripts", { root }, LONG)) as ListScriptsResult;
       const manifest = await readManifest(scriptsDir);
       const plan = await planPull(scriptsDir, manifest, studio.scripts, force, root, !studio.truncated);
@@ -105,7 +107,7 @@ export function registerSyncTools(server: McpServer, bridge: StudioLink, scripts
     {
       title: "Enviar scripts do disco para o Studio",
       description:
-        `Arquivos alterados/novos de ${scriptsDir} -> Studio, num só Ctrl+Z. Conflito se também mudou no Studio (force envia).`,
+        `Arquivos alterados/novos de ${dirOf(scriptsRef)} -> Studio, num só Ctrl+Z. Conflito se também mudou no Studio (force envia).`,
       inputSchema: {
         files: z
           .array(z.string())
@@ -117,6 +119,7 @@ export function registerSyncTools(server: McpServer, bridge: StudioLink, scripts
       },
     },
     safe(async ({ files, force, dryRun, createFolders }) => {
+      const scriptsDir = dirOf(scriptsRef);
       const manifest = await readManifest(scriptsDir);
       const { changes, deleted, invalid } = await localChanges(scriptsDir, manifest);
       const wanted = files ? new Set(files.map((f) => f.replace(/\\/g, "/"))) : null;
@@ -196,10 +199,11 @@ export function registerSyncTools(server: McpServer, bridge: StudioLink, scripts
     {
       title: "Estado da sincronização",
       description:
-        `"git status" entre ${scriptsDir} e o Studio: mudou no disco, no Studio, nos dois, novos e apagados.`,
+        `"git status" entre ${dirOf(scriptsRef)} e o Studio: mudou no disco, no Studio, nos dois, novos e apagados.`,
       annotations: { readOnlyHint: true },
     },
     safe(async () => {
+      const scriptsDir = dirOf(scriptsRef);
       const manifest = await readManifest(scriptsDir);
       const studio = (await bridge.call("list_scripts", { root: "game" }, LONG)) as ListScriptsResult;
       const { changes, deleted, invalid } = await localChanges(scriptsDir, manifest);

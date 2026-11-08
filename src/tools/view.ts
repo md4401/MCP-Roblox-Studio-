@@ -5,6 +5,7 @@ import type { StudioLink } from "../bridge/link.js";
 import { SCREENSHOT_BLOCKED, saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
 import { ShotTaker, type ProcessedShot } from "../shotCheck.js";
 import { safe, text } from "./util.js";
+import { dirOf, type DirRef } from "../paths.js";
 
 export interface MapSample {
   center: [number, number];
@@ -132,7 +133,7 @@ export function registerViewTool(
   server: McpServer,
   bridge: StudioLink,
   capture: CaptureFn = takeScreenshot,
-  shotsDir?: string,
+  shotsDir?: DirRef,
 ): void {
   const taker = new ShotTaker(capture);
   server.registerTool(
@@ -172,7 +173,7 @@ export function registerViewTool(
         } finally {
           if (markers !== null) await bridge.call("viewport_markers", { show: false }, 10_000).catch(() => undefined);
         }
-        const file = shotsDir ? await saveScreenshot(shotsDir, "tela", shot.data) : undefined;
+        const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "tela", shot.data) : undefined;
         return {
           content: [
             { type: "image", data: shot.data, mimeType: "image/png" },
@@ -195,7 +196,7 @@ export function registerViewTool(
       if (args.mode === "focus") return text(`Câmera apontada: ${where}.`);
       try {
         const shot = await taker.take({ focus: true, markers: prepared.markers === true, viewport: viewportOf(prepared) });
-        const file = shotsDir ? await saveScreenshot(shotsDir, "vista", shot.data) : undefined;
+        const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "vista", shot.data) : undefined;
         return {
           content: [
             { type: "image", data: shot.data, mimeType: "image/png" },

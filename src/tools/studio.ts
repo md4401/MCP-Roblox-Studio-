@@ -34,6 +34,7 @@ import {
 import { formatPerf, type PerfData } from "./perf.js";
 import { json, safe, text } from "./util.js";
 import { ensureScreenshotsAllowed } from "./view.js";
+import { dirOf, type DirRef } from "../paths.js";
 
 // Descrições curtas: o detalhe fica em studio_help (custa tokens só quando usado).
 const path = z.string().describe('Caminho "Servico/Pasta/Nome" (studio_help caminhos)');
@@ -47,8 +48,8 @@ export function registerStudioTools(
   server: McpServer,
   bridge: StudioLink,
   capture: CaptureFn = takeScreenshot,
-  shotsDir?: string,
-  testsDir?: string,
+  shotsDir?: DirRef,
+  testsDir?: DirRef,
   /** Avisos do projeto sobre a janela em uso (lugar diferente do ligado, pasta errada): ver project/registry.ts. */
   projectNotes?: (window: WindowInfo | undefined) => Promise<string | undefined>,
 ): void {
@@ -509,7 +510,7 @@ export function registerStudioTools(
       const rasters: Raster[] = [];
       for (const shot of shots) {
         const file =
-          shot.data && shotsDir ? await saveScreenshot(shotsDir, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
+          shot.data && dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
         lines.push(`- ${describeShot(shot, report.startedWall, report.timeline ?? [], report.durationSeconds)}${file ? ` — ${file}` : ""}`);
         if (shot.data) {
           content.push({ type: "image", data: shot.data, mimeType: "image/png" });
@@ -519,7 +520,7 @@ export function registerStudioTools(
       }
       if (rasters.length >= 3) {
         const sheet = contactSheet(rasters).toString("base64");
-        const file = shotsDir ? await saveScreenshot(shotsDir, "playtest-sequencia", sheet) : undefined;
+        const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "playtest-sequencia", sheet) : undefined;
         content.unshift({ type: "image", data: sheet, mimeType: "image/png" });
         lines.push(`Primeira imagem: os ${rasters.length} prints lado a lado, numerados na ordem${file ? ` (${file})` : ""}.`);
       }
@@ -549,16 +550,16 @@ export function registerStudioTools(
     },
     safe(async ({ save, scenario, includeOutput, ...params }): Promise<CallToolResult> => {
       if (scenario !== undefined) {
-        if (!testsDir) throw new Error("testes salvos precisam de um projeto (project_init)");
+        if (!dirOf(testsDir)) throw new Error("testes salvos precisam de um projeto (project_init)");
         if (scenario.trim().toLowerCase() === "all") return runAllScenarios(includeOutput);
-        const saved = await loadScenario(testsDir, scenario);
+        const saved = await loadScenario(dirOf(testsDir)!, scenario);
         const run = await runPlaytest(fromScenario(saved), includeOutput, `Teste salvo "${saved.name}"`);
         return { content: [...run.content, { type: "text", text: run.lines.join("\n") }] };
       }
       let savedNote = "";
       if (save !== undefined) {
-        if (!testsDir) throw new Error("testes salvos precisam de um projeto (project_init)");
-        const file = await saveScenario(testsDir, { name: save, ...params });
+        if (!dirOf(testsDir)) throw new Error("testes salvos precisam de um projeto (project_init)");
+        const file = await saveScenario(dirOf(testsDir)!, { name: save, ...params });
         savedNote = `Teste salvo em ${file}: rode de novo com scenario "${scenarioName(save)}" (ou "all").`;
       }
       const run = await runPlaytest(params, includeOutput, "Playtest");
@@ -569,14 +570,14 @@ export function registerStudioTools(
 
   /** Roda todos os testes salvos, um depois do outro, e devolve a tabela passou/falhou. */
   async function runAllScenarios(includeOutput: boolean): Promise<CallToolResult> {
-    const names = (await listScenarios(testsDir!)).slice(0, MAX_SCENARIOS_PER_RUN);
+    const names = (await listScenarios(dirOf(testsDir)!)).slice(0, MAX_SCENARIOS_PER_RUN);
     if (!names.length) throw new Error('nenhum teste salvo ainda: rode studio_run_playtest com save: "nome"');
     const rows: string[] = [];
     const details: string[] = [];
     let passed = 0;
     for (const name of names) {
       try {
-        const saved = await loadScenario(testsDir!, name);
+        const saved = await loadScenario(dirOf(testsDir)!, name);
         // Em lote, os prints ficam só nos arquivos (a resposta traria imagens demais).
         const run = await runPlaytest(fromScenario(saved), includeOutput, `Teste "${name}"`);
         const ok = run.report.ok !== false;
@@ -589,7 +590,7 @@ export function registerStudioTools(
         rows.push(`✗ ${name} — não rodou: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    const total = await listScenarios(testsDir!);
+    const total = await listScenarios(dirOf(testsDir)!);
     const head = `Testes salvos: ${passed}/${names.length} passaram${total.length > names.length ? ` (rodei os primeiros ${names.length} de ${total.length})` : ""}.`;
     return { content: [{ type: "text", text: [head, ...rows, ...(details.length ? ["", "Detalhes das falhas:", ...details] : [])].join("\n") }] };
   }

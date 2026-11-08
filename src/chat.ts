@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { StudioLink } from "./bridge/link.js";
 import type { ChatInbound, SelectionItem } from "./bridge/protocol.js";
 import { decodeImage } from "./imageCompare.js";
+import { dirOf, type DirRef } from "./paths.js";
 
 /** Tamanho máximo de uma mensagem do chat (o resto é recusado com um aviso no painel). */
 export const MAX_CHAT_CHARS = 4000;
@@ -90,7 +91,7 @@ export class ChatChannel {
     private readonly bridge: StudioLink,
     private readonly now: () => number = () => Date.now(),
     /** Onde as imagens anexadas no painel são salvas (.roblox-ai/references). */
-    private readonly referencesDir?: string,
+    private readonly referencesRef?: DirRef,
   ) {
     server.server.setNotificationHandler(PermissionRequestSchema, async ({ params }) => {
       this.pendingPermissions.add(params.request_id);
@@ -144,7 +145,8 @@ export class ChatChannel {
 
   /** Imagem anexada no painel: salva em .roblox-ai/references e avisa o Claude onde ela está. */
   async attachment(name: string, base64: string, rawText?: string): Promise<{ ok: boolean; error?: string; file?: string }> {
-    if (!this.referencesDir) return { ok: false, error: "anexos precisam de uma pasta de projeto" };
+    const referencesDir = dirOf(this.referencesRef);
+    if (!referencesDir) return { ok: false, error: "anexos precisam de uma pasta de projeto" };
     if (base64.length > Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) + 8) return { ok: false, error: "imagem grande demais (máximo 8 MB)" };
     const text = (rawText ?? "").trim();
     if (text.length > MAX_CHAT_CHARS) return { ok: false, error: `mensagem grande demais (${text.length} de ${MAX_CHAT_CHARS} caracteres)` };
@@ -162,9 +164,9 @@ export class ChatChannel {
     const slow = this.throttle();
     if (slow) return { ok: false, error: slow };
     const base = name.replace(/\.[a-z0-9]+$/i, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "imagem";
-    await mkdir(this.referencesDir, { recursive: true });
+    await mkdir(referencesDir, { recursive: true });
     const fileName = `${base}-${stamp(this.now())}.${kind}`;
-    const file = join(this.referencesDir, fileName);
+    const file = join(referencesDir, fileName);
     await writeFile(file, buf);
     await this.send(
       `${text || "Anexei uma imagem de referência."}\n\n[Imagem anexada no painel do Studio: ${file}${dims}. ` +
