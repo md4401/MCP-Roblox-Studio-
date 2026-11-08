@@ -29,7 +29,8 @@ Claude Code ──stdio (MCP)──> servidor Node ──HTTP 127.0.0.1:44877─
 
 - [Início rápido](#início-rápido) · [Instalação passo a passo (Windows e macOS)](#instalação-passo-a-passo) ·
   [Atualizar](#atualizar) · [Desinstalar](#desinstalar)
-- [Chat dentro do Studio](#chat-dentro-do-studio) · [Como usar](#como-usar) ·
+- [Chat dentro do Studio](#chat-dentro-do-studio) · [Várias sessões e vários jogos](#várias-sessões-e-vários-jogos) ·
+  [Como usar](#como-usar) ·
   [A equipe virtual](#a-equipe-virtual-subagentes) · [Ferramentas](#ferramentas)
 - [Custo em tokens](#custo-em-tokens) · [Solução de problemas](#solução-de-problemas) ·
   [Desenvolvimento](#desenvolvimento) · [Segurança](#segurança) · [Roadmap](#próximos-passos-roadmap)
@@ -398,6 +399,49 @@ a primeira resposta. Só o Studio conectado a este servidor consegue enviar mens
 - Mensagens de até 4.000 caracteres, no máximo uma por segundo.
 
 Sem o chat, tudo continua funcionando normalmente pelo terminal.
+
+## Várias sessões e vários jogos
+
+Dá para abrir **várias sessões do Claude Code ao mesmo tempo** — no mesmo jogo (uma constrói o mapa, outra programa)
+ou cada uma num jogo, com uma janela do Studio por jogo.
+
+- **Ponte compartilhada:** a primeira sessão abre a porta 44877 (o plugin continua falando só com ela). As outras
+  percebem a porta ocupada, leem `~/.roblox-ai-game-builder/hub-44877.json` (um segredo legível só pelo seu usuário) e
+  passam por ela. Se a primeira sessão fechar, uma das outras assume a porta sozinha em poucos segundos e o plugin
+  reconecta; um comando que estava no meio do caminho pede para tentar de novo.
+- **Várias janelas do Studio:** cada janela conecta e fica conectada (não derruba mais a outra). Cada sessão do
+  Claude manda os comandos para:
+  1. a janela que ela fixou (`studio_status` com `use: "<nome do lugar>"`; `"auto"` desfaz);
+  2. senão, a janela do lugar ligado ao projeto dela;
+  3. senão, a única janela aberta.
+
+  Com várias janelas e nenhum critério, a ferramenta explica como escolher em vez de adivinhar.
+- **Mesmo jogo, várias sessões:**
+  - os comandos entram na fila da janela, em ordem;
+  - o Ctrl+Z mostra quem fez cada alteração (`AI (Obby do Rafa): build #12`);
+  - o `studio_status` lista as sessões e o último comando de cada uma;
+  - a memória do projeto tem uma trava, para duas sessões não perderem o que a outra gravou.
+- **Jogo rodando:** um `studio_play` ou playtest trava só a janela daquele jogo; as outras continuam editáveis.
+- **Chat:** com duas ou mais sessões, a barra do painel mostra **Para: <sessão> ▾**. Clique para escolher quem recebe
+  as mensagens; o padrão é a sessão ligada ao lugar daquela janela. As respostas e os pedidos de permissão dizem de
+  qual sessão vieram, e o **Desfazer esta resposta** só desfaz as alterações daquela sessão.
+- **Nome da sessão:** é o nome do projeto (ou da pasta). Para trocar, use `RAGB_SESSION_NAME`.
+
+**Memória por jogo:**
+- Cada pasta continua sendo um projeto (`.roblox-ai/`). Uma lista global, `~/.roblox-ai-game-builder/jogos.json`,
+  guarda todos os seus jogos, com pasta, lugar ligado e última abertura.
+- `project_games` faz quatro coisas:
+  - `list`: mostra os seus jogos;
+  - `open`: troca o projeto desta sessão sem reabrir o Claude; memória, prints, testes salvos, referências e
+    `studio-src` passam a ser da pasta nova;
+  - `link`: liga o projeto à janela do Studio em uso;
+  - `unlink`: desfaz a ligação.
+- Na primeira vez que o Studio conecta com um projeto sem lugar ligado, o lugar é ligado sozinho. Daí em diante:
+  - se o Studio estiver em outro jogo, o `studio_status` e o `project_get_context` avisam;
+  - se o Claude foi aberto na pasta errada (sem projeto) e o lugar aberto é de um jogo conhecido, eles dizem qual jogo
+    abrir (`project_games open "<nome>"`).
+- Lugares publicados são ligados pelo `placeId`; os não publicados, pelo nome do arquivo (não renomeie o arquivo, ou
+  publique o lugar).
 
 ## Como usar
 
@@ -882,7 +926,8 @@ ser trocadas na instalação: `{"name": "moedas", "options": {"CURRENCY_NAME": "
 | Ferramenta | O que faz |
 | --- | --- |
 | `project_init` | Cria o projeto (nome, gênero, ideia) |
-| `project_get_context` | Resumo completo para retomar o trabalho |
+| `project_get_context` | Resumo completo para retomar o trabalho (avisa se o Studio está em outro jogo) |
+| `project_games` | Seus jogos em todas as pastas: `list`, `open` (troca o projeto da sessão), `link` / `unlink` (lugar do Studio) |
 | `project_read_doc` / `project_update_doc` | Documentos `design`, `world`, `systems`, `ui`, `notes` |
 | `project_log_decision` | Registra decisões e motivos |
 | `task_create` / `task_update` / `task_list` | Quadro de tarefas com papéis, status e dependências |
@@ -932,10 +977,11 @@ Se você usa um plano com limite de uso, o consumo sobe: use `/melhorar-design`,
 | O painel mostra *"Aguardando servidor na porta 44877… (ConnectFail)"* | Nenhum servidor está rodando: ele só existe com o **Claude Code aberto**. Abra `claude` (qualquer pasta), deixe aberto e espere ~10 s: o painel conecta sozinho. Para conferir, com o Claude Code aberto: `curl.exe http://127.0.0.1:44877/health` deve mostrar `"ok":true` (no macOS: `curl`); se mostrar erro, rode `claude mcp list` e veja se o servidor está `Connected` |
 | O chat diz *"Ainda sem servidor"* ou *"plugin desconectado"* | Mesma causa: Claude Code fechado ou plugin desconectado. Abra o Claude Code e confira se o **Painel** mostra *Conectado* antes de escrever no chat |
 | `studio_status` diz que o Studio não está conectado | No Studio, aba Plugins → **Conectar**; confira a porta no **Painel** (padrão `44877`) |
-| "A porta 44877 já está em uso" | Outra instância do servidor está aberta (outro Claude Code?). Feche-a, ou veja quem usa a porta no PowerShell com `netstat -ano \| findstr 44877` e encerre com `taskkill /PID <número> /F`; outra saída é usar `RAGB_PORT` e ajustar a porta no plugin |
+| "A porta 44877 está ocupada por um programa que não é a ponte compartilhada" | Outra sessão do Claude com uma versão antiga do servidor (atualize: `npm.cmd run build` e reabra as sessões) ou outro programa na porta: veja quem usa no PowerShell com `netstat -ano \| findstr 44877`. A sessão tenta de novo sozinha a cada 5 s. Duas sessões da versão atual dividem a porta sem erro |
+| "Não sei em qual janela do Studio executar" | Há várias janelas do Studio conectadas: `studio_status` com `use: "<nome do lugar>"`, ou `project_games link` para ligar o projeto àquela janela |
 | O Studio pede/bloqueia acesso a `127.0.0.1` | Permita o acesso quando o Studio perguntar. Se negou, ajuste a permissão do plugin nas configurações de plugins do Studio (o painel mostra "requisições HTTP bloqueadas" se negado) |
 | Mensagem de plugin/protocolo desatualizado | Rode `npm.cmd run build` e `npm.cmd run install-plugin`, depois reinicie o Studio ou reconecte |
-| "Desconectado: outra janela do Studio assumiu" | Só uma janela fica conectada; clique em Conectar na janela que quer usar |
+| "Desconectado: esta janela reconectou em outra sessão" | A mesma janela conectou de novo (ou um plugin antigo em outra janela): clique em Conectar. Com o plugin atual, janelas diferentes ficam conectadas juntas |
 | `studio_reference` diz *"não achei a imagem"* | Salve o arquivo (PNG/JPEG) na pasta do projeto ou em `.roblox-ai/references/` e passe o nome ou o caminho completo |
 | A comparação sai ruim por causa dos painéis do Studio | Use `crop` (frações das bordas) ou esconda Explorer/Properties; deixe a câmera com `from`/`fov` iguais aos da imagem |
 | Captura de tela falha | Ligue **Capturas de tela pela IA** no Painel; no Linux instale `imagemagick` ou `gnome-screenshot` |
@@ -1009,6 +1055,8 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 - Capturas de tela só com a opção ligada no painel do plugin (desligada por padrão); no Windows capturam só a janela
   do Studio, são recortadas na viewport quando os marcadores aparecem e ficam em `.roblox-ai/screenshots/` (apague
   quando quiser).
+- A ponte compartilhada entre sessões do Claude usa rotas `/relay/*` que exigem o segredo de
+  `~/.roblox-ai-game-builder/hub-<porta>.json` (gravado com permissão só para o seu usuário, trocado a cada hub novo).
 - Imagens anexadas pelo chat só são aceitas se forem PNG ou JPEG de verdade (pelo conteúdo), até 8 MB, e ficam em
   `.roblox-ai/references/`.
 - Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).

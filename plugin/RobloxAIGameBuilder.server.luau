@@ -21,7 +21,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.19.0"
+local VERSION = "0.20.0"
 local PROTOCOL_VERSION = 3
 -- Identifica esta janela do Studio na ponte: várias janelas (jogos) podem ficar conectadas ao mesmo tempo.
 local WINDOW_ID = game:GetService("HttpService"):GenerateGUID(false)
