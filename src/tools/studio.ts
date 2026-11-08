@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { PROTOCOL_VERSION } from "../bridge/protocol.js";
-import type { StudioBridge } from "../bridge/server.js";
+import { describeWindows, findWindow, type StudioLink, type WindowInfo } from "../bridge/link.js";
 import { loadHarness, wrapChecks } from "../harness.js";
 import { contactSheet, decodeImage, type Raster } from "../imageCompare.js";
 import { ShotScheduler, describeShot, planShotTimes, type Shot } from "../playtestShots.js";
@@ -34,6 +34,7 @@ import {
 import { formatPerf, type PerfData } from "./perf.js";
 import { json, safe, text } from "./util.js";
 import { ensureScreenshotsAllowed } from "./view.js";
+import { dirOf, type DirRef } from "../paths.js";
 
 // Descrições curtas: o detalhe fica em studio_help (custa tokens só quando usado).
 const path = z.string().describe('Caminho "Servico/Pasta/Nome" (studio_help caminhos)');
@@ -45,10 +46,12 @@ const LONG_SCRIPT_LINES = 300;
 
 export function registerStudioTools(
   server: McpServer,
-  bridge: StudioBridge,
+  bridge: StudioLink,
   capture: CaptureFn = takeScreenshot,
-  shotsDir?: string,
-  testsDir?: string,
+  shotsDir?: DirRef,
+  testsDir?: DirRef,
+  /** Avisos do projeto sobre a janela em uso (lugar diferente do ligado, pasta errada): ver project/registry.ts. */
+  projectNotes?: (window: WindowInfo | undefined) => Promise<string | undefined>,
 ): void {
   const call = <T = unknown>(type: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
     bridge.call<T>(type, params, timeoutMs);
@@ -57,38 +60,74 @@ export function registerStudioTools(
     "studio_status",
     {
       title: "Estado do Studio",
-      description: "Conexão com o Studio, lugar aberto e versões. Use primeiro se algo studio_* falhar.",
+      description:
+        'Conexão com o Studio, lugar aberto, versões e, com várias janelas do Studio ou sessões do Claude, a lista delas. use: "<nome do lugar ou placeId>" fixa esta sessão numa janela ("auto" desfaz). Use primeiro se algo studio_* falhar.',
+      inputSchema: { use: z.string().max(200).optional() },
       annotations: { readOnlyHint: true },
     },
-    safe(async () => {
+    safe(async ({ use }) => {
+      if (use !== undefined) {
+        if (use.trim().toLowerCase() === "auto") {
+          bridge.target = { ...bridge.target, pin: undefined };
+        } else {
+          const listed = await bridge.status();
+          const found = findWindow(listed.windows, use);
+          if (!found) throw new Error(`nenhuma janela do Studio com "${use}"; conectadas: ${describeWindows(listed.windows) || "nenhuma"}`);
+          bridge.target = { ...bridge.target, pin: found.windowId };
+        }
+      }
+      const st = await bridge.status();
+      const window = st.window;
       const base = {
-        bridgePort: bridge.port,
-        bridgeError: bridge.startError ?? undefined,
-        connected: bridge.isConnected(),
-        session: bridge.session ?? undefined,
+        bridgePort: st.port,
+        bridgeError: st.error,
+        bridgeRole: st.role === "hub" ? "esta sessão abriu a ponte" : st.role === "client" ? "esta sessão passa pela ponte de outra sessão" : "sem ponte",
+        connected: !!window,
+        thisSession: st.label,
+        session: window,
+        ...(bridge.target.pin ? { pinned: true } : {}),
+        ...(st.windows.length > 1
+          ? { windows: st.windows.map((w) => ({ place: w.placeName, placeId: w.placeId, playing: w.playing, inUse: w.windowId === window?.windowId })) }
+          : {}),
+        ...(st.clients.length > 1
+          ? {
+              claudeSessions: st.clients.map((c) => ({
+                label: c.label,
+                me: c.clientId === st.clientId,
+                lastCommand: c.lastCommand,
+                at: c.lastCommandAt,
+              })),
+            }
+          : {}),
       };
-      if (!base.connected) {
+      const notes = projectNotes ? await projectNotes(window).catch(() => undefined) : undefined;
+      if (!window) {
         return json({
           ...base,
-          hint: "Abra o Roblox Studio, instale o plugin (npm run install-plugin) e clique em Conectar na aba Plugins.",
+          problem: st.windowProblem,
+          ...(notes ? { project: notes } : {}),
+          hint:
+            st.windows.length > 1
+              ? 'Várias janelas do Studio conectadas: escolha com studio_status use: "<nome do lugar>" ou ligue o projeto ao lugar (project_games link).'
+              : "Abra o Roblox Studio, instale o plugin (npm run install-plugin) e clique em Conectar na aba Plugins.",
         });
       }
       const studio = await call("status", {}, 10_000).catch((e: Error) => ({ error: e.message }));
-      const pluginProtocol = base.session?.protocolVersion;
-      const pluginVersion = base.session?.pluginVersion;
+      const pluginProtocol = window.protocolVersion;
+      const pluginVersion = window.pluginVersion;
       let warning: string | undefined;
       if (pluginProtocol !== PROTOCOL_VERSION) {
         warning = `O plugin usa o protocolo ${pluginProtocol ?? "?"} e o servidor o ${PROTOCOL_VERSION}. Atualize o plugin com npm run install-plugin e reinicie o Studio.`;
       } else if (pluginVersion && pluginVersion !== SERVER_VERSION) {
         warning = `O plugin está na versão ${pluginVersion} e o servidor na ${SERVER_VERSION}; ferramentas novas podem falhar. Atualize o plugin com npm run install-plugin e reinicie o Studio.`;
       }
-      if (base.session?.replacedPrevious) {
+      if (window.replacedPrevious) {
         const note =
-          `Esta conexão (${base.session.placeName ?? "?"}, desde ${base.session.connectedAt}) substituiu outra que estava ativa. ` +
-          "Se o usuário não conectou outra janela do Studio, peça para clicar em Conectar na janela certa.";
+          `Esta conexão (${window.placeName ?? "?"}, desde ${window.connectedAt}) substituiu outra da mesma janela que estava ativa. ` +
+          "Se o usuário não reconectou, peça para clicar em Conectar na janela certa.";
         warning = warning ? `${warning} ${note}` : note;
       }
-      return json({ ...base, studio, warning });
+      return json({ ...base, studio, warning, ...(notes ? { project: notes } : {}) });
     }),
   );
 
@@ -471,7 +510,7 @@ export function registerStudioTools(
       const rasters: Raster[] = [];
       for (const shot of shots) {
         const file =
-          shot.data && shotsDir ? await saveScreenshot(shotsDir, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
+          shot.data && dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, `playtest-${shot.index}`, shot.data, shot.capturedAtMs) : undefined;
         lines.push(`- ${describeShot(shot, report.startedWall, report.timeline ?? [], report.durationSeconds)}${file ? ` — ${file}` : ""}`);
         if (shot.data) {
           content.push({ type: "image", data: shot.data, mimeType: "image/png" });
@@ -481,7 +520,7 @@ export function registerStudioTools(
       }
       if (rasters.length >= 3) {
         const sheet = contactSheet(rasters).toString("base64");
-        const file = shotsDir ? await saveScreenshot(shotsDir, "playtest-sequencia", sheet) : undefined;
+        const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "playtest-sequencia", sheet) : undefined;
         content.unshift({ type: "image", data: sheet, mimeType: "image/png" });
         lines.push(`Primeira imagem: os ${rasters.length} prints lado a lado, numerados na ordem${file ? ` (${file})` : ""}.`);
       }
@@ -511,16 +550,16 @@ export function registerStudioTools(
     },
     safe(async ({ save, scenario, includeOutput, ...params }): Promise<CallToolResult> => {
       if (scenario !== undefined) {
-        if (!testsDir) throw new Error("testes salvos precisam de um projeto (project_init)");
+        if (!dirOf(testsDir)) throw new Error("testes salvos precisam de um projeto (project_init)");
         if (scenario.trim().toLowerCase() === "all") return runAllScenarios(includeOutput);
-        const saved = await loadScenario(testsDir, scenario);
+        const saved = await loadScenario(dirOf(testsDir)!, scenario);
         const run = await runPlaytest(fromScenario(saved), includeOutput, `Teste salvo "${saved.name}"`);
         return { content: [...run.content, { type: "text", text: run.lines.join("\n") }] };
       }
       let savedNote = "";
       if (save !== undefined) {
-        if (!testsDir) throw new Error("testes salvos precisam de um projeto (project_init)");
-        const file = await saveScenario(testsDir, { name: save, ...params });
+        if (!dirOf(testsDir)) throw new Error("testes salvos precisam de um projeto (project_init)");
+        const file = await saveScenario(dirOf(testsDir)!, { name: save, ...params });
         savedNote = `Teste salvo em ${file}: rode de novo com scenario "${scenarioName(save)}" (ou "all").`;
       }
       const run = await runPlaytest(params, includeOutput, "Playtest");
@@ -531,14 +570,14 @@ export function registerStudioTools(
 
   /** Roda todos os testes salvos, um depois do outro, e devolve a tabela passou/falhou. */
   async function runAllScenarios(includeOutput: boolean): Promise<CallToolResult> {
-    const names = (await listScenarios(testsDir!)).slice(0, MAX_SCENARIOS_PER_RUN);
+    const names = (await listScenarios(dirOf(testsDir)!)).slice(0, MAX_SCENARIOS_PER_RUN);
     if (!names.length) throw new Error('nenhum teste salvo ainda: rode studio_run_playtest com save: "nome"');
     const rows: string[] = [];
     const details: string[] = [];
     let passed = 0;
     for (const name of names) {
       try {
-        const saved = await loadScenario(testsDir!, name);
+        const saved = await loadScenario(dirOf(testsDir)!, name);
         // Em lote, os prints ficam só nos arquivos (a resposta traria imagens demais).
         const run = await runPlaytest(fromScenario(saved), includeOutput, `Teste "${name}"`);
         const ok = run.report.ok !== false;
@@ -551,7 +590,7 @@ export function registerStudioTools(
         rows.push(`✗ ${name} — não rodou: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    const total = await listScenarios(testsDir!);
+    const total = await listScenarios(dirOf(testsDir)!);
     const head = `Testes salvos: ${passed}/${names.length} passaram${total.length > names.length ? ` (rodei os primeiros ${names.length} de ${total.length})` : ""}.`;
     return { content: [{ type: "text", text: [head, ...rows, ...(details.length ? ["", "Detalhes das falhas:", ...details] : [])].join("\n") }] };
   }

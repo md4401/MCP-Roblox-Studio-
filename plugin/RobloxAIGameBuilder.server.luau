@@ -21,8 +21,10 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.19.0"
-local PROTOCOL_VERSION = 2
+local VERSION = "0.20.0"
+local PROTOCOL_VERSION = 3
+-- Identifica esta janela do Studio na ponte: várias janelas (jogos) podem ficar conectadas ao mesmo tempo.
+local WINDOW_ID = game:GetService("HttpService"):GenerateGUID(false)
 local DEFAULT_PORT = 44877
 local MAX_LOG_ENTRIES = 2000
 local MAX_SCRIPT_ERRORS = 500
@@ -64,7 +66,7 @@ local nextLogId = 1
 
 local ui = {} -- preenchido mais abaixo
 local function refreshUi() end -- substituída quando a UI é criada
-local chatNote: (string) -> () = function(_commandType: string) end -- substituída quando o painel de chat é criado
+local chatNote: (string, string?) -> () = function(_commandType: string, _origin: string?) end -- substituída quando o painel de chat é criado
 -- O chat muda os atalhos enquanto um playtest roda (studio_play / studio_run_playtest).
 local playtestActive = false
 local chatRefreshChips: () -> () = function() end -- substituída quando o painel de chat é criado
@@ -623,7 +625,15 @@ local historyDepth = 0
 
 -- Gravações da IA com nome único ("AI: build #12"): o chat sabe exatamente quais alterações cada resposta fez
 -- e o botão "Desfazer esta resposta" só desfaz essas (para se o topo do Ctrl+Z for outra coisa).
-local aiHistory = { count = 0, names = {} :: { [number]: string }, undone = {} :: { [string]: boolean } }
+local aiHistory = {
+	count = 0,
+	names = {} :: { [number]: string },
+	-- Sessão do Claude que fez cada alteração (com várias sessões, o "Desfazer esta resposta" só conta as dela).
+	origins = {} :: { [number]: string },
+	undone = {} :: { [string]: boolean },
+}
+-- Rótulo da sessão do Claude do comando em execução (vem da ponte em command.origin).
+local currentOrigin: string? = nil
 local AI_HISTORY_KEEP = 400
 pcall(function()
 	ChangeHistoryService.OnUndo:Connect(function(waypoint: string)
@@ -636,7 +646,9 @@ end)
 
 local function withHistory(name: string, fn: () -> any): any
 	local recording = nil
-	local recordingName = ("AI: %s #%d"):format(name, aiHistory.count + 1)
+	local recordingName = if currentOrigin
+		then ("AI (%s): %s #%d"):format(currentOrigin, name, aiHistory.count + 1)
+		else ("AI: %s #%d"):format(name, aiHistory.count + 1)
 	if historyDepth == 0 then
 		pcall(function()
 			recording = ChangeHistoryService:TryBeginRecording(recordingName)
@@ -653,7 +665,9 @@ local function withHistory(name: string, fn: () -> any): any
 		if ok then
 			aiHistory.count += 1
 			aiHistory.names[aiHistory.count] = recordingName
+			aiHistory.origins[aiHistory.count] = currentOrigin or ""
 			aiHistory.names[aiHistory.count - AI_HISTORY_KEEP] = nil
+			aiHistory.origins[aiHistory.count - AI_HISTORY_KEEP] = nil
 		end
 	end
 	if not ok then
@@ -3250,7 +3264,10 @@ end
 
 local function handleCommand(command: any)
 	commandCount += 1
-	chatNote(tostring(command.type))
+	currentOrigin = if type(command.origin) == "string" and command.origin ~= ""
+		then string.sub(command.origin, 1, 60)
+		else nil
+	chatNote(tostring(command.type), currentOrigin)
 	lastActivity = ("%s (%s)"):format(tostring(command.type), os.date("%H:%M:%S"))
 	refreshUi()
 	local handler = handlers[command.type]
@@ -3307,6 +3324,7 @@ local function connectLoop(token: number)
 				placeName = game.Name,
 				placeId = game.PlaceId,
 				gameId = game.GameId,
+				windowId = WINDOW_ID,
 				pluginVersion = VERSION,
 				protocolVersion = PROTOCOL_VERSION,
 			})
@@ -3366,9 +3384,7 @@ local function connectLoop(token: number)
 			end
 		elseif response.StatusCode == 409 then
 			if decodeBody(response).reason == "superseded" then
-				stopWith(
-					"Desconectado: outra janela do Studio assumiu a conexão. Clique em Conectar para retomar aqui."
-				)
+				stopWith("Desconectado: esta janela reconectou em outra sessão. Clique em Conectar para retomar aqui.")
 				break
 			end
 			sessionId = nil
@@ -3693,6 +3709,7 @@ do
 		lastLabel = "",
 		commands = 0,
 		lastReplyAt = 0,
+		lastOrigin = nil :: string?,
 	}
 
 	---------------------------------------------------------------------
@@ -3739,6 +3756,27 @@ do
 	statusLabel.Text = "Desconectado"
 	statusLabel.Parent = statusBar
 	bind(statusLabel, "TextColor3", "MainText")
+
+	-- Com várias sessões do Claude ligadas à ponte: para qual delas vão as mensagens (clique alterna).
+	local targetButton = Instance.new("TextButton")
+	targetButton.AnchorPoint = Vector2.new(1, 0.5)
+	targetButton.Position = UDim2.new(1, -6, 0.5, 0)
+	targetButton.Size = UDim2.new(0, 0, 0, 20)
+	targetButton.AutomaticSize = Enum.AutomaticSize.X
+	targetButton.BorderSizePixel = 0
+	targetButton.Font = Enum.Font.SourceSansSemibold
+	targetButton.TextSize = 13
+	targetButton.Visible = false
+	targetButton.Parent = statusBar
+	local targetPad = Instance.new("UIPadding")
+	targetPad.PaddingLeft = UDim.new(0, 8)
+	targetPad.PaddingRight = UDim.new(0, 8)
+	targetPad.Parent = targetButton
+	local targetCorner = Instance.new("UICorner")
+	targetCorner.CornerRadius = UDim.new(0, 5)
+	targetCorner.Parent = targetButton
+	bind(targetButton, "BackgroundColor3", "Button")
+	bind(targetButton, "TextColor3", "ButtonText")
 
 	-- Lista de mensagens
 	local chatScroll = Instance.new("ScrollingFrame")
@@ -3946,7 +3984,8 @@ do
 		text: string,
 		rich: string?,
 		time: string?,
-		blocks: { any }?
+		blocks: { any }?,
+		from: string?
 	): (Frame, Frame?, TextLabel, { { label: TextLabel, block: any } })
 		chatOrder += 1
 		chatCount += 1
@@ -3973,7 +4012,9 @@ do
 			header.BackgroundTransparency = 1
 			header.Font = Enum.Font.SourceSans
 			header.TextSize = 12
-			header.Text = (if kind == "user" then "Você" else "Claude") .. (if time then " · " .. time else "")
+			header.Text = (if kind == "user" then "Você" else "Claude")
+				.. (if from and kind ~= "user" then " · " .. from else "")
+				.. (if time then " · " .. time else "")
 			header.Parent = row
 			bind(header, "TextColor3", "SubText")
 		end
@@ -4133,10 +4174,11 @@ do
 		rich: string?,
 		time: string?,
 		skipSave: boolean?,
-		blocks: { any }?
+		blocks: { any }?,
+		from: string?
 	): Frame?
 		local stamp = time or os.date("%H:%M")
-		local _, bubble, _, parts = buildRow(kind, text, rich, stamp, blocks)
+		local _, bubble, _, parts = buildRow(kind, text, rich, stamp, blocks, from)
 		if kind == "claude" and bubble then
 			local labels = {}
 			for _, part in parts do
@@ -4154,6 +4196,7 @@ do
 				text = string.sub(text, 1, CHAT_HISTORY_CHARS),
 				rich = if rich and #rich <= CHAT_HISTORY_CHARS then rich else nil,
 				time = stamp,
+				from = from,
 			})
 			saveHistory()
 		end
@@ -4196,10 +4239,11 @@ do
 			text, color = "Aguardando o servidor — abra o Claude Code (npm.cmd run chat)", STATUS_COLORS.thinking
 		elseif now - chatState.lastCommandAt < WORK_WINDOW and chatState.lastCommandAt > 0 then
 			local since = if chatState.thinkingSince then math.floor(now - chatState.thinkingSince) else nil
-			text = ("Trabalhando: %s (%d ações%s)"):format(
+			text = ("Trabalhando: %s (%d ações%s)%s"):format(
 				chatState.lastLabel,
 				chatState.commands,
-				if since then (" · %d s"):format(since) else ""
+				if since then (" · %d s"):format(since) else "",
+				if chatState.lastOrigin then " · " .. chatState.lastOrigin else ""
 			)
 			color = STATUS_COLORS.working
 		elseif chatState.thinkingSince then
@@ -4214,12 +4258,13 @@ do
 		statusDot.BackgroundColor3 = color
 	end
 
-	chatNote = function(commandType: string)
+	chatNote = function(commandType: string, origin: string?)
 		if commandType == "chat_append" or commandType == "screenshot_check" then
 			return
 		end
 		chatState.lastCommandAt = os.clock()
 		chatState.lastLabel = COMMAND_LABELS[commandType] or ("executando " .. commandType)
+		chatState.lastOrigin = origin
 		chatState.commands += 1
 	end
 
@@ -4231,9 +4276,99 @@ do
 	end)
 
 	---------------------------------------------------------------------
+	-- Sessões do Claude (várias podem estar ligadas à ponte)
+	---------------------------------------------------------------------
+	local chatSessions: { { id: string, label: string, default: boolean } } = {}
+	local chatTarget: string? = nil -- escolhida no seletor; nil = a padrão desta janela
+
+	local function currentTarget(): { id: string, label: string, default: boolean }?
+		if chatTarget then
+			for _, entry in chatSessions do
+				if entry.id == chatTarget then
+					return entry
+				end
+			end
+		end
+		for _, entry in chatSessions do
+			if entry.default then
+				return entry
+			end
+		end
+		return chatSessions[1]
+	end
+
+	local function refreshTarget()
+		local visible = #chatSessions > 1
+		targetButton.Visible = visible
+		local target = currentTarget()
+		targetButton.Text = if target then "Para: " .. target.label .. " ▾" else ""
+		statusLabel.Size = if visible
+			then UDim2.new(1, -(34 + targetButton.AbsoluteSize.X + 8), 1, 0)
+			else UDim2.new(1, -34, 1, 0)
+	end
+	targetButton:GetPropertyChangedSignal("AbsoluteSize"):Connect(refreshTarget)
+
+	local function fetchSessions()
+		if not chatSessionId then
+			chatSessions = {}
+			refreshTarget()
+			return
+		end
+		local response = request("GET", "/chat/sessions?session=" .. HttpService:UrlEncode(chatSessionId))
+		if response and response.StatusCode == 200 then
+			local body = decodeBody(response)
+			if type(body.sessions) == "table" then
+				local list = {}
+				for _, entry in body.sessions do
+					if type(entry) == "table" and type(entry.id) == "string" and type(entry.label) == "string" then
+						table.insert(
+							list,
+							{ id = entry.id, label = string.sub(entry.label, 1, 40), default = entry.default == true }
+						)
+					end
+				end
+				chatSessions = list
+			end
+		end
+		refreshTarget()
+	end
+
+	targetButton.MouseButton1Click:Connect(function()
+		if #chatSessions < 2 then
+			return
+		end
+		local current = currentTarget()
+		local index = 1
+		for i, entry in chatSessions do
+			if current and entry.id == current.id then
+				index = i
+			end
+		end
+		local nextEntry = chatSessions[index % #chatSessions + 1]
+		chatTarget = nextEntry.id
+		refreshTarget()
+		addSystem("Mensagens agora vão para: " .. nextEntry.label)
+	end)
+
+	task.spawn(function()
+		local ticks = 0
+		while chatAlive do
+			if ticks % 10 == 0 and chatWidget.Enabled then
+				pcall(fetchSessions)
+			end
+			ticks += 1
+			task.wait(0.5)
+		end
+	end)
+
+	---------------------------------------------------------------------
 	-- Envio
 	---------------------------------------------------------------------
 	local function postChat(body: any): (boolean, string?)
+		-- Mensagens vão para a sessão escolhida no seletor (vereditos e avisos já dizem a sua).
+		if body.target == nil and chatTarget then
+			body.target = chatTarget
+		end
 		if not chatSessionId then
 			if not running then
 				return false, "O plugin está desconectado: clique em Conectar no painel AI Game Builder."
@@ -4301,6 +4436,9 @@ do
 
 	-- Alterações (gravações do Ctrl+Z) feitas pelo Claude desde a última resposta: viram o "Desfazer esta resposta".
 	local turnStart = aiHistory.count
+	-- Até onde cada sessão (pelo rótulo) já teve as alterações contadas numa resposta.
+	local replyCursor: { [string]: number } = {}
+	local lastReplyFromId: string? = nil
 
 	local sendMessage: (string) -> ()
 	local undoLastReply: () -> ()
@@ -4628,13 +4766,14 @@ do
 		return done, nil
 	end
 
-	local function runUndo(names: { string }, button: TextButton?)
+	local function runUndo(names: { string }, button: TextButton?, fromId: string?)
 		local done, problem = undoChanges(names)
 		if done > 0 then
 			addSystem(("Desfeitas %d alteração(ões) da resposta do Claude."):format(done))
 			task.spawn(function()
 				postChat({
 					kind = "note",
+					target = fromId,
 					text = ("O usuário desfez %d alteração(ões) da sua resposta pelo botão do chat (Ctrl+Z)."):format(
 						done
 					),
@@ -4660,11 +4799,11 @@ do
 			addSystem("A última resposta do Claude não mudou nada no lugar (nada para desfazer).")
 			return
 		end
-		runUndo(lastReplyChanges, nil)
+		runUndo(lastReplyChanges, nil, lastReplyFromId)
 	end
 
 	-- Botão no balão da resposta: "Desfazer esta resposta (N)".
-	local function attachUndo(bubble: Frame, names: { string })
+	local function attachUndo(bubble: Frame, names: { string }, fromId: string?)
 		local undo = Instance.new("TextButton")
 		undo.LayoutOrder = 1000
 		undo.Size = UDim2.new(0, 0, 0, 16)
@@ -4678,7 +4817,7 @@ do
 		bind(undo, "TextColor3", "WarningText")
 		undo.MouseButton1Click:Connect(function()
 			if undo.Active then
-				runUndo(names, undo)
+				runUndo(names, undo, fromId)
 			end
 		end)
 	end
@@ -4742,7 +4881,12 @@ do
 	local function addPermission(p: any)
 		chatWidget.Enabled = true
 		local preview = string.sub(tostring(p.preview or ""), 1, 600)
-		local body = ("O Claude quer usar %s:\n%s%s"):format(
+		local from = if type(p.from) == "string" and #chatSessions > 1
+			then " (" .. string.sub(p.from, 1, 40) .. ")"
+			else ""
+		local fromId = if type(p.fromId) == "string" then p.fromId else nil
+		local body = ("O Claude%s quer usar %s:\n%s%s"):format(
+			from,
 			string.sub(tostring(p.tool or "?"), 1, 80),
 			string.sub(tostring(p.description or ""), 1, 400),
 			if preview ~= "" then "\n" .. preview else ""
@@ -4769,7 +4913,8 @@ do
 				end
 			end
 			task.spawn(function()
-				local ok, problem = postChat({ kind = "verdict", requestId = requestId, behavior = behavior })
+				local ok, problem =
+					postChat({ kind = "verdict", requestId = requestId, behavior = behavior, target = fromId })
 				text.Text ..= if ok
 					then "\n→ " .. label
 					else "\n→ não foi possível responder: " .. tostring(problem)
@@ -4801,26 +4946,32 @@ do
 		if p.kind == "claude" then
 			chatState.lastReplyAt = os.clock()
 			chatState.thinkingSince = nil
+			local from = if type(p.from) == "string" and p.from ~= "" then string.sub(p.from, 1, 40) else nil
+			local fromId = if type(p.fromId) == "string" then p.fromId else nil
 			local bubble = addMessage(
 				"claude",
 				tostring(p.text or ""),
 				if type(p.rich) == "string" then p.rich else nil,
 				nil,
 				nil,
-				if type(p.blocks) == "table" then p.blocks else nil
+				if type(p.blocks) == "table" then p.blocks else nil,
+				if #chatSessions > 1 then from else nil
 			)
-			-- As alterações feitas desde a mensagem (ou desde a resposta anterior) são desta resposta.
+			-- As alterações desta sessão feitas desde a mensagem (ou desde a resposta anterior dela) são desta resposta.
+			local key = from or ""
+			local start = math.max(turnStart, replyCursor[key] or 0)
 			local changes = {}
-			for index = turnStart + 1, aiHistory.count do
+			for index = start + 1, aiHistory.count do
 				local name = aiHistory.names[index]
-				if name then
+				if name and (from == nil or aiHistory.origins[index] == from) then
 					table.insert(changes, name)
 				end
 			end
-			turnStart = aiHistory.count
+			replyCursor[key] = aiHistory.count
 			lastReplyChanges = changes
+			lastReplyFromId = fromId
 			if bubble and #changes > 0 then
-				attachUndo(bubble, changes)
+				attachUndo(bubble, changes, fromId)
 			end
 			refreshChips()
 			notifyArrival()
@@ -4854,7 +5005,9 @@ do
 					entry.text,
 					if type(entry.rich) == "string" then entry.rich else nil,
 					entry.time,
-					true
+					true,
+					nil,
+					if type(entry.from) == "string" then entry.from else nil
 				)
 				if entry.kind == "user" then
 					table.insert(sentHistory, entry.text)

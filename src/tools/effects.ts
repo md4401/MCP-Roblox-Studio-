@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { behaviorProperties, beamNodes, effectNodes, getEffect, listEffects, safeName, LIMITS } from "../effects.js";
 import { loadKits } from "../kits.js";
 import { CATEGORIES } from "../presets/effects.js";
@@ -19,7 +19,7 @@ interface Anchor {
 
 const KIT = "efeitos";
 
-export function registerEffectsTool(server: McpServer, bridge: StudioBridge, kitsDir?: string): void {
+export function registerEffectsTool(server: McpServer, bridge: StudioLink, kitsDir?: string): void {
   /** Garante o kit efeitos (animações por tag, auras e trilhas de jogadores, clima, tela e interface). */
   async function ensureKit(): Promise<string | null> {
     const kit = loadKits(kitsDir).get(KIT);

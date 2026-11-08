@@ -1,5 +1,5 @@
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 
 export const DOC_SECTIONS = ["design", "world", "systems", "ui", "notes"] as const;
 export type DocSection = (typeof DOC_SECTIONS)[number];
@@ -42,6 +42,14 @@ export interface Decision {
   rationale: string;
 }
 
+/** Lugar do Studio ligado ao projeto (para achar a janela certa e avisar quando o Studio está em outro jogo). */
+export interface StudioLinkInfo {
+  placeId?: number;
+  gameId?: number;
+  placeName?: string;
+  linkedAt: string;
+}
+
 export interface ProjectData {
   version: 1;
   name: string;
@@ -52,6 +60,7 @@ export interface ProjectData {
   decisions: Decision[];
   tasks: Task[];
   nextTaskNumber: number;
+  studio?: StudioLinkInfo;
 }
 
 export class ProjectError extends Error {
@@ -67,11 +76,26 @@ export class ProjectError extends Error {
  *   docs/<seção>.md   documentos de design legíveis por humanos
  */
 export class ProjectStore {
-  readonly dir: string;
+  private _dir: string;
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(rootDir: string) {
-    this.dir = join(rootDir, ".roblox-ai");
+    this._dir = join(resolve(rootDir), ".roblox-ai");
+  }
+
+  /** Pasta da memória (<projeto>/.roblox-ai). */
+  get dir(): string {
+    return this._dir;
+  }
+
+  /** Troca o projeto desta sessão (project_games open). */
+  setRoot(rootDir: string): void {
+    this._dir = join(resolve(rootDir), ".roblox-ai");
+  }
+
+  /** Pasta do projeto (a que contém .roblox-ai). */
+  get root(): string {
+    return dirname(this.dir);
   }
 
   private get projectFile(): string {
@@ -82,11 +106,40 @@ export class ProjectStore {
     return join(this.dir, "docs", `${section}.md`);
   }
 
-  /** Serializa operações para evitar escritas concorrentes. */
+  /**
+   * Serializa operações para evitar escritas concorrentes: em ordem dentro deste processo e, com a trava em
+   * arquivo, também entre sessões do Claude que usam o mesmo projeto.
+   */
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.chain.then(fn, fn);
+    const locked = () => withFileLock(this._dir, fn);
+    const run = this.chain.then(locked, locked);
     this.chain = run.catch(() => undefined);
     return run;
+  }
+
+  /** O projeto, ou null se esta pasta ainda não tem um. */
+  async tryLoad(): Promise<ProjectData | null> {
+    if (!(await this.exists())) return null;
+    return this.load();
+  }
+
+  /** Liga (ou desliga, com null) o projeto a um lugar do Studio. */
+  linkStudio(place: { placeId?: number; gameId?: number; placeName?: string } | null): Promise<ProjectData> {
+    return this.serialize(async () => {
+      const data = await this.load();
+      if (place) {
+        data.studio = {
+          ...(place.placeId ? { placeId: place.placeId } : {}),
+          ...(place.gameId ? { gameId: place.gameId } : {}),
+          ...(place.placeName ? { placeName: place.placeName } : {}),
+          linkedAt: new Date().toISOString(),
+        };
+      } else {
+        delete data.studio;
+      }
+      await this.save(data);
+      return data;
+    });
   }
 
   async exists(): Promise<boolean> {
@@ -289,6 +342,10 @@ export class ProjectStore {
     const data = await this.load();
     const lines: string[] = [];
     lines.push(`# Projeto: ${data.name} (${data.genre})`, `Ideia: ${data.pitch}`);
+    if (data.studio) {
+      const where = data.studio.placeId ? ` (placeId ${data.studio.placeId})` : "";
+      lines.push(`Lugar do Studio: ${data.studio.placeName ?? "?"}${where} · pasta ${this.root}`);
+    }
 
     const sections = opts.sections?.length ? opts.sections : [...DOC_SECTIONS];
     const empty: string[] = [];
@@ -335,4 +392,39 @@ async function atomicWrite(file: string, content: string): Promise<void> {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(tmp, content, "utf8");
   await rename(tmp, file);
+}
+
+const LOCK_STALE_MS = 15_000;
+const LOCK_WAIT_MS = 10_000;
+
+/**
+ * Trava em arquivo (mkdir é atômico em todos os sistemas): só uma sessão do Claude por vez lê-muda-grava a memória.
+ * Uma trava com mais de 15 s é de uma sessão que caiu no meio: é assumida.
+ */
+export async function withFileLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  await mkdir(dir, { recursive: true });
+  const lock = join(dir, ".lock");
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const info = await stat(lock).catch(() => null);
+      if (info && Date.now() - info.mtimeMs > LOCK_STALE_MS) {
+        await rm(lock, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() > deadline) {
+        throw new ProjectError("a memória do projeto está ocupada por outra sessão do Claude há mais de 10 s; tente de novo");
+      }
+      await new Promise((r) => setTimeout(r, 20 + Math.random() * 40));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
 }

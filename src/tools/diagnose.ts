@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { CHECKS, analyzePlace, formatFindings, overviewOf, type PlaceData, type ScriptSource } from "../diagnose.js";
 import { safe, text } from "./util.js";
 
@@ -14,14 +14,14 @@ interface PlaceIndexResult {
   truncated?: boolean;
 }
 
-async function loadPlace(bridge: StudioBridge): Promise<{ data: PlaceData; scriptsTruncated: boolean }> {
+async function loadPlace(bridge: StudioLink): Promise<{ data: PlaceData; scriptsTruncated: boolean }> {
   const scripts = (await bridge.call("list_scripts", { root: "game", maxScripts: 1500 }, 120_000)) as ListScriptsResult;
   const index = (await bridge.call("place_index", {}, 120_000)) as PlaceIndexResult;
   const sources: ScriptSource[] = scripts.scripts.filter((s) => typeof s.source === "string").map((s) => ({ path: s.path, className: s.className, source: s.source as string }));
   return { data: { scripts: sources, index: index.entries, indexTruncated: index.truncated }, scriptsTruncated: scripts.truncated === true };
 }
 
-export function registerDiagnoseTool(server: McpServer, bridge: StudioBridge): void {
+export function registerDiagnoseTool(server: McpServer, bridge: StudioLink): void {
   server.registerTool(
     "studio_diagnose",
     {

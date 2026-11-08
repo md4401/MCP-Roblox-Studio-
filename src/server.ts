@@ -1,7 +1,8 @@
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { StudioBridge } from "./bridge/server.js";
+import type { StudioLink } from "./bridge/link.js";
 import type { ProjectStore } from "./project/store.js";
+import { projectNotes, syncSessionIdentity } from "./project/registry.js";
 import { CHANNEL_CAPABILITIES, ChatChannel } from "./chat.js";
 import { WORKFLOW, registerPrompts } from "./prompts.js";
 import type { CaptureFn } from "./screenshot.js";
@@ -29,7 +30,7 @@ import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 export { SERVER_NAME, SERVER_VERSION };
 
 export function createMcpServer(
-  bridge: StudioBridge,
+  bridge: StudioLink,
   store: ProjectStore,
   opts: {
     kitsDir?: string;
@@ -42,20 +43,22 @@ export function createMcpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: WORKFLOW, capabilities: CHANNEL_CAPABILITIES },
   );
-  const chat = new ChatChannel(server, bridge, undefined, join(store.dir, "references"));
+  // As pastas seguem o projeto atual da sessão (project_games open troca).
+  const shots = () => join(store.dir, "screenshots");
+  const chat = new ChatChannel(server, bridge, undefined, () => join(store.dir, "references"));
   bridge.onChat = chat.handle;
-  registerStudioTools(server, bridge, opts.captureScreen, join(store.dir, "screenshots"), join(store.dir, "tests"));
-  registerProjectTools(server, store);
+  registerStudioTools(server, bridge, opts.captureScreen, shots, () => join(store.dir, "tests"), (window) => projectNotes(store, bridge, window));
+  registerProjectTools(server, store, bridge);
   registerKitTools(server, bridge, store, opts.kitsDir);
-  registerSyncTools(server, bridge, opts.scriptsDir ?? join(dirname(store.dir), "studio-src"));
+  registerSyncTools(server, bridge, opts.scriptsDir ?? (() => join(store.root, "studio-src")));
   registerHistoryTool(server, bridge);
-  registerViewTool(server, bridge, opts.captureScreen, join(store.dir, "screenshots"));
+  registerViewTool(server, bridge, opts.captureScreen, shots);
   registerWorldTools(server, bridge);
   registerAssetTool(server, bridge, opts.fetchJson);
   registerTemplateTool(server, bridge, store, opts.kitsDir);
   registerChatTool(server, chat);
-  registerPlayTool(server, bridge, opts.captureScreen, join(store.dir, "screenshots"));
-  registerReferenceTool(server, bridge, store.dir, opts.captureScreen);
+  registerPlayTool(server, bridge, opts.captureScreen, shots);
+  registerReferenceTool(server, bridge, () => store.dir, opts.captureScreen);
   registerUiTool(server, bridge);
   registerEffectsTool(server, bridge, opts.kitsDir);
   registerDiagnoseTool(server, bridge);
@@ -63,6 +66,8 @@ export function createMcpServer(
   registerCityTool(server, bridge);
   registerInteriorTool(server, bridge);
   registerRegionTool(server, bridge);
+  // Nome e lugar desta sessão vêm do projeto (aparecem no Studio e escolhem a janela quando há várias).
+  void syncSessionIdentity(store, bridge).catch(() => undefined);
   registerHelpTool(server);
   registerPrompts(server);
   slimToolList(server);

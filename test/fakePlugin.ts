@@ -1,4 +1,4 @@
-import type { BridgeCommand } from "../src/bridge/protocol.js";
+import { PROTOCOL_VERSION, type BridgeCommand } from "../src/bridge/protocol.js";
 
 export type FakeHandler = (params: Record<string, unknown>) => unknown | Promise<unknown>;
 
@@ -13,13 +13,17 @@ export class FakePlugin {
   sessionId: string | null = null;
   /** Motivo pelo qual o loop parou sozinho (ex.: "superseded"). */
   stoppedReason: string | null = null;
+  /** Como o plugin de verdade: se a ponte cair, faz /hello de novo (testes de troca de hub). */
+  autoReconnect = false;
+  private lastHello: Record<string, unknown> | undefined;
 
   constructor(
     private readonly baseUrl: string,
     private readonly handlers: Record<string, FakeHandler> = {},
   ) {}
 
-  async hello(info: Record<string, unknown> = { placeName: "Teste", placeId: 1, pluginVersion: "test", protocolVersion: 2 }) {
+  async hello(info: Record<string, unknown> = { placeName: "Teste", placeId: 1, pluginVersion: "test", protocolVersion: PROTOCOL_VERSION }) {
+    this.lastHello = info;
     const res = await fetch(`${this.baseUrl}/hello`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -51,10 +55,17 @@ export class FakePlugin {
       try {
         res = await fetch(this.pollUrl(), { signal: this.abort.signal });
       } catch {
-        return;
+        if (!this.autoReconnect || !this.running) return;
+        await new Promise((r) => setTimeout(r, 100));
+        await this.hello(this.lastHello).catch(() => undefined);
+        continue;
       }
       if (res.status === 409) {
         const body = (await res.json()) as { reason?: string };
+        if (this.autoReconnect && body.reason === "no_session") {
+          await this.hello(this.lastHello).catch(() => undefined);
+          continue;
+        }
         this.stoppedReason = body.reason ?? "409";
         this.running = false;
         return;

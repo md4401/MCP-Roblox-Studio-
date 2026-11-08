@@ -25,6 +25,7 @@ Qualidade primeiro: o custo em tokens NÃO é uma preocupação. Prefira olhar, 
 - Depurar: studio_get_output (erros reais), studio_diagnose (referências quebradas, remotes sem par, validação, scripts no lugar errado; overview explica um script),
   depois corrija com studio_edit_script e confirme jogando.
 - Carregue o contexto de que precisa (project_get_context, kit_list(name), studio_help) em vez de supor formatos e APIs.
+- Vários jogos ou sessões do Claude ao mesmo tempo: project_games (trocar de jogo) e studio_help sessoes.
 - Registre decisões e o que foi criado nos documentos do projeto (project_update_doc, project_log_decision).
 Mensagens ao usuário claras e curtas: o que foi feito, o que ficou diferente do pedido e o próximo passo.
 Chat do Studio: mensagens <channel> vêm do painel de chat; responda sempre com studio_chat_reply, curto (aceita Markdown).`;

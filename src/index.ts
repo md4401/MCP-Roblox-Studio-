@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { StudioBridge } from "./bridge/server.js";
+import { SharedBridge } from "./bridge/shared.js";
 import { parsePort } from "./config.js";
 import { ProjectStore } from "./project/store.js";
-import { createMcpServer } from "./server.js";
+import { SERVER_VERSION, createMcpServer } from "./server.js";
 
 // stdout é o canal do MCP: todo log vai para stderr.
 const log = (msg: string) => process.stderr.write(`[roblox-ai-game-builder] ${msg}\n`);
@@ -13,16 +13,18 @@ async function main(): Promise<void> {
   const port = parsePort(process.env.RAGB_PORT, log);
   const projectRoot = process.env.RAGB_PROJECT_DIR ?? process.cwd();
 
-  const bridge = new StudioBridge({ port, log });
   const store = new ProjectStore(projectRoot);
-
-  try {
-    await bridge.start();
-    log(`ponte com o Studio ouvindo em http://127.0.0.1:${bridge.port}`);
-  } catch (err) {
-    // Continua sem a ponte: as ferramentas de projeto funcionam e as do Studio explicam o problema.
-    log(String(err instanceof Error ? err.message : err));
-  }
+  // A primeira sessão do Claude abre a porta; as outras se ligam a ela (ponte compartilhada, ver bridge/shared.ts).
+  const bridge = new SharedBridge({
+    port,
+    log,
+    label: process.env.RAGB_SESSION_NAME?.trim() || basename(projectRoot) || "Claude",
+    version: SERVER_VERSION,
+    projectDir: () => store.root,
+  });
+  await bridge.start();
+  // Sem a ponte as ferramentas de projeto funcionam e as do Studio explicam o problema.
+  if (bridge.startError) log(bridge.startError);
   log(`memória do projeto em ${store.dir}`);
 
   // Pasta visível (não oculta) para o Grep do Claude Code encontrar os scripts.

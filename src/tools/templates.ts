@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { installOrder, loadKits } from "../kits.js";
 import { prefabNodes } from "../prefabs.js";
 import { lightingOps } from "../presets/lighting.js";
@@ -11,7 +11,7 @@ import { documentContracts, isInstalled, performInstall } from "./kits.js";
 import { safe, text } from "./util.js";
 import { builtModelPaths } from "./world.js";
 
-export function registerTemplateTool(server: McpServer, bridge: StudioBridge, store: ProjectStore, kitsDir?: string): void {
+export function registerTemplateTool(server: McpServer, bridge: StudioLink, store: ProjectStore, kitsDir?: string): void {
   server.registerTool(
     "project_from_template",
     {

@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { KitError, describeKit, installOrder, kitMarkerPath, loadKits, renderKit, summarizeKit, type Kit } from "../kits.js";
 import type { ProjectStore } from "../project/store.js";
 import { safe, text } from "./util.js";
@@ -11,7 +11,7 @@ interface BuildResult {
   errors?: unknown[];
 }
 
-export function registerKitTools(server: McpServer, bridge: StudioBridge, store: ProjectStore, kitsDir?: string): void {
+export function registerKitTools(server: McpServer, bridge: StudioLink, store: ProjectStore, kitsDir?: string): void {
   // Carrega na hora de cada chamada: editar um kit não exige reiniciar o servidor.
   const kits = () => loadKits(kitsDir);
 
@@ -102,7 +102,7 @@ export interface InstalledKit {
 
 /** Instala kits na ordem dada (dependências antes), validando todas as opções antes de mexer no Studio. */
 export async function performInstall(
-  bridge: StudioBridge,
+  bridge: StudioLink,
   toInstall: Kit[],
   optionsByKit: Record<string, Record<string, unknown>> = {},
 ): Promise<InstalledKit[]> {
@@ -123,7 +123,7 @@ export async function performInstall(
   return installed;
 }
 
-export async function isInstalled(bridge: StudioBridge, kit: Kit): Promise<boolean> {
+export async function isInstalled(bridge: StudioLink, kit: Kit): Promise<boolean> {
   try {
     await bridge.call("get_tree", { path: kitMarkerPath(kit), depth: 0, maxNodes: 1 });
     return true;

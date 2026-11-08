@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { PlayError } from "../bridge/play.js";
 import { loadHarness } from "../harness.js";
 import {
@@ -20,6 +20,7 @@ import { ShotTaker } from "../shotCheck.js";
 import { formatRun, type RunReport } from "./format.js";
 import { safe } from "./util.js";
 import { screenshotsAllowed } from "./view.js";
+import { dirOf, type DirRef } from "../paths.js";
 
 /** Quanto o Play pode levar para abrir e o harness dizer olá. */
 const HELLO_TIMEOUT_MS = 75_000;
@@ -42,7 +43,7 @@ interface Session {
 
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
-export function registerPlayTool(server: McpServer, bridge: StudioBridge, capture: CaptureFn = takeScreenshot, shotsDir?: string): void {
+export function registerPlayTool(server: McpServer, bridge: StudioLink, capture: CaptureFn = takeScreenshot, shotsDir?: DirRef): void {
   let session: Session | null = null;
 
   const endedMessage = (s: Session): string => {
@@ -56,7 +57,7 @@ export function registerPlayTool(server: McpServer, bridge: StudioBridge, captur
     label: string,
   ): Promise<{ image: { type: "image"; data: string; mimeType: string }; file?: string; raster?: Raster; warnings: string[]; cropped: boolean }> {
     const shot = await current.taker.take({ focus: true, maxSide: PLAYTEST_SHOT_SIDE, markers: true });
-    const file = shotsDir ? await saveScreenshot(shotsDir, label, shot.data) : undefined;
+    const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, label, shot.data) : undefined;
     return { image: { type: "image", data: shot.data, mimeType: "image/png" }, file, raster: shot.raster, warnings: shot.warnings, cropped: shot.cropped };
   }
 
@@ -92,7 +93,7 @@ export function registerPlayTool(server: McpServer, bridge: StudioBridge, captur
     // Três prints ou mais: uma folha de contato numerada mostra a sequência de uma vez.
     if (rasters.length >= 3 && rasters.length === shotNumber) {
       const sheet = contactSheet(rasters).toString("base64");
-      const file = shotsDir ? await saveScreenshot(shotsDir, "jogo-sequencia", sheet) : undefined;
+      const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "jogo-sequencia", sheet) : undefined;
       content.unshift({ type: "image", data: sheet, mimeType: "image/png" });
       lines.push(`Primeira imagem: os ${rasters.length} prints lado a lado, numerados na ordem${file ? ` (${file})` : ""}.`);
     }

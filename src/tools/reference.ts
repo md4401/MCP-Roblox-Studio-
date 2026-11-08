@@ -4,7 +4,7 @@ import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { StudioBridge } from "../bridge/server.js";
+import type { StudioLink } from "../bridge/link.js";
 import { formatBuild, type BuildResult } from "./format.js";
 import { parseElements, uiNodes } from "../uiLayout.js";
 import { analyze, compareImages, cropFractions, decodeImage, formatAnalysis, type Raster } from "../imageCompare.js";
@@ -12,6 +12,7 @@ import { saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js
 import { processShot } from "../shotCheck.js";
 import { safe } from "./util.js";
 import { ensureScreenshotsAllowed } from "./view.js";
+import { dirOf, type DirRef } from "../paths.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg"]);
@@ -46,8 +47,8 @@ const crop4 = z.array(z.number().min(0).max(0.9)).length(4);
 
 export function registerReferenceTool(
   server: McpServer,
-  bridge: StudioBridge,
-  storeDir: string,
+  bridge: StudioLink,
+  storeRef: DirRef,
   capture: CaptureFn = takeScreenshot,
 ): void {
   server.registerTool(
@@ -64,6 +65,7 @@ export function registerReferenceTool(
       annotations: { readOnlyHint: true },
     },
     safe(async ({ action, image, shot, crop }): Promise<CallToolResult> => {
+      const storeDir = dirOf(storeRef);
       const refPath = resolveImagePath(image, storeDir);
       const ref = await loadImage(refPath);
 
@@ -110,7 +112,7 @@ export function registerReferenceTool(
   );
 }
 
-export function registerUiTool(server: McpServer, bridge: StudioBridge): void {
+export function registerUiTool(server: McpServer, bridge: StudioLink): void {
   server.registerTool(
     "studio_ui",
     {

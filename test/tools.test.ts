@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../src/bridge/protocol.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -224,7 +225,7 @@ describe("servidor MCP", () => {
 
   it("studio_status avisa quando o plugin está em outra versão", async () => {
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, { status: () => ({}) });
-    await plugin.hello({ placeName: "X", protocolVersion: 2, pluginVersion: "0.2.0" });
+    await plugin.hello({ placeName: "X", protocolVersion: PROTOCOL_VERSION, pluginVersion: "0.2.0" });
     plugin.start();
     const status = JSON.parse(textOf(await client.callTool({ name: "studio_status", arguments: {} })));
     expect(status.warning).toMatch(/versão 0\.2\.0/);

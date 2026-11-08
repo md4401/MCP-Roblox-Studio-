@@ -213,6 +213,8 @@ describe("chat do Studio (canal do Claude Code)", () => {
         text: "Pronto, torre maior!",
         rich: "Pronto, torre maior!",
         blocks: [{ kind: "text", rich: "Pronto, torre maior!", raw: "Pronto, torre maior!" }],
+        from: "Claude",
+        fromId: expect.any(String),
       },
     ]);
   });
@@ -244,7 +246,15 @@ describe("chat do Studio (canal do Claude Code)", () => {
       await request("abcde");
       await flush();
       expect(appended).toEqual([
-        { kind: "permission", requestId: "abcde", tool: "Bash", description: "Run shell command", preview: '{"command":"ls"}' },
+        {
+          kind: "permission",
+          requestId: "abcde",
+          tool: "Bash",
+          description: "Run shell command",
+          preview: '{"command":"ls"}',
+          from: "Claude",
+          fromId: expect.any(String),
+        },
       ]);
 
       const ok = await post({ kind: "verdict", requestId: "abcde", behavior: "allow" });
@@ -304,7 +314,7 @@ describe("chat do Studio (canal do Claude Code)", () => {
 
   it("o status ao vivo do chat tem um rótulo em português para cada comando do plugin", () => {
     const plugin = readFileSync(join(import.meta.dirname, "..", "plugin", "RobloxAIGameBuilder.server.luau"), "utf8");
-    expect(plugin).toContain("chatNote(tostring(command.type))");
+    expect(plugin).toContain("chatNote(tostring(command.type), currentOrigin)");
     const labels = new Set([...plugin.matchAll(/^\t\t([a-z_]+) = "[^"\n]+",$/gm)].map((m) => m[1]));
     const handlers = [...plugin.matchAll(/^handlers\.([a-z_]+) = /gm)].map((m) => m[1]);
     expect(handlers.length).toBeGreaterThan(25);
@@ -352,6 +362,12 @@ describe("chat do Studio (canal do Claude Code)", () => {
       "p.blocks",
       "Copiar código",
       "playtestActive = true",
+      // várias sessões do Claude: seletor, rótulo de quem respondeu e desfazer só da sessão da resposta
+      '"/chat/sessions?session="',
+      '"Para: " .. target.label',
+      "aiHistory.origins[index] == from",
+      "target = fromId",
+      "windowId = WINDOW_ID",
     ]) {
       expect(plugin, needle).toContain(needle);
     }

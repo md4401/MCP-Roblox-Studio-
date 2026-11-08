@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const projectDir = mkdtempSync(join(tmpdir(), "ragb-smoke-"));
 const child = spawn(process.execPath, [join(here, "..", "dist", "index.js")], {
-  env: { ...process.env, RAGB_PORT: "0", RAGB_PROJECT_DIR: projectDir },
+  env: { ...process.env, RAGB_PORT: "0", RAGB_PROJECT_DIR: projectDir, RAGB_HOME: join(projectDir, "home") },
   stdio: ["pipe", "pipe", "inherit"],
 });
 

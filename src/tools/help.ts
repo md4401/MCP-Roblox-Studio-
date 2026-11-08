@@ -277,6 +277,20 @@ prontos da Creator Store); é fiel, não idêntico pixel a pixel.
    ou depois de ~5 voltas; avise o que não deu para igualar (texturas, malhas).
 5. Registre em project_update_doc (world/ui) os caminhos criados e o que ficou diferente.`,
 
+  sessoes: `Várias sessões do Claude e vários jogos
+- A primeira sessão abre a ponte (porta 44877); as outras passam por ela sozinhas. Se ela fechar, outra assume em segundos.
+- Várias janelas do Studio ficam conectadas juntas. Cada sessão usa: a janela fixada (studio_status use: "<lugar>",
+  "auto" desfaz) > a do lugar ligado ao projeto > a única aberta. Com várias e nenhum critério: erro explicando.
+- studio_status lista janelas (inUse) e sessões (último comando). Comandos de várias sessões na mesma janela vão em fila;
+  o Ctrl+Z mostra "AI (<sessão>): …". Um jogo rodando (studio_play/playtest) trava só a janela dele.
+- Mesmo jogo, várias sessões: combine quem faz o quê (tarefas com role), leia o script antes de editar (outra sessão pode
+  ter mudado) e use studio_sync_status antes de studio_push_scripts.
+- Memória: project_games list (seus jogos), open (troca o projeto desta sessão: memória, prints, testes, referências e
+  studio-src), link/unlink (lugar do Studio). O projeto sem lugar é ligado sozinho na primeira conexão; se o Studio
+  estiver em outro jogo, studio_status e project_get_context avisam. Pasta sem projeto mas lugar conhecido: dizem qual abrir.
+- O chat do Studio tem "Para: <sessão>" quando há 2+ sessões; responda sempre com studio_chat_reply (vai para a janela
+  que falou com você).`,
+
   sync: `Scripts no disco (studio-src/ ou RAGB_SCRIPTS_DIR)
 - Script -> Nome.server.luau, LocalScript -> Nome.client.luau, ModuleScript -> Nome.luau; pastas = hierarquia.
 - studio_pull_scripts: Studio -> disco (não sobrescreve arquivo editado no disco sem force).
