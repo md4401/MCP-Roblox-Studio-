@@ -369,6 +369,8 @@ describe("servidor MCP", () => {
         if (!present.has(p.path as string)) throw new Error(`Instância não encontrada: '${String(p.path)}'`);
         return { name: "ok" };
       },
+      // Os scripts existem quando a pasta do kit existe (instalação completa).
+      get_sources: (p) => (p.paths as string[]).map((path) => ({ path, exists: [...present].some((root) => path.startsWith(`${root}/`)) })),
       build: (p) => {
         builds.push(p as never);
         const roots = (p.nodes as { name: string }[]).map((n) => `${String(p.parent)}/${n.name}`);
@@ -418,6 +420,7 @@ describe("servidor MCP", () => {
       get_tree: (p) => {
         throw new Error(`Instância não encontrada: '${String(p.path)}'`);
       },
+      get_sources: (p) => (p.paths as string[]).map((path) => ({ path, exists: false })),
       build: (p) => builds.push(p),
     });
     await plugin.hello();

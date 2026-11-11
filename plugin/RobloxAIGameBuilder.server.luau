@@ -22,7 +22,7 @@ local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
-local VERSION = "0.20.0"
+local VERSION = "0.21.0"
 local PROTOCOL_VERSION = 4
 -- Código de pareamento com o servidor deste computador: o `npm run install-plugin` troca o texto vazio pelo código
 -- guardado em ~/.roblox-ai-game-builder/plugin-token. Sem ele o servidor recusa o /hello (qualquer programa local

@@ -1,5 +1,6 @@
 {
   "name": "missoes",
+  "version": 1,
   "title": "Missões",
   "summary": "objetivos ir/coletar/derrotar, NPCs, recompensas, rastreador",
   "description": "Missões com objetivos (ir, coletar, derrotar, evento), pré-requisitos, início automático ou por NPC (ProximityPrompt), recompensas em moedas e itens, progresso salvo, rastreador e avisos na tela. Integra-se aos kits Combate e Inventário quando instalados.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Missoes",
           "children": [
-            { "className": "ModuleScript", "name": "Missoes", "sourceFile": "Missoes.luau" },
+            { "className": "ModuleScript", "name": "Missoes", "sourceFile": "Missoes.luau", "content": true },
             { "className": "RemoteFunction", "name": "Obter" },
             { "className": "RemoteEvent", "name": "Atualizado" },
             { "className": "RemoteEvent", "name": "Aviso" }

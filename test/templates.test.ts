@@ -150,6 +150,7 @@ describe("project_from_template", () => {
         if (!installed.has(p.path as string)) throw new Error(`Instância não encontrada: '${String(p.path)}'`);
         return { name: "ok", class: "Folder" };
       },
+      get_sources: (p) => (p.paths as string[]).map((path) => ({ path, exists: [...installed].some((root) => path.startsWith(`${root}/`)) })),
       build: (p) => {
         record("build")(p);
         for (const n of p.nodes as BuildNode[]) installed.add(`${String(p.parent)}/${n.name}`);

@@ -1,5 +1,6 @@
 {
   "name": "dialogos",
+  "version": 1,
   "title": "Diálogos de NPC",
   "summary": "árvores de diálogo em NPCs com escolhas e recompensas",
   "description": "Conversas com escolhas (árvore de diálogo) em NPCs com ProximityPrompt; escolhas validadas no servidor podem iniciar missões ou dar itens e moedas uma única vez por jogador.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Dialogos",
           "children": [
-            { "className": "ModuleScript", "name": "Dialogos", "sourceFile": "Dialogos.luau" },
+            { "className": "ModuleScript", "name": "Dialogos", "sourceFile": "Dialogos.luau", "content": true },
             { "className": "RemoteEvent", "name": "Abrir" },
             { "className": "RemoteEvent", "name": "Escolher" },
             { "className": "RemoteEvent", "name": "Fechar" }

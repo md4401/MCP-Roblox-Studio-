@@ -9,6 +9,7 @@ import {
   type ClientInfo,
   type LinkStatus,
   type PlaceLink,
+  type RefusedPlugin,
   type StudioLink,
   type StudioTarget,
   type WindowInfo,
@@ -149,6 +150,8 @@ export class StudioBridge implements StudioLink {
   private clients = new Map<string, RelayClient>();
   private pendingEvents = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; clientId: string }>();
   private localLastChatWindow?: string;
+  /** Último plugin recusado por falta do código de pareamento (o studio_status explica como resolver). */
+  private refusedPlugin?: RefusedPlugin;
   private localLastCommand?: { type: string; at: string };
 
   /** Erro ao iniciar (ex.: porta em uso), exposto às ferramentas. */
@@ -607,6 +610,7 @@ export class StudioBridge implements StudioLink {
       windows,
       clients: this.listClients(),
       ...("problem" in found ? { windowProblem: found.problem } : { window: found }),
+      ...(this.refusedPlugin ? { refusedPlugin: this.refusedPlugin } : {}),
     };
   }
 
@@ -669,6 +673,11 @@ export class StudioBridge implements StudioLink {
         const b = body as Record<string, unknown>;
         if (this.pluginToken && !samePairingToken(b.token, this.pluginToken)) {
           this.log("um /hello sem o código de pareamento foi recusado (plugin antigo, ou outro programa tentando se passar pelo Studio)");
+          this.refusedPlugin = {
+            at: new Date().toISOString(),
+            ...(typeof b.placeName === "string" ? { placeName: b.placeName.slice(0, 100) } : {}),
+            ...(typeof b.pluginVersion === "string" ? { pluginVersion: b.pluginVersion.slice(0, 20) } : {}),
+          };
           return sendJson(res, 401, { ok: false, reason: "pairing", error: PAIRING_REQUIRED, protocolVersion: PROTOCOL_VERSION });
         }
         const windowId = typeof b.windowId === "string" && b.windowId.trim() ? b.windowId.trim().slice(0, 100) : LEGACY_WINDOW;

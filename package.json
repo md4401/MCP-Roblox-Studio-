@@ -1,10 +1,11 @@
 {
   "name": "roblox-ai-game-builder",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "MCP especializado em desenvolvimento de jogos no Roblox Studio: ponte com o Studio, memória do projeto e quadro de tarefas.",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepare": "node scripts/prepare.mjs",
     "dev": "npm run build && node dist/index.js",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json",

@@ -1,5 +1,6 @@
 {
   "name": "conquistas",
+  "version": 1,
   "title": "Conquistas e recompensa diária",
   "summary": "conquistas por estatísticas e recompensa diária",
   "description": "Conquistas desbloqueadas por estatísticas (abates, missões, nível, dias seguidos ou estatísticas do jogo) com recompensa em moedas, e recompensa diária que cresce com a sequência de dias.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Conquistas",
           "children": [
-            { "className": "ModuleScript", "name": "Lista", "sourceFile": "Lista.luau" },
+            { "className": "ModuleScript", "name": "Lista", "sourceFile": "Lista.luau", "content": true },
             { "className": "RemoteFunction", "name": "Obter" },
             { "className": "RemoteEvent", "name": "Aviso" }
           ]

@@ -1,5 +1,6 @@
 {
   "name": "loja",
+  "version": 1,
   "title": "Loja",
   "summary": "compra validada no servidor, itens salvos",
   "description": "Loja com catálogo compartilhado, compra validada no servidor (preço, saldo, item repetido, limite de frequência), itens salvos e entregues ao renascer.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Loja",
           "children": [
-            { "className": "ModuleScript", "name": "Catalog", "sourceFile": "Catalog.luau" },
+            { "className": "ModuleScript", "name": "Catalog", "sourceFile": "Catalog.luau", "content": true },
             { "className": "RemoteFunction", "name": "Comprar" }
           ]
         }

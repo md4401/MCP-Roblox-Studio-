@@ -46,9 +46,10 @@ jobs:
       - run: npm run lint:luau
 
   kits-luau:
-    # Executa o código dos kits com o Luau oficial (compilado do código-fonte, tag fixa em scripts/luau-setup.mjs)
-    # sobre um mock do Roblox (test/luau). LUAU_REQUIRED=1: sem o binário o teste falha em vez de pular.
-    name: Kits Luau (execução)
+    # Executa o código dos kits e o plugin inteiro com o Luau oficial (compilado do código-fonte, tag fixa em
+    # scripts/luau-setup.mjs) sobre mocks do Roblox e do Studio (test/luau). LUAU_REQUIRED=1: sem o binário o teste
+    # falha em vez de pular.
+    name: Kits e plugin Luau (execução)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +63,7 @@ jobs:
           path: .cache/luau
           key: luau-${{ runner.os }}-${{ hashFiles('scripts/luau-setup.mjs') }}
       - run: npm run luau:setup
-      - run: npx vitest run test/luau.test.ts
+      - run: npx vitest run test/luau.test.ts test/pluginLuau.test.ts
         env:
           LUAU_REQUIRED: "1"
 

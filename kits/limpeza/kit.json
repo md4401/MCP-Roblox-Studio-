@@ -1,5 +1,6 @@
 {
   "name": "limpeza",
+  "version": 1,
   "title": "Limpeza por zonas",
   "summary": "limpar sujeira por zonas que liberam a próxima",
   "description": "Manchas de sujeira que somem aos poucos enquanto o jogador segura o clique com o esfregão (validado no servidor), dão moedas pela parte que cada um limpou e voltam com o tempo; limpar manchas numa zona libera a próxima (salvo), com barreiras que só quem liberou atravessa e HUD de progresso.",

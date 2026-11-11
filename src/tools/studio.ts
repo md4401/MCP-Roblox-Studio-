@@ -101,10 +101,17 @@ export function registerStudioTools(
           : {}),
       };
       const notes = projectNotes ? await projectNotes(window).catch(() => undefined) : undefined;
+      // Um plugin tentou conectar sem o código de pareamento nos últimos minutos: é quase sempre o plugin antigo.
+      const refused = st.refusedPlugin && Date.now() - Date.parse(st.refusedPlugin.at) < 10 * 60_000 ? st.refusedPlugin : undefined;
+      const pairing = refused
+        ? `Um plugin${refused.placeName ? ` (lugar "${refused.placeName}"${refused.pluginVersion ? `, versão ${refused.pluginVersion}` : ""})` : ""} tentou conectar sem o código de pareamento deste computador e foi recusado. ` +
+          "Peça ao usuário para rodar npm run install-plugin (na pasta do roblox-ai-game-builder), fechar o Roblox Studio por completo e abrir de novo."
+        : undefined;
       if (!window) {
         return json({
           ...base,
           problem: st.windowProblem,
+          ...(pairing ? { pairing } : {}),
           ...(notes ? { project: notes } : {}),
           hint:
             st.windows.length > 1

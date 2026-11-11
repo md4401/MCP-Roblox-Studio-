@@ -3,12 +3,16 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ChatChannel } from "../src/chat.js";
 import { isPairingToken, loadPairingToken } from "../src/bridge/pairing.js";
 import { PAIRING_REQUIRED, PROTOCOL_VERSION } from "../src/bridge/protocol.js";
 import { StudioBridge } from "../src/bridge/server.js";
 import { SharedBridge } from "../src/bridge/shared.js";
+import { ProjectStore } from "../src/project/store.js";
+import { createMcpServer } from "../src/server.js";
 import { FakePlugin } from "./fakePlugin.js";
 
 const root = join(import.meta.dirname, "..");
@@ -110,6 +114,33 @@ describe("a ponte só aceita o plugin pareado", () => {
     await chat.append({ kind: "permission", requestId: "abcde", tool: "Bash" });
     expect(real.received.map((c) => c.type)).toEqual(["chat_append"]);
     await real.stop();
+  });
+});
+
+describe("studio_status explica o plugin recusado", () => {
+  it("diz que um plugin sem o código tentou conectar e como resolver", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ragb-pair-"));
+    const bridge = new StudioBridge({ port: 0, pollTimeoutMs: 200, pluginToken: "c".repeat(48) });
+    const base = `http://127.0.0.1:${await bridge.start()}`;
+    const server = createMcpServer(bridge, new ProjectStore(home));
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b);
+    const client = new Client({ name: "teste", version: "0" });
+    await client.connect(a);
+    try {
+      const before = JSON.parse(((await client.callTool({ name: "studio_status", arguments: {} })).content as { text: string }[])[0].text);
+      expect(before.pairing).toBeUndefined();
+      // O plugin da versão anterior: sem código.
+      await fetch(`${base}/hello`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ placeName: "Obby", pluginVersion: "0.20.0", protocolVersion: 3 }) });
+      const after = JSON.parse(((await client.callTool({ name: "studio_status", arguments: {} })).content as { text: string }[])[0].text);
+      expect(after.connected).toBe(false);
+      expect(after.pairing).toContain('lugar "Obby", versão 0.20.0');
+      expect(after.pairing).toContain("npm run install-plugin");
+    } finally {
+      await client.close();
+      await bridge.stop();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 

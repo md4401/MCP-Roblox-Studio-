@@ -287,6 +287,7 @@ describe("studio_effect (ferramenta)", () => {
         if (!kitInstalled) throw new Error("Instância não encontrada: ReplicatedStorage/Efeitos");
         return {};
       },
+      get_sources: (p: Record<string, unknown>) => (p.paths as string[]).map((path) => ({ path, exists: kitInstalled })),
       set_properties: rec("set", [{ path: "x", applied: [] }]),
       effect_preview: rec("preview", { emitters: 2, trails: 0, beams: 0, lights: 1, count: 30 }),
       delete_instance: rec("delete", { deleted: [] }),

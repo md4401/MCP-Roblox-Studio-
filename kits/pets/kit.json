@@ -1,5 +1,6 @@
 {
   "name": "pets",
+  "version": 1,
   "title": "Pets e ovos",
   "summary": "ovos com raridades; pets seguem e multiplicam moedas (P)",
   "description": "Ovos no mapa (ProximityPrompt) com chances por raridade; pets salvos que seguem o jogador e multiplicam as moedas ganhas; equipar, remover e apagar pela janela padrão (tecla P).",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Pets",
           "children": [
-            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau" },
+            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau", "content": true },
             { "className": "RemoteFunction", "name": "Obter" },
             { "className": "RemoteFunction", "name": "Acao" },
             { "className": "RemoteEvent", "name": "Atualizado" },

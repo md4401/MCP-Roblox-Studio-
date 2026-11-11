@@ -1,5 +1,6 @@
 {
   "name": "renascimento",
+  "version": 1,
   "title": "Renascimento (rebirth)",
   "summary": "zera moedas por multiplicador permanente (rebirth)",
   "description": "Renascer zera as moedas (e, por opção, as melhorias e a mochila) em troca de um multiplicador permanente de moedas; custo crescente, placar e botão padrão com confirmação.",
