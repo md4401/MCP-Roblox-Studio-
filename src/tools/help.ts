@@ -98,7 +98,8 @@ action start: abre o Play e conecta (10–20 s); já pode mandar steps. Devolve 
 action do: executa steps (até 12) e devolve ✓/✗ por passo + estado: posição, câmera, vida, o que mudou (placar), o que há
   por perto (distância e lado), erros novos. shot: true tira um print no fim.
 action stop: encerra o Play e devolve o relatório final (erros, Output). Sem comandos por 5 min o jogo se encerra sozinho.
-Durante a sessão o Studio fica "no jogo": comandos de edição esperam; encerre com stop antes de editar.
+Durante a sessão o Studio fica "no jogo": comandos de edição são recusados; encerre com stop antes de editar. O chat do
+Studio (studio_chat_reply) e o Output (studio_get_output) continuam funcionando.
 steps (um texto por passo):
   walk <alvo>|x y z [timeout]   anda com desvio de obstáculos; alvo = caminho, tag, nome ou parte do nome ("spawn" = nascimento)
   move forward|back|left|right [s]   anda na direção da câmera por s segundos
@@ -154,7 +155,9 @@ Depois de gerar, confira com studio_view (map ou screenshot).`,
   kits: `Kits prontos
 - kit_list sem nome: resumo de todos; kit_list(name): opções, padrões e contrato completo de um kit.
 - studio_install_kit(name, options): instala dependências que faltam, aplica opções (Config "--@option"),
-  registra o contrato em project systems. Reinstalar substitui as pastas do kit.
+  registra o contrato em project systems. Reinstalar atualiza o código do kit e MANTÉM o que é do jogo: módulos de
+  conteúdo (catálogo, missões, diálogos, itens... listados em kit_list(name)) e as opções já escolhidas; passe só as
+  opções que quer mudar. reset=true volta conteúdo e opções ao padrão. Edite o conteúdo com studio_edit_script.
 - Integrações entre kits são automáticas quando ambos estão instalados (abates -> XP/missões/conquistas etc.).
 - Recompensas em moedas usam Currency.AddBoosted: renascimento e pets multiplicam tudo sem código extra.
 - Gêneros: "corte/minere" = coleta + mochila + melhorias; "limpe" = limpeza + melhorias; "roube" = roubo;
@@ -167,11 +170,14 @@ action check (padrão): verificações (checks) — escolha algumas ou rode toda
   Ignora o que o próprio código cria em tempo de execução (Instance.new + Name), propriedades, eventos, Players/personagem e comentários.
 - remotes: cliente dispara (FireServer/InvokeServer) sem ouvinte no servidor (OnServerEvent/OnServerInvoke); servidor dispara (FireClient/FireAllClients)
   sem OnClientEvent; remote que não existe; FireServer em RemoteFunction ou InvokeServer em RemoteEvent. Nomes iguais em lugares diferentes contam juntos.
+  Ouvintes ligados por laço ou parâmetro (for _, remote in pasta:GetChildren()) não têm nome para casar: viram informação, não erro.
 - seguranca: argumentos de remote (depois de player) usados sem validar tipo/faixa (aviso); valor do cliente somado em moeda/placar/vida ou aplicado em
-  atributo (erro); require(número), loadstring, getfenv/setfenv (backdoor).
+  atributo (erro), também quando passa por uma variável local; require(número), loadstring, getfenv/setfenv (backdoor). Vale para handlers anônimos e
+  para funções com nome ligadas ao remote. "if x then" não conta como validação; conferir tipo, comparar, limitar (math.clamp) ou consultar uma tabela conta.
 - execucao: LocalScript fora de StarterPlayerScripts/StarterGui/StarterPack/ReplicatedFirst, Script comum em ReplicatedStorage, Script de servidor usando
   LocalPlayer/UserInputService/câmera, LocalScript usando ServerScriptService/ServerStorage/OnServerEvent/FireClient.
-- qualidade: while true sem task.wait (trava), DataStore sem pcall/tentativas, wait()/spawn()/delay() antigos, Instance.new com pai no 2º argumento.
+- qualidade: laço que não espera nem termina (while true / repeat until false sem task.wait nem break, e espera ocupada "while not x do end"),
+  DataStore fora de pcall ou de um ajudante de tentativas, wait()/spawn()/delay() antigos, Instance.new com pai no 2º argumento.
 scope = só mostra achados debaixo daquele caminho (a análise usa o lugar todo, senão os remotes não casariam).
 Cada achado: gravidade (✗ erro, ⚠ aviso, ℹ info), script:linha, o problema e a correção sugerida.
 action overview + script: resumo estrutural (serviços, require, funções com linha, eventos, remotes, tags, atributos, DataStore, configuração) para EXPLICAR como o script funciona; leia o código com studio_get_script_source para os detalhes.
