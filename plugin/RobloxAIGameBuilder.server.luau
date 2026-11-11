@@ -2,14 +2,15 @@
 	Roblox AI Game Builder — plugin do Roblox Studio
 
 	Conecta o Studio ao servidor MCP local (roblox-ai-game-builder) via HTTP long-poll:
-	  POST /hello              -> anuncia esta sessão do Studio e recebe um sessionId
+	  POST /hello              -> anuncia esta sessão do Studio (com o código de pareamento) e recebe um sessionId
 	  GET  /poll?session=<id>  -> recebe o próximo comando
 	  POST /result             -> devolve o resultado
 
-	Só uma janela do Studio fica conectada por vez: conectar outra janela desconecta esta.
+	Várias janelas do Studio podem ficar conectadas ao mesmo tempo (cada uma com o seu WINDOW_ID).
+	Um comando pesado roda por vez; os leves (chat, Output, status) são atendidos mesmo no meio de um playtest.
 
-	Instalação: `npm run install-plugin` (ou copie este arquivo para a pasta Plugins do Studio
-	com a extensão .lua). Na aba Plugins, clique em "Conectar".
+	Instalação: `npm run install-plugin`, que copia este arquivo para a pasta Plugins do Studio e grava nele o
+	código de pareamento deste computador (sem o código o servidor recusa a conexão). Na aba Plugins, clique em "Conectar".
 ]]
 
 local HttpService = game:GetService("HttpService")
@@ -22,7 +23,11 @@ local CollectionService = game:GetService("CollectionService")
 local ScriptContext = game:GetService("ScriptContext")
 
 local VERSION = "0.20.0"
-local PROTOCOL_VERSION = 3
+local PROTOCOL_VERSION = 4
+-- Código de pareamento com o servidor deste computador: o `npm run install-plugin` troca o texto vazio pelo código
+-- guardado em ~/.roblox-ai-game-builder/plugin-token. Sem ele o servidor recusa o /hello (qualquer programa local
+-- poderia se passar pelo Studio e escrever no chat do Claude).
+local PAIRING_TOKEN = ""
 -- Identifica esta janela do Studio na ponte: várias janelas (jogos) podem ficar conectadas ao mesmo tempo.
 local WINDOW_ID = game:GetService("HttpService"):GenerateGUID(false)
 local DEFAULT_PORT = 44877
@@ -2374,6 +2379,38 @@ local function noise01(x: number, z: number, seed: number, frequency: number): n
 	return math.clamp(total / maxSum * 0.5 + 0.5, 0, 1)
 end
 
+-- Espessura mínima de chão sob qualquer coluna: o fundo acompanha o relevo. Antes o chão parava em baseY - 8 e as
+-- colunas mais fundas (mar em volta da ilha, meio do lago) ficavam só com água, sem leito embaixo.
+local TERRAIN_FLOOR = 8
+
+-- Preenche uma coluna de terreno: corpo de Ground, capa de `surface` até `top` e água de `top` até `waterLevel`.
+local function fillTerrainColumn(
+	terrain: Terrain,
+	cx: number,
+	cz: number,
+	step: number,
+	baseY: number,
+	top: number,
+	surface: Enum.Material,
+	waterLevel: number?
+)
+	local bottom = math.min(baseY, top) - TERRAIN_FLOOR
+	local bodyTop = math.max(bottom + 1, top - 4)
+	terrain:FillBlock(
+		CFrame.new(cx, (bodyTop + bottom) / 2, cz),
+		Vector3.new(step, bodyTop - bottom, step),
+		Enum.Material.Ground
+	)
+	terrain:FillBlock(CFrame.new(cx, (top + bodyTop) / 2, cz), Vector3.new(step, top - bodyTop, step), surface)
+	if waterLevel and top < waterLevel then
+		terrain:FillBlock(
+			CFrame.new(cx, (waterLevel + top) / 2, cz),
+			Vector3.new(step, waterLevel - top, step),
+			Enum.Material.Water
+		)
+	end
+end
+
 local function generateTerrain(p): any
 	local terrain = workspace.Terrain
 	local position = p.position or { 0, 0, 0 }
@@ -2409,36 +2446,15 @@ local function generateTerrain(p): any
 				error("kind inválido (island, mountains, plains, lake)", 0)
 			end
 			local top = baseY + h
-			local bottom = baseY - 8
-			if top > bottom + 1 then
-				local surface = Enum.Material.Grass
-				if waterLevel and top < waterLevel + 2 then
-					surface = Enum.Material.Sand
-				elseif h > height * 0.8 then
-					surface = if kind == "mountains" then Enum.Material.Snow else Enum.Material.Rock
-				elseif h > height * 0.55 and kind == "mountains" then
-					surface = Enum.Material.Rock
-				end
-				local bodyTop = math.max(bottom + 1, top - 4)
-				terrain:FillBlock(
-					CFrame.new(cx, (bodyTop + bottom) / 2, cz),
-					Vector3.new(step, bodyTop - bottom, step),
-					Enum.Material.Ground
-				)
-				terrain:FillBlock(
-					CFrame.new(cx, (top + bodyTop) / 2, cz),
-					Vector3.new(step, top - bodyTop, step),
-					surface
-				)
+			local surface = Enum.Material.Grass
+			if waterLevel and top < waterLevel + 2 then
+				surface = Enum.Material.Sand
+			elseif h > height * 0.8 then
+				surface = if kind == "mountains" then Enum.Material.Snow else Enum.Material.Rock
+			elseif h > height * 0.55 and kind == "mountains" then
+				surface = Enum.Material.Rock
 			end
-			if waterLevel and top < waterLevel then
-				local waterBottom = math.max(top, bottom)
-				terrain:FillBlock(
-					CFrame.new(cx, (waterLevel + waterBottom) / 2, cz),
-					Vector3.new(step, waterLevel - waterBottom, step),
-					Enum.Material.Water
-				)
-			end
+			fillTerrainColumn(terrain, cx, cz, step, baseY, top, surface, waterLevel)
 			minH = math.min(minH, top)
 			maxH = math.max(maxH, top)
 			columns += 1
@@ -2489,7 +2505,6 @@ local function heightmapTerrain(p): any
 	local hasMaterials = type(materials) == "table" and #materials > 0 and type(materials[1]) == "table"
 	local minH, maxH, columns = math.huge, -math.huge, 0
 	local startX, startZ = position[1] - sizeX / 2, position[3] - sizeZ / 2
-	local bottom = baseY - 8
 	for x = startX, startX + sizeX - step, step do
 		for z = startZ, startZ + sizeZ - step, step do
 			local cx, cz = x + step / 2, z + step / 2
@@ -2507,27 +2522,7 @@ local function heightmapTerrain(p): any
 			elseif waterLevel and top < waterLevel + 2 then
 				surface = Enum.Material.Sand
 			end
-			if top > bottom + 1 then
-				local bodyTop = math.max(bottom + 1, top - 4)
-				terrain:FillBlock(
-					CFrame.new(cx, (bodyTop + bottom) / 2, cz),
-					Vector3.new(step, bodyTop - bottom, step),
-					Enum.Material.Ground
-				)
-				terrain:FillBlock(
-					CFrame.new(cx, (top + bodyTop) / 2, cz),
-					Vector3.new(step, top - bodyTop, step),
-					surface
-				)
-			end
-			if waterLevel and top < waterLevel then
-				local waterBottom = math.max(top, bottom)
-				terrain:FillBlock(
-					CFrame.new(cx, (waterLevel + waterBottom) / 2, cz),
-					Vector3.new(step, waterLevel - waterBottom, step),
-					Enum.Material.Water
-				)
-			end
+			fillTerrainColumn(terrain, cx, cz, step, baseY, top, surface, waterLevel)
 			minH = math.min(minH, top)
 			maxH = math.max(maxH, top)
 			columns += 1
@@ -3262,14 +3257,27 @@ local function errorMessage(err: any): (string, { string }?)
 	return tostring(err), nil
 end
 
-local function handleCommand(command: any)
+-- Comandos leves (a mesma lista de LIGHT_COMMANDS em src/bridge/protocol.ts): rápidos e sem alterar o lugar. São
+-- executados na hora, mesmo com um comando pesado em andamento; por isso não mexem no estado do comando pesado
+-- (origem do Ctrl+Z, status do chat).
+local LIGHT_COMMANDS = {
+	chat_append = true,
+	status = true,
+	get_output = true,
+	clear_output = true,
+	screenshot_check = true,
+}
+
+local function handleCommand(command: any, light: boolean?)
 	commandCount += 1
-	currentOrigin = if type(command.origin) == "string" and command.origin ~= ""
-		then string.sub(command.origin, 1, 60)
-		else nil
-	chatNote(tostring(command.type), currentOrigin)
-	lastActivity = ("%s (%s)"):format(tostring(command.type), os.date("%H:%M:%S"))
-	refreshUi()
+	if not light then
+		currentOrigin = if type(command.origin) == "string" and command.origin ~= ""
+			then string.sub(command.origin, 1, 60)
+			else nil
+		chatNote(tostring(command.type), currentOrigin)
+		lastActivity = ("%s (%s)"):format(tostring(command.type), os.date("%H:%M:%S"))
+		refreshUi()
+	end
 	local handler = handlers[command.type]
 	local result
 	if not handler then
@@ -3296,6 +3304,37 @@ local function handleCommand(command: any)
 			return
 		end
 		task.wait(0.5)
+	end
+end
+
+-- Comandos pesados rodam um por vez, numa thread própria, para o laço de conexão continuar buscando os leves
+-- (assim o chat responde durante um playtest ou um studio_play de meia hora).
+local heavyQueue = {}
+local heavyRunning = false
+
+local function runHeavy(command: any)
+	table.insert(heavyQueue, command)
+	if heavyRunning then
+		return
+	end
+	heavyRunning = true
+	task.spawn(function()
+		while #heavyQueue > 0 do
+			local nextCommand = table.remove(heavyQueue, 1)
+			local ok, err = pcall(handleCommand, nextCommand, false)
+			if not ok then
+				warn("[AI Game Builder] falha ao executar um comando: " .. tostring(err))
+			end
+		end
+		heavyRunning = false
+	end)
+end
+
+local function dispatchCommand(command: any)
+	if LIGHT_COMMANDS[command.type] then
+		handleCommand(command, true)
+	else
+		runHeavy(command)
 	end
 end
 
@@ -3327,6 +3366,7 @@ local function connectLoop(token: number)
 				windowId = WINDOW_ID,
 				pluginVersion = VERSION,
 				protocolVersion = PROTOCOL_VERSION,
+				token = PAIRING_TOKEN,
 			})
 			local body = if response and response.Success then decodeBody(response) else {}
 			if type(body.sessionId) == "string" then
@@ -3348,6 +3388,9 @@ local function connectLoop(token: number)
 				local reason = if response then ("HTTP %d"):format(response.StatusCode) else tostring(err)
 				if string.find(reason, "Http requests are not enabled", 1, true) then
 					reason = "requisições HTTP bloqueadas — permita o acesso a localhost para este plugin"
+				elseif response and response.StatusCode == 401 then
+					reason =
+						"este plugin não tem o código de pareamento deste computador: rode npm run install-plugin e reinicie o Studio"
 				elseif response and response.Success then
 					reason = "servidor desatualizado (sem sessionId): atualize o roblox-ai-game-builder"
 				elseif
@@ -3380,7 +3423,7 @@ local function connectLoop(token: number)
 		if response.StatusCode == 200 then
 			local command = decodeBody(response)
 			if command.id then
-				handleCommand(command)
+				dispatchCommand(command)
 			end
 		elseif response.StatusCode == 409 then
 			if decodeBody(response).reason == "superseded" then

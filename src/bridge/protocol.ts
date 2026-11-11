@@ -2,7 +2,7 @@
  * Protocolo entre o servidor MCP (Node) e o plugin do Roblox Studio (Luau).
  *
  * O plugin não pode abrir um servidor, então ele faz long-poll:
- *   POST /hello              -> anuncia a sessão do Studio e recebe um sessionId
+ *   POST /hello              -> anuncia a sessão do Studio (com o código de pareamento) e recebe um sessionId
  *   GET  /poll?session=<id>  -> recebe o próximo comando (200) ou nada (204)
  *   POST /result             -> devolve o resultado de um comando
  *   POST /chat?session=<id>  -> mensagem do painel de chat do Studio (texto ou veredito de permissão)
@@ -12,9 +12,21 @@
  * Um /hello com o mesmo windowId (ou de um plugin antigo, sem windowId) substitui a sessão anterior daquela
  * janela, e os polls da sessão antiga recebem 409 com reason "superseded".
  * Outras sessões do Claude chegam pela ponte compartilhada (rotas /relay/*, ver server.ts).
+ *
+ * Protocolo 4: o /hello leva `token` (código de pareamento, ver pairing.ts) e o plugin continua buscando comandos
+ * leves (LIGHT_COMMANDS) enquanto executa um comando pesado, como um playtest.
  */
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
+
+/**
+ * Comandos leves: rápidos, sem alterar o lugar. O plugin os executa na hora, mesmo no meio de um comando pesado
+ * (o chat continua respondendo durante um studio_play). A lista é repetida no plugin (LIGHT_COMMANDS); um teste confere.
+ */
+export const LIGHT_COMMANDS: ReadonlySet<string> = new Set(["chat_append", "status", "get_output", "clear_output", "screenshot_check"]);
+
+/** Primeiro protocolo em que o plugin atende comandos leves enquanto está ocupado. */
+export const LIGHT_LANE_PROTOCOL = 4;
 export const DEFAULT_PORT = 44877;
 
 /** Comando enviado ao plugin. */
@@ -45,6 +57,10 @@ export interface StudioSession {
   /** Esta sessão substituiu outra que ainda estava ativa (outra janela do Studio, ou outro processo local). */
   replacedPrevious?: boolean;
 }
+
+/** Corpo do 401 do /hello quando o código de pareamento falta ou não confere. */
+export const PAIRING_REQUIRED =
+  "plugin sem o código de pareamento deste computador: rode npm run install-plugin e reinicie o Roblox Studio";
 
 /** Motivos de um 409 no /poll. */
 export type PollConflictReason = "no_session" | "superseded";

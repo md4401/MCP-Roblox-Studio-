@@ -164,22 +164,55 @@ local function readAndLock(player: Player, dataStore: DataStore): (boolean, any)
 	end
 end
 
+-- Solta o bloqueio de sessão sem mexer nos dados (só se ainda for deste servidor).
+local function releaseLock(player: Player, dataStore: DataStore)
+	inFlight += 1
+	withRetries(function()
+		dataStore:UpdateAsync(keyFor(player), function(stored)
+			local lock = type(stored) == "table" and stored[LOCK_KEY] or nil
+			if type(lock) ~= "table" or lock.id ~= SERVER_ID then
+				return nil -- não é nosso (ou já foi solto): não grava
+			end
+			stored[LOCK_KEY] = nil
+			return stored
+		end)
+	end)
+	inFlight -= 1
+end
+
+-- O mesmo jogador (UserId) já tem outro perfil neste servidor? (saiu e voltou enquanto o primeiro carregamento rodava)
+local function hasOtherProfile(player: Player): boolean
+	for other in profiles do
+		if other ~= player and other.UserId == player.UserId then
+			return true
+		end
+	end
+	return false
+end
+
 local function load(player: Player)
 	local profile: Profile = { data = {}, loaded = false, canSave = false, dirty = false, saving = false }
 	profiles[player] = profile
 	local dataStore = getStore()
+	local locked = false
 	if dataStore then
 		local ok, result = readAndLock(player, dataStore)
 		if ok then
 			profile.data = withoutLock(result)
 			profile.canSave = true
+			locked = Config.SESSION_LOCK
 		else
 			-- Não salva nesta sessão para não sobrescrever dados bons com dados vazios.
 			warn(("[Dados] falha ao carregar dados de %s: %s"):format(player.Name, tostring(result)))
 		end
 	end
 	if profiles[player] ~= profile then
-		return -- o jogador saiu enquanto carregava
+		-- O jogador saiu enquanto carregava: o PlayerRemoving não salvou nada (o perfil ainda não estava pronto), então
+		-- o bloqueio que acabamos de gravar ficaria preso e o próximo servidor esperaria LOCK_WAIT_SECONDS à toa.
+		if locked and dataStore and not hasOtherProfile(player) then
+			releaseLock(player, dataStore)
+		end
+		return
 	end
 	profile.loaded = true
 	loadedEvent:Fire(player)
