@@ -225,6 +225,30 @@ export function colorGrid(img: Raster, cols: number, rows: number): RGB[][] {
   return out;
 }
 
+/** Diferença entre pixels vizinhos abaixo disto é ruído (compressão, granulação), não contorno. */
+const DETAIL_NOISE = 6;
+
+/**
+ * Quanto contorno há em cada célula da grade: média da diferença de cor entre pixels vizinhos (0 = área lisa).
+ * É o que distingue uma cena com objetos de um mapa vazio com as mesmas cores de céu e chão.
+ */
+export function detailGrid(img: Raster, cols: number, rows: number, sub = 8): number[] {
+  const width = cols * sub;
+  const height = rows * sub;
+  const small = resize(img, width, height);
+  const d = small.data;
+  const out = new Array<number>(cols * rows).fill(0);
+  const diff = (a: number, b: number) => (Math.abs(d[a] - d[b]) + Math.abs(d[a + 1] - d[b + 1]) + Math.abs(d[a + 2] - d[b + 2])) / 3;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const edge = Math.max(x + 1 < width ? diff(i, i + 4) : 0, y + 1 < height ? diff(i, i + width * 4) : 0);
+      if (edge >= DETAIL_NOISE) out[Math.floor(y / sub) * cols + Math.floor(x / sub)] += edge;
+    }
+  }
+  return out.map((v) => v / (sub * sub));
+}
+
 const SYMBOLS = "ABCDEFGHIJKL";
 
 /** Desenha a grade em letras da paleta: um "mapa de cores" compacto da imagem. */
@@ -324,6 +348,12 @@ export interface Comparison {
   colorScore: number;
   /** 0–100: quão parecido é o desenho de claro/escuro (a estrutura). */
   layoutScore: number;
+  /** 0–100: as piores regiões (o quarto da imagem que mais difere), para um erro grande não se diluir na média. */
+  worstScore: number;
+  /** 0–100: contornos (objetos) nos mesmos lugares e na mesma quantidade. Um mapa vazio fica baixo aqui. */
+  detailScore: number;
+  /** Quanto contorno o jogo tem em relação à referência (1 = igual; 0,3 = o jogo tem 30% do detalhe). */
+  detailRatio: number;
   score: number;
   worst: CellDiff[];
   report: string;
@@ -387,7 +417,29 @@ export function compareImages(ref: Raster, got: Raster, cols = 16, rows = 9): Co
   const meanDelta = sum / cells.length;
   const colorScore = Math.round(clamp(100 - meanDelta * 2, 0, 100));
   const layoutScore = Math.round(clamp(pearson(refLum, gotLum), 0, 1) * 100);
-  const score = Math.round(colorScore * 0.5 + layoutScore * 0.5);
+  // Piores regiões: a média de toda a imagem esconde um objeto que falta (o céu e o chão "pagam" por ele).
+  const byDelta = cells.map((c) => c.deltaE).sort((a, b) => b - a);
+  const quarter = byDelta.slice(0, Math.max(1, Math.round(byDelta.length / 4)));
+  const worstScore = Math.round(clamp(100 - avg(quarter) * 2, 0, 100));
+  // Contornos: os objetos existem (quantidade) e estão nos mesmos lugares (sobreposição)?
+  const refDetail = detailGrid(ref, cols, rows);
+  const gotDetail = detailGrid(got, cols, rows);
+  let detailDiff = 0;
+  let detailUnion = 0;
+  let refDetailSum = 0;
+  let gotDetailSum = 0;
+  for (let i = 0; i < refDetail.length; i++) {
+    detailDiff += Math.abs(refDetail[i] - gotDetail[i]);
+    detailUnion += Math.max(refDetail[i], gotDetail[i]);
+    refDetailSum += refDetail[i];
+    gotDetailSum += gotDetail[i];
+  }
+  const detailOverlap = detailUnion > 0 ? 1 - detailDiff / detailUnion : 1;
+  const detailMax = Math.max(refDetailSum, gotDetailSum);
+  const detailAmount = detailMax > 0 ? Math.min(refDetailSum, gotDetailSum) / detailMax : 1;
+  const detailRatio = refDetailSum > 0 ? gotDetailSum / refDetailSum : gotDetailSum > 0 ? Infinity : 1;
+  const detailScore = Math.round(100 * (0.6 * detailOverlap + 0.4 * detailAmount));
+  const score = Math.round(colorScore * 0.3 + worstScore * 0.2 + layoutScore * 0.2 + detailScore * 0.3);
 
   const worst = [...cells].sort((a, b) => b.deltaE - a.deltaE).slice(0, 6).filter((c) => c.deltaE >= 12);
 
@@ -406,8 +458,15 @@ export function compareImages(ref: Raster, got: Raster, cols = 16, rows = 9): Co
   const gotHorizon = horizonPercent(got);
 
   const lines: string[] = [
-    `Semelhança ${score}/100 (cor ${colorScore}, estrutura de claro/escuro ${layoutScore}). ΔE médio ${meanDelta.toFixed(1)} (≤5 quase igual, ≥15 bem diferente).`,
+    `Semelhança ${score}/100 (cor ${colorScore}, piores regiões ${worstScore}, claro/escuro ${layoutScore}, contornos ${detailScore}). ΔE médio ${meanDelta.toFixed(1)} (≤5 quase igual, ≥15 bem diferente).`,
   ];
+  if (detailRatio < 0.6) {
+    lines.push(`Contornos: o jogo tem ≈ ${Math.round(detailRatio * 100)}% do detalhe da referência: faltam objetos (a cena está mais vazia que a imagem). Construa o que falta antes de ajustar cores.`);
+  } else if (detailRatio > 1.7) {
+    lines.push(`Contornos: o jogo tem ≈ ${detailRatio === Infinity ? "muito mais" : `${Math.round(detailRatio * 100)}%`} do detalhe da referência: há objetos ou textura a mais (ou painéis do Studio no print: use crop).`);
+  } else if (detailOverlap < 0.45) {
+    lines.push("Contornos: a quantidade de detalhe é parecida, mas em lugares diferentes: confira a posição e a escala dos objetos e a câmera (from/fov).");
+  }
   const aspectRef = ref.width / ref.height;
   const aspectGot = got.width / got.height;
   if (Math.abs(aspectRef - aspectGot) / aspectRef > 0.08) {
@@ -435,7 +494,7 @@ export function compareImages(ref: Raster, got: Raster, cols = 16, rows = 9): Co
     lines.push("Nenhuma região com diferença grande: ajuste só detalhes finos.");
   }
 
-  return { colorScore, layoutScore, score, worst, report: lines.join("\n"), sideBySide: sideBySide(ref, got) };
+  return { colorScore, layoutScore, worstScore, detailScore, detailRatio, score, worst, report: lines.join("\n"), sideBySide: sideBySide(ref, got) };
 }
 
 function avg(values: number[]): number {

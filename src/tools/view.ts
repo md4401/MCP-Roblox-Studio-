@@ -125,8 +125,26 @@ function viewportOf(value: unknown): [number, number] | undefined {
 }
 
 /** Linhas de aviso de um print (recorte que falhou, imagem preta, nada mudou). */
-export function shotWarnings(shot: ProcessedShot): string {
-  return shot.warnings.map((w) => `\n⚠ ${w}`).join("");
+export function shotWarnings(shot: ProcessedShot, extra: string[] = []): string {
+  return [...shot.warnings, ...extra].map((w) => `\n⚠ ${w}`).join("");
+}
+
+/** Nome do lugar da janela que esta sessão usa: a captura procura a janela do Studio com esse nome no título. */
+export function captureWindow(bridge: StudioLink): string | undefined {
+  return bridge.session?.placeName;
+}
+
+/**
+ * Com várias janelas do Studio conectadas, um print sem os marcadores (que só a janela certa desenha) pode ser de
+ * outro jogo: avisa em vez de deixar a IA concluir coisas sobre o lugar errado.
+ */
+export async function wrongWindowWarning(bridge: StudioLink, cropped: boolean, markersExpected: boolean): Promise<string[]> {
+  if (cropped || !markersExpected) return [];
+  const status = await bridge.status().catch(() => undefined);
+  if (!status || status.windows.length < 2) return [];
+  return [
+    `há ${status.windows.length} janelas do Studio conectadas e os marcadores da janela de "${status.window?.placeName ?? "?"}" não apareceram: este print pode ser de OUTRO jogo. Traga essa janela para a frente e repita`,
+  ];
 }
 
 export function registerViewTool(
@@ -169,17 +187,18 @@ export function registerViewTool(
         const markers = await bridge.call("viewport_markers", { show: true }, 10_000).catch(() => null);
         let shot: ProcessedShot;
         try {
-          shot = await taker.take({ focus: true, markers: markers !== null, viewport: viewportOf(markers) });
+          shot = await taker.take({ focus: true, markers: markers !== null, viewport: viewportOf(markers), window: captureWindow(bridge) });
         } finally {
           if (markers !== null) await bridge.call("viewport_markers", { show: false }, 10_000).catch(() => undefined);
         }
+        const other = await wrongWindowWarning(bridge, shot.cropped, markers !== null);
         const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "tela", shot.data) : undefined;
         return {
           content: [
             { type: "image", data: shot.data, mimeType: "image/png" },
             {
               type: "text",
-              text: `Captura ${shot.cropped ? "da viewport do Studio" : "da janela do Studio"} como está agora (sem mexer na câmera).${file ? ` Arquivo: ${file}` : ""}${shotWarnings(shot)}`,
+              text: `Captura ${shot.cropped ? "da viewport do Studio" : "da janela do Studio"} como está agora (sem mexer na câmera).${file ? ` Arquivo: ${file}` : ""}${shotWarnings(shot, other)}`,
             },
           ],
         };
@@ -195,14 +214,15 @@ export function registerViewTool(
         : `câmera em ${args.target ?? JSON.stringify(args.position)} (${args.angle}, distância ${prepared.distance})`;
       if (args.mode === "focus") return text(`Câmera apontada: ${where}.`);
       try {
-        const shot = await taker.take({ focus: true, markers: prepared.markers === true, viewport: viewportOf(prepared) });
+        const shot = await taker.take({ focus: true, markers: prepared.markers === true, viewport: viewportOf(prepared), window: captureWindow(bridge) });
+        const other = await wrongWindowWarning(bridge, shot.cropped, prepared.markers === true);
         const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "vista", shot.data) : undefined;
         return {
           content: [
             { type: "image", data: shot.data, mimeType: "image/png" },
             {
               type: "text",
-              text: `Captura ${shot.cropped ? "da viewport" : "da tela"} com a ${where}. A câmera voltou à posição anterior.${file ? ` Arquivo: ${file}` : ""}${shotWarnings(shot)}`,
+              text: `Captura ${shot.cropped ? "da viewport" : "da tela"} com a ${where}. A câmera voltou à posição anterior.${file ? ` Arquivo: ${file}` : ""}${shotWarnings(shot, other)}`,
             },
           ],
         };
