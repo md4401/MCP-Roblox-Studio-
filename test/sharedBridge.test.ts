@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readHubFile } from "../src/bridge/hubFile.js";
+import { loadPairingToken } from "../src/bridge/pairing.js";
 import { PROTOCOL_VERSION, type ChatInbound } from "../src/bridge/protocol.js";
 import { SharedBridge } from "../src/bridge/shared.js";
 import { FakePlugin } from "./fakePlugin.js";
@@ -33,6 +34,7 @@ describe("ponte compartilhada entre sessões do Claude", () => {
   };
   const studio = async (windowId: string, placeName: string, extra: Record<string, (p: Record<string, unknown>) => unknown> = {}) => {
     const plugin = new FakePlugin(`http://127.0.0.1:${port}`, { quem: () => ({ placeName }), ...extra });
+    plugin.token = await loadPairingToken(home);
     await plugin.hello({ placeName, placeId: 0, windowId, protocolVersion: PROTOCOL_VERSION });
     plugin.start();
     plugins.push(plugin);

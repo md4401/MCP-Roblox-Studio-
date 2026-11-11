@@ -224,6 +224,94 @@ describe("onde o script roda e qualidade", () => {
   });
 });
 
+describe("casos que o diagnóstico errava (handler com nome, validação fraca, laços, DataStore, ouvintes por laço)", () => {
+  const RS = 'local RS = game:GetService("ReplicatedStorage")\n';
+  const server = (source: string) => script("ServerScriptService/Loja/LojaServer", "Script", source);
+  const client = (source: string) => script("StarterPlayer/StarterPlayerScripts/Cliente", "LocalScript", source);
+  const problems = (f: Finding[]) => f.filter((x) => x.severity !== "info");
+
+  it("acha o valor do cliente aplicado direto quando o handler é uma função com nome", () => {
+    for (const declaration of ["local function aoComprar(player, quantidade)", "local aoComprar = function(player, quantidade)", "function aoComprar(player, quantidade)"]) {
+      const f = analyzePlace(place([server(`${RS}${declaration}\n\tplayer.leaderstats.Moedas.Value += quantidade\nend\nRS.Remotes.Comprar.OnServerEvent:Connect(aoComprar)`)]), { checks: ["seguranca"] });
+      expect(has(f, "erro", '"quantidade" enviado pelo cliente é aplicado direto'), declaration).toBe(true);
+    }
+    const invoke = analyzePlace(place([server(`${RS}local function pedir(player, valor)\n\tplayer:SetAttribute("Vida", valor)\nend\nRS.Remotes.Pedir.OnServerInvoke = pedir`)]), { checks: ["seguranca"] });
+    expect(has(invoke, "erro", '"valor" enviado pelo cliente é aplicado direto')).toBe(true);
+  });
+
+  it('"if x then" não conta como validação, e o valor repassado por uma variável continua sendo do cliente', () => {
+    const f = analyzePlace(
+      place([server(`${RS}RS.Remotes.Comprar.OnServerEvent:Connect(function(player, quantidade)\n\tif quantidade then\n\t\tlocal n = tonumber(quantidade)\n\t\tplayer.leaderstats.Moedas.Value += n\n\tend\nend)`)]),
+      { checks: ["seguranca"] },
+    );
+    expect(has(f, "erro", "aplicado direto")).toBe(true); // tonumber converte, mas não limita
+    const plain = analyzePlace(
+      place([server(`${RS}RS.Remotes.Comprar.OnServerEvent:Connect(function(player, quantidade)\n\tif quantidade then\n\t\tlocal n = quantidade\n\t\tplayer.leaderstats.Moedas.Value += n\n\tend\nend)`)]),
+      { checks: ["seguranca"] },
+    );
+    expect(has(plain, "erro", "aplicado direto")).toBe(true);
+    expect(has(plain, "aviso", "usado sem validar")).toBe(true);
+  });
+
+  it("não acusa o valor limitado nem o preço consultado numa tabela pelo argumento", () => {
+    const limited = `${RS}RS.Remotes.Comprar.OnServerEvent:Connect(function(player, quantidade)\n\tif typeof(quantidade) ~= "number" then return end\n\tquantidade = math.clamp(quantidade, 1, 10)\n\tplayer.leaderstats.Moedas.Value += quantidade\nend)`;
+    const lookup = `${RS}local Precos = { espada = 10 }\nRS.Remotes.Comprar.OnServerEvent:Connect(function(player, item)\n\tlocal preco = Precos[item]\n\tif not preco then return end\n\tplayer.leaderstats.Moedas.Value -= preco\nend)`;
+    for (const source of [limited, lookup]) expect(problems(analyzePlace(place([server(source)]), { checks: ["seguranca"] }))).toEqual([]);
+  });
+
+  it("servidor que liga os remotes por laço ou parâmetro não vira erro de 'ninguém escuta'", () => {
+    const loop = `${RS}local handlers = { Comprar = function(player, item) end }\nfor _, remote in RS.Remotes:GetChildren() do\n\tremote.OnServerEvent:Connect(function(player, ...)\n\t\thandlers[remote.Name](player, ...)\n\tend)\nend`;
+    const f = analyzePlace(place([server(loop), client(`${RS}RS.Remotes.Comprar:FireServer("espada")`)]), { checks: ["remotes"] });
+    expect(problems(f)).toEqual([]);
+    expect(has(f, "info", "ouvintes ligados por variável")).toBe(true);
+    // Um envio genérico (função que recebe o remote) também não é "remote que não existe".
+    const wrapper = analyzePlace(place([client(`local function enviar(remote, ...)\n\tremote:FireServer(...)\nend`)]), { checks: ["remotes"] });
+    expect(problems(wrapper)).toEqual([]);
+    // Sem nada dinâmico, o erro continua.
+    const plain = analyzePlace(place([client(`${RS}RS.Remotes.Comprar:FireServer("espada")`)]), { checks: ["remotes"] });
+    expect(has(plain, "erro", "nenhum script de servidor escuta")).toBe(true);
+  });
+
+  it("laços: break e return não são travamento; espera ocupada e repeat until false são", () => {
+    const fine = [
+      "while true do\n\tlocal item = table.remove(fila)\n\tif not item then\n\t\tbreak\n\tend\n\tprint(item)\nend",
+      "while true do\n\tevento.Event:Wait()\nend",
+      "while i < 10 do\n\ti += 1\nend",
+      "repeat\n\ttask.wait()\nuntil false",
+      "repeat\n\ti += 1\nuntil i > 10",
+      "while not carregou() do end",
+      "while true do\n\tlocal dados = store:GetAsync(chave)\nend",
+    ];
+    for (const source of fine) expect(problems(analyzePlace(place([server(source)]), { checks: ["qualidade"] })).filter((x) => !x.message.includes("DataStore")), source).toEqual([]);
+    const stuck: [string, string][] = [
+      ["while true do\n\tcontador += 1\nend", '"while true do" sem task.wait'],
+      ["while (true) do\n\tcontador += 1\nend", '"while true do" sem task.wait'],
+      ["local pronto = false\nwhile not pronto do end", "espera ocupada"],
+      ["repeat\n\tcontador += 1\nuntil false", '"repeat ... until false" sem task.wait'],
+      ["repeat until pronto", "espera ocupada"],
+    ];
+    for (const [source, message] of stuck) expect(has(analyzePlace(place([server(source)]), { checks: ["qualidade"] }), "erro", message), source).toBe(true);
+  });
+
+  it("DataStore: só conta a proteção de verdade (pcall ou ajudante de tentativas em volta), não uma palavra parecida por perto", () => {
+    const head = 'local store = game:GetService("DataStoreService"):GetDataStore("x")\n';
+    const unprotected = [
+      "local function retrieveData(player)\n\treturn store:GetAsync(player.UserId)\nend",
+      "local ok = pcall(print, 1)\nstore:SetAsync(chave, valor)",
+      "task.spawn(function()\n\tstore:UpdateAsync(chave, function(v) return v end)\nend)",
+    ];
+    for (const source of unprotected) expect(has(analyzePlace(place([server(head + source)]), { checks: ["qualidade"] }), "aviso", "sem pcall"), source).toBe(true);
+    const guarded = [
+      "local ok, dados = pcall(function()\n\treturn store:GetAsync(chave)\nend)",
+      "local function ler(chave)\n\treturn store:GetAsync(chave)\nend\nlocal ok, dados = pcall(ler, chave)",
+      "local function ler(chave)\n\treturn store:GetAsync(chave)\nend\nlocal ok = pcall(function()\n\tdados = ler(chave)\nend)",
+      "local ok = withRetries(function()\n\tstore:UpdateAsync(chave, function(v)\n\t\treturn v\n\tend)\nend)",
+      "xpcall(function()\n\tstore:SetAsync(chave, valor)\nend, warn)",
+    ];
+    for (const source of guarded) expect(problems(analyzePlace(place([server(head + source)]), { checks: ["qualidade"] })), source).toEqual([]);
+  });
+});
+
 describe("filtros e saída", () => {
   const a = script("ServerScriptService/Loja/LojaServer", "Script", 'game.ReplicatedStorage:WaitForChild("Nada1")');
   const b = script("ServerScriptService/Outro/Outro", "Script", 'game.ReplicatedStorage:WaitForChild("Nada2")');

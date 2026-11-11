@@ -1,5 +1,6 @@
 {
   "name": "inventario",
+  "version": 1,
   "title": "Inventário e coletáveis",
   "summary": "itens empilháveis, coletáveis no mapa, janela (I)",
   "description": "Inventário salvo com itens empilháveis (catálogo editável), coletáveis no mapa que reaparecem, uso de itens validado no servidor e janela padrão (tecla I ou botão).",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Inventario",
           "children": [
-            { "className": "ModuleScript", "name": "Itens", "sourceFile": "Itens.luau" },
+            { "className": "ModuleScript", "name": "Itens", "sourceFile": "Itens.luau", "content": true },
             { "className": "RemoteFunction", "name": "Obter" },
             { "className": "RemoteEvent", "name": "Usar" },
             { "className": "RemoteEvent", "name": "Atualizado" }

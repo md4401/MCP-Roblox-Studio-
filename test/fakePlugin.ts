@@ -22,7 +22,16 @@ export class FakePlugin {
     private readonly handlers: Record<string, FakeHandler> = {},
   ) {}
 
+  /**
+   * Como o plugin do protocolo 4: não espera um comando terminar para buscar o próximo (a ponte só entrega os
+   * leves enquanto um pesado está em execução). Sem isto, imita o plugin antigo: um comando por vez.
+   */
+  concurrent = false;
+  /** Código de pareamento mandado em todo /hello (a ponte de verdade exige; ver src/bridge/pairing.ts). */
+  token: string | undefined;
+
   async hello(info: Record<string, unknown> = { placeName: "Teste", placeId: 1, pluginVersion: "test", protocolVersion: PROTOCOL_VERSION }) {
+    if (this.token && info.token === undefined) info = { ...info, token: this.token };
     this.lastHello = info;
     const res = await fetch(`${this.baseUrl}/hello`, {
       method: "POST",
@@ -76,24 +85,30 @@ export class FakePlugin {
       }
       const command = (await res.json()) as BridgeCommand;
       this.received.push(command);
-      const handler = this.handlers[command.type];
-      let body: unknown;
-      if (!handler) {
-        body = { id: command.id, ok: false, error: `comando desconhecido: ${command.type}` };
-      } else {
-        try {
-          body = { id: command.id, ok: true, data: await handler(command.params) };
-        } catch (err) {
-          body = { id: command.id, ok: false, error: err instanceof Error ? err.message : String(err) };
-        }
-      }
-      const posted = await fetch(`${this.baseUrl}/result`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      this.resultStatuses.push(posted.status);
-      await posted.body?.cancel();
+      const work = this.execute(command);
+      if (this.concurrent) work.catch(() => undefined);
+      else await work;
     }
+  }
+
+  private async execute(command: BridgeCommand): Promise<void> {
+    const handler = this.handlers[command.type];
+    let body: unknown;
+    if (!handler) {
+      body = { id: command.id, ok: false, error: `comando desconhecido: ${command.type}` };
+    } else {
+      try {
+        body = { id: command.id, ok: true, data: await handler(command.params) };
+      } catch (err) {
+        body = { id: command.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    const posted = await fetch(`${this.baseUrl}/result`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    this.resultStatuses.push(posted.status);
+    await posted.body?.cancel();
   }
 }

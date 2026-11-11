@@ -1,5 +1,6 @@
 {
   "name": "mochila",
+  "version": 1,
   "title": "Mochila e venda",
   "summary": "capacidade de recursos e pontos de venda",
   "description": "Mochila de recursos com capacidade (melhorável pelo kit Melhorias) e pontos de venda que trocam tudo por moedas com os multiplicadores; HUD com a carga e aviso de mochila cheia. É o loop \"colete e venda\" do kit Coleta.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Mochila",
           "children": [
-            { "className": "ModuleScript", "name": "Precos", "sourceFile": "Precos.luau" },
+            { "className": "ModuleScript", "name": "Precos", "sourceFile": "Precos.luau", "content": true },
             { "className": "RemoteEvent", "name": "Aviso" }
           ]
         }

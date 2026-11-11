@@ -103,6 +103,53 @@ case("dados: bloqueio velho (servidor que caiu) é assumido sem esperar", functi
 	check(not pcall(PlayerData.Set, player, "__sessao", {}), "Set aceitou a chave reservada")
 end)
 
+case("dados: quem sai durante o carregamento não deixa o bloqueio preso para o próximo servidor", function()
+	local ds = Mock.newDataStoreService()
+	local key = "jogador_9"
+	ds:GetDataStore("DadosJogadores_v1").data[key] = { Coins = 12 }
+	local a = Mock.newServer(ds, install("dados"), "servidor-a")
+	local b = Mock.newServer(ds, install("dados"), "servidor-b")
+	local dataA = a.require("ServerScriptService/Dados/PlayerData")
+	local dataB = b.require("ServerScriptService/Dados/PlayerData")
+	dataA.Start()
+	dataB.Start()
+	ds.latency = 2 -- DataStore lento: o jogador desiste antes de os dados chegarem
+	local inA = a.addPlayer("Eva", 9)
+	Mock.task.wait(0.5)
+	a.removePlayer(inA)
+	Mock.task.wait(6) -- a leitura termina (grava o bloqueio) e o servidor A o solta em seguida
+	ds.latency = 0
+	local stored = ds:GetDataStore("DadosJogadores_v1").data[key]
+	check(stored ~= nil and stored.__sessao == nil, "o bloqueio do servidor A ficou preso nos dados")
+	check(stored.Coins == 12, "os dados mudaram só por carregar e sair")
+	local started = Mock.now()
+	local inB = b.addPlayer("Eva", 9)
+	check(dataB.WaitForData(inB, 30), "B não carregou")
+	check(Mock.now() - started < 5, ("B esperou %d s por um bloqueio que ninguém usava"):format(Mock.now() - started))
+	check(dataB.Get(inB, "Coins") == 12, "B não viu os dados")
+end)
+
+case("dados: sair e voltar ao mesmo servidor durante o carregamento não solta o bloqueio da sessão nova", function()
+	local ds = Mock.newDataStoreService()
+	local key = "jogador_10"
+	local server = Mock.newServer(ds, install("dados"), "servidor-a")
+	local PlayerData = server.require("ServerScriptService/Dados/PlayerData")
+	PlayerData.Start()
+	ds.latency = 2
+	local first = server.addPlayer("Fabi", 10)
+	Mock.task.wait(0.5)
+	server.removePlayer(first)
+	local second = server.addPlayer("Fabi", 10) -- voltou antes de o primeiro carregamento terminar
+	check(PlayerData.WaitForData(second, 30), "a segunda entrada não carregou")
+	Mock.task.wait(6)
+	ds.latency = 0
+	local stored = ds:GetDataStore("DadosJogadores_v1").data[key]
+	check(
+		stored ~= nil and stored.__sessao ~= nil and stored.__sessao.id == "servidor-a",
+		"a sessão nova ficou sem o bloqueio"
+	)
+end)
+
 case("dados: falha ao ler não deixa salvar dados vazios por cima", function()
 	local ds = Mock.newDataStoreService()
 	ds:GetDataStore("DadosJogadores_v1").data["jogador_5"] = { Coins = 999 }

@@ -213,7 +213,7 @@ describe("studio_run_playtest e studio_view screen (prints)", () => {
     await start();
     const r = await call("studio_run_playtest", { durationSeconds: 10, screenshots: [0] });
     expect(r.isError).toBeFalsy();
-    expect(captures).toEqual([{ focus: true, maxSide: 1024 }]);
+    expect(captures).toEqual([{ focus: true, maxSide: 1024, window: "Teste" }]) // a janela do lugar desta sessão;
     expect(r.images).toHaveLength(1);
     expect(r.text).toContain("Prints (📷 = pedido pelo jogo; os outros são cruzados com a linha do tempo do teste):");
     expect(r.text).toMatch(/print 1 · ≈ \d+ s do Play · indo até Checkpoint1 \(toque\) — .*playtest-1-.*\.png/);
@@ -298,7 +298,7 @@ describe("studio_run_playtest e studio_view screen (prints)", () => {
     const r = await call("studio_view", { mode: "screen" });
     expect(r.isError).toBeFalsy();
     expect(prepared).toBe(0);
-    expect(captures).toEqual([{ focus: true }]);
+    expect(captures).toEqual([{ focus: true, window: "Teste" }]);
     expect(r.images).toHaveLength(1);
     expect(r.text).toContain("sem mexer na câmera");
     expect(r.text).toMatch(/screenshots[\\/]tela-.*\.png/);

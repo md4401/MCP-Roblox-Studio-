@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BridgeError } from "./errors.js";
 import { homeDir, newHubToken, readHubFile, removeHubFile, writeHubFile } from "./hubFile.js";
+import { loadPairingToken } from "./pairing.js";
 import type { LinkStatus, PlayLink, StudioLink, StudioTarget } from "./link.js";
 import { PlayError } from "./play.js";
 import type { ChatHandler, StudioSession } from "./protocol.js";
@@ -117,7 +118,16 @@ export class SharedBridge implements StudioLink {
   /** Uma tentativa: vira hub; porta ocupada por um hub nosso: vira cliente. Devolve false se precisar tentar de novo. */
   private async attachOnce(): Promise<boolean> {
     const token = newHubToken();
-    const hub = new StudioBridge({ ...this.opts, hubToken: token, clientId: this.clientId, label: this._label });
+    // O plugin só é aceito com o código de pareamento deste computador (gravado nele pelo npm run install-plugin).
+    let pluginToken: string;
+    try {
+      pluginToken = await loadPairingToken(this.home);
+    } catch (err) {
+      // Sem o código a ponte aceitaria qualquer programa como se fosse o Studio: melhor não abrir.
+      this._error = `Não consegui ler nem criar o código de pareamento do plugin em ${this.home} (${err instanceof Error ? err.message : String(err)}). Confira a permissão dessa pasta.`;
+      return true;
+    }
+    const hub = new StudioBridge({ ...this.opts, hubToken: token, pluginToken, clientId: this.clientId, label: this._label });
     try {
       await hub.start();
     } catch (err) {

@@ -33,7 +33,7 @@ import {
 } from "./format.js";
 import { formatPerf, type PerfData } from "./perf.js";
 import { json, safe, text } from "./util.js";
-import { ensureScreenshotsAllowed } from "./view.js";
+import { captureWindow, ensureScreenshotsAllowed, wrongWindowWarning } from "./view.js";
 import { dirOf, type DirRef } from "../paths.js";
 
 // Descrições curtas: o detalhe fica em studio_help (custa tokens só quando usado).
@@ -101,10 +101,17 @@ export function registerStudioTools(
           : {}),
       };
       const notes = projectNotes ? await projectNotes(window).catch(() => undefined) : undefined;
+      // Um plugin tentou conectar sem o código de pareamento nos últimos minutos: é quase sempre o plugin antigo.
+      const refused = st.refusedPlugin && Date.now() - Date.parse(st.refusedPlugin.at) < 10 * 60_000 ? st.refusedPlugin : undefined;
+      const pairing = refused
+        ? `Um plugin${refused.placeName ? ` (lugar "${refused.placeName}"${refused.pluginVersion ? `, versão ${refused.pluginVersion}` : ""})` : ""} tentou conectar sem o código de pareamento deste computador e foi recusado. ` +
+          "Peça ao usuário para rodar npm run install-plugin (na pasta do roblox-ai-game-builder), fechar o Roblox Studio por completo e abrir de novo."
+        : undefined;
       if (!window) {
         return json({
           ...base,
           problem: st.windowProblem,
+          ...(pairing ? { pairing } : {}),
           ...(notes ? { project: notes } : {}),
           hint:
             st.windows.length > 1
@@ -464,7 +471,7 @@ export function registerStudioTools(
     const gameShots = shotOnMark || explore || asksShot;
     const wantsShots = times.length > 0 || shotOnMark || asksShot;
     if (wantsShots) await ensureScreenshotsAllowed(bridge);
-    const scheduler = wantsShots ? new ShotScheduler(capture, Date.now, { markers: true, retryBlankMs: 1000 }) : null;
+    const scheduler = wantsShots ? new ShotScheduler(capture, Date.now, { markers: true, retryBlankMs: 1000, window: captureWindow(bridge) }) : null;
     const channel =
       scheduler && gameShots
         ? bridge.play.open(timeoutSeconds * 1000, {
@@ -518,6 +525,9 @@ export function registerStudioTools(
           if (raster) rasters.push(raster);
         }
       }
+      // Print sem recorte com várias janelas do Studio abertas: pode ser de outro jogo.
+      const uncropped = shots.some((s) => s.warnings?.some((w) => w.startsWith("não recortei a viewport")));
+      lines.push(...(await wrongWindowWarning(bridge, !uncropped, true)).map((w) => `⚠ ${w}`));
       if (rasters.length >= 3) {
         const sheet = contactSheet(rasters).toString("base64");
         const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, "playtest-sequencia", sheet) : undefined;

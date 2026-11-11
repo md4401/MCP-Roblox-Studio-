@@ -55,7 +55,7 @@ export class ShotScheduler {
   constructor(
     capture: CaptureFn,
     private readonly now: () => number = Date.now,
-    private readonly opts: { markers?: boolean; retryBlankMs?: number } = {},
+    private readonly opts: { markers?: boolean; retryBlankMs?: number; window?: string } = {},
   ) {
     this.taker = new ShotTaker(capture, opts.retryBlankMs ?? 0);
   }
@@ -95,7 +95,7 @@ export class ShotScheduler {
     if (this.stopped) return undefined;
     const index = this.shots.length + 1;
     try {
-      const shot = await this.taker.take({ focus: true, maxSide: PLAYTEST_SHOT_SIDE, markers: this.opts.markers });
+      const shot = await this.taker.take({ focus: true, maxSide: PLAYTEST_SHOT_SIDE, markers: this.opts.markers, window: this.opts.window });
       // O print sai quase no fim da captura (depois de trazer o Studio para a frente).
       const done: Shot = { index, ...info, capturedAtMs: this.now() - 200, data: shot.data, warnings: shot.warnings.length ? shot.warnings : undefined };
       this.shots.push(done);

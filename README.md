@@ -131,7 +131,9 @@ Sem o `build`, o Claude Code não consegue iniciar o servidor.
 npm.cmd run install-plugin
 ```
 
-O comando copia o plugin para a pasta de plugins locais do Studio:
+O comando copia o plugin para a pasta de plugins locais do Studio e grava nele o **código de pareamento** deste
+computador (guardado em `~/.roblox-ai-game-builder/plugin-token`). O servidor só aceita o plugin que tem esse código:
+sempre instale por este comando, e não copie o arquivo instalado para outra máquina.
 
 | Sistema | Pasta padrão |
 | --- | --- |
@@ -241,7 +243,8 @@ dentro da pasta do jogo e a memória fica nela.
   Se não aparecerem, descreva o jogo normalmente: a IA principal faz o fluxo sozinha.
 - Se o Node.js foi instalado com o app aberto, **feche e abra o app** para ele enxergar o `node`. Se ainda assim não achar, troque `"node"` pelo caminho
   completo, como `"C:/Program Files/nodejs/node.exe"`.
-- Os dois (app e terminal) usam a mesma porta: não deixe os dois conectados ao Studio ao mesmo tempo.
+- O app e o terminal podem ficar abertos juntos: as sessões dividem a mesma ponte (veja
+  [Várias sessões e vários jogos](#várias-sessões-e-vários-jogos)).
 
 ### Passo 5 — Conectar o Studio
 
@@ -262,8 +265,10 @@ Se aparecer *"requisições HTTP bloqueadas"*, o acesso a `127.0.0.1` foi negado
 e clique em **Conectar** de novo. Se não encontrar essa opção, reinstale o plugin (`npm.cmd run install-plugin`),
 feche o Studio por completo e abra de novo.
 
-Só **uma janela do Studio** fica conectada por vez: ao conectar outra, a anterior é desconectada (o painel dela
-avisa). A porta padrão é diferente da do MCP oficial da Roblox, então os dois podem rodar juntos.
+Várias janelas do Studio podem ficar conectadas ao mesmo tempo, uma por jogo (veja
+[Várias sessões e vários jogos](#várias-sessões-e-vários-jogos)). Se o painel disser que o plugin *não tem o código de
+pareamento*, rode `npm.cmd run install-plugin` e reinicie o Studio. A porta padrão é diferente da do MCP oficial da
+Roblox, então os dois podem rodar juntos.
 
 ### Passo 6 — Conferir tudo junto
 
@@ -307,6 +312,8 @@ npm.cmd run install-agents
 
 Depois **feche por completo e abra o Studio de novo** e **reabra o Claude Code**. O servidor continua registrado
 (não precisa do passo 4 de novo). `studio_status` avisa quando plugin e servidor estão em versões diferentes.
+**Vindo de uma versão anterior à 0.21:** o `npm.cmd run install-plugin` é obrigatório. O servidor passou a exigir o
+código de pareamento, e o plugin antigo fica em *"Aguardando servidor… (HTTP 401)"* até ser reinstalado.
 No macOS, use `npm` no lugar de `npm.cmd`. Se baixou o ZIP (sem Git), baixe o ZIP novo, extraia por cima e rode a
 partir do `npm.cmd install`; se extrair em outra pasta, refaça o passo 4.
 
@@ -386,7 +393,8 @@ Os passos 1 e 4 da [instalação](#instalação-passo-a-passo) precisam estar fe
 
 **Permissões:** quando o Claude Code pede permissão para uma ação (rodar um comando, editar um arquivo), o
 pedido aparece no painel com os botões **Permitir** e **Negar**; responder no terminal também funciona, vale
-a primeira resposta. Só o Studio conectado a este servidor consegue enviar mensagens ou respostas.
+a primeira resposta. Só o plugin pareado com este computador (veja [Segurança](#segurança)) consegue enviar mensagens
+ou respostas. O chat continua funcionando enquanto o Claude joga (`studio_play`) ou roda um playtest.
 
 **Limitações:**
 
@@ -760,7 +768,8 @@ muda a colisão. **Não testado em um Studio real nesta versão:** a aparência 
 O diagnóstico é **heurístico**: lê o código-fonte e a lista de instâncias, mas não executa Luau. Não vê referências montadas dinamicamente
 (nomes guardados em variáveis ou gerados em laços) e ignora o que o próprio código cria em tempo de execução. Os achados vêm com
 gravidade (erro, aviso, informação) e correção sugerida; confirme jogando. O próprio teste do projeto roda o diagnóstico nos 81 scripts dos
-kits, que passam sem erros nem avisos.
+kits, que passam sem erros nem avisos. Ele entende handlers anônimos e funções com nome ligadas ao remote, segue o valor do cliente por
+variáveis locais, e trata ouvintes ligados por laço (`for _, remote in ...`) como "não dá para conferir" em vez de erro.
 
 ### Cidades, ruas, água, interiores e edição de região
 
@@ -809,7 +818,8 @@ diga o nome; só colar no chat não cria um arquivo que as ferramentas consigam 
 **Limites, sem rodeios:** é **fiel, não idêntico pixel a pixel**. O plugin não cria texturas nem malhas próprias (precisaria
 enviar assets ao Roblox), então o Claude usa peças, materiais, cores, terreno, iluminação e modelos prontos da Creator Store.
 A medição de proporção a partir de uma foto única é aproximada, e o Roblox renderiza luz e sombra de um jeito próprio. A
-comparação mede cor e distribuição de claro/escuro por região; ela não "entende" objetos, quem interpreta é o Claude olhando
+comparação mede, por região, a cor, o claro/escuro e os contornos (se há objetos nos mesmos lugares e na mesma quantidade:
+um mapa vazio com as cores certas não passa por fiel). Ela não "entende" objetos; quem interpreta é o Claude olhando
 o painel. Nada disso foi testado em um Studio real nesta versão (as estruturas, o terreno por grade e o `from`/`fov` são
 gerados e conferidos por testes automáticos de geometria, mas não vistos rodando).
 
@@ -921,6 +931,12 @@ Os kits ficam em `kits/<nome>/` (`kit.json` + arquivos `.luau`). As opções sã
 com `--@option` — por exemplo `Config.CURRENCY_NAME = "Moedas" --@option Nome exibido no placar` — e podem
 ser trocadas na instalação: `{"name": "moedas", "options": {"CURRENCY_NAME": "Gemas"}}`.
 
+**Reinstalar** um kit (`studio_install_kit` de novo) atualiza o código dele e **mantém o que é do jogo**: os módulos de
+conteúdo (catálogo da loja, missões, diálogos, itens, conquistas, pets, habilidades, melhorias, preços) ficam como
+estão no lugar, e as opções já escolhidas continuam valendo, a não ser as que você passar de novo. `reset: true` faz a
+reinstalação limpa. Cada kit tem uma versão, gravada na pasta instalada; a ferramenta avisa quando uma dependência
+está numa versão antiga.
+
 ### Projeto (memória e tarefas)
 
 | Ferramenta | O que faz |
@@ -993,6 +1009,7 @@ Se você usa um plano com limite de uso, o consumo sobe: use `/melhorar-design`,
 | `explore` diz "o prompt não disparou" / "ação sem efeito" | Ações de jogador são experimentais: o prompt pode estar fora de alcance, desabilitado ou bloqueado por uma regra do jogo; confira o print e o Output |
 | Chat sem resposta | O Claude Code foi aberto com `npm.cmd run chat` (veja [Chat dentro do Studio](#chat-dentro-do-studio))? O terminal está aberto? Em Team/Enterprise, um admin precisa ativar channels |
 | Chat diz "plugin antigo" ou "servidor não tem o chat" | Rode `npm.cmd run build` e `npm.cmd run install-plugin` e reconecte |
+| O painel fica em *"Aguardando servidor… (HTTP 401)"* ou diz que o plugin *não tem o código de pareamento* | O plugin instalado é de antes da 0.21 ou foi copiado à mão: rode `npm.cmd run install-plugin`, feche o Studio por completo e abra de novo. O `studio_status` também avisa quando isso acontece |
 | Pedido de permissão não aparece no painel | Ele sempre aparece no terminal; no painel só se o chat estiver ligado e o Studio conectado |
 
 ## Desenvolvimento
@@ -1002,7 +1019,7 @@ Se você usa um plano com limite de uso, o consumo sobe: use `/melhorar-design`,
 ```bash
 npm run build        # compila para dist/
 npm run typecheck    # verificação de tipos (código e testes)
-npm test             # testes (ponte HTTP com plugin simulado, memória, ferramentas MCP, subagentes, versões)
+npm test             # testes (ponte HTTP, memória, ferramentas MCP, subagentes, versões; com o Luau, kits e plugin executados)
 npm run smoke        # inicia o servidor compilado via stdio e confere as ferramentas
 npm run token-report # custo fixo em tokens (definições + instruções) e as maiores ferramentas
 npm run lint:luau    # sintaxe e formatação do Luau (plugin, kits, harness, testes) com o StyLua
@@ -1015,6 +1032,12 @@ npm run luau:setup   # baixa e compila o Luau oficial (git, cmake e C++); depois
 (serviços, eventos, `task` num relógio virtual, DataStore em memória com latência e falhas). Sem o binário (`npm run
 luau:setup`, ou `LUAU_BIN=<caminho>`), esse teste é pulado; no CI ele é obrigatório. O mock cobre só lógica de servidor:
 interface, física e replicação continuam precisando do Studio.
+
+**Testes que executam o plugin.** `test/pluginLuau.test.ts` carrega o plugin inteiro (o mesmo arquivo que vai para a
+pasta Plugins) com o Luau oficial sobre um mock permissivo do Studio (`test/luau/studio.luau`) e exercita os handlers e
+o laço de conexão contra uma ponte falsa: o `/hello` com o código de pareamento, comandos leves atendidos no meio de um
+pesado, e o terreno gerado coluna por coluna. Prova a lógica do plugin; a aparência e as regras do motor continuam
+precisando de um Studio de verdade.
 
 O CI (GitHub Actions, `.github/workflows/ci.yml`) roda tipos, build, testes e smoke em Node 22 e 24 a cada
 push na `main` e em pull requests, checa sintaxe e formatação do Luau, executa os kits com o Luau oficial e confere
@@ -1062,9 +1085,12 @@ scripts/                 install-plugin.mjs, install-agents.mjs
 - Scripts de modelos da Creator Store são removidos por padrão (`keepScripts` para manter, com aviso).
 - O chat só aceita mensagens da sessão do Studio conectada (identificador aleatório), com limite de tamanho e
   de frequência; um pedido de permissão só é liberado com um identificador que o próprio Claude Code emitiu.
-- A ponte não autentica quem conecta: qualquer programa do seu computador pode abrir uma sessão em `127.0.0.1`
-  (o plugin não tem onde guardar um segredo). Risco aceito por ser só local; quando uma conexão substitui outra que
-  ainda estava ativa, o `studio_status` avisa.
+- **Pareamento do plugin:** a ponte só aceita o plugin que manda o código de pareamento deste computador
+  (`~/.roblox-ai-game-builder/plugin-token`, legível só pelo seu usuário), que o `npm run install-plugin` grava dentro
+  do arquivo do plugin. Sem isso, outro programa local podia se passar pelo Studio, escrever no chat do Claude e
+  aprovar pedidos de permissão. Quem roda **como o seu usuário** consegue ler o código (como qualquer arquivo seu): a
+  proteção é contra outros usuários da máquina e programas sem acesso aos seus arquivos. O `/health` não mostra
+  identificadores de sessão.
 
 ## Próximos passos (roadmap)
 

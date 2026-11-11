@@ -327,6 +327,152 @@ function collectAliases(file: FileInfo): void {
   }
 }
 
+const escapeRe = (text: string) => text.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&");
+
+/** Chamadas que fazem o script esperar (yield): um laço com uma delas não trava o jogo. */
+const YIELDS =
+  /\b(task\.wait|wait|Wait|WaitForChild|Heartbeat|RenderStepped|Stepped|yield|InvokeServer|InvokeClient|Invoke|\w+Async)\b|:Wait\(/;
+
+/** O nome é só uma variável de laço ou um parâmetro de função neste arquivo (não o nome de uma instância)? */
+function isLocalBinding(file: FileInfo, name: string): boolean {
+  const n = escapeRe(name);
+  return (
+    new RegExp(`\\bfor\\s+[^\\n]*\\b${n}\\b[^\\n]*\\bin\\b`).test(file.code) ||
+    new RegExp(`\\bfunction\\b[^(\\n]*\\([^)]*\\b${n}\\b[^)]*\\)`).test(file.code)
+  );
+}
+
+/** Funções (posição da palavra `function`) dentro das quais `index` está, da mais interna para a mais externa. */
+function enclosingFunctions(blanked: string, index: number): number[] {
+  const out: number[] = [];
+  for (const m of blanked.matchAll(/\bfunction\b/g)) {
+    if (m.index! >= index) break;
+    if (blockEnd(blanked, m.index!) > index) out.push(m.index!);
+  }
+  return out.reverse();
+}
+
+const PROTECTOR = /(?:^|[^\w.])(pcall|xpcall|[\w.:]*(?:retr|tentativ|attempt|protect)\w*)\s*\(\s*$/i;
+
+/** Nome de uma função declarada em `pos` (`local function nome(`, `function nome(`, `nome = function(`). */
+function functionNameAt(code: string, pos: number): string | undefined {
+  const after = /^function\s+([A-Za-z_][\w.:]*)/.exec(code.slice(pos, pos + 120));
+  if (after) return after[1];
+  const before = /([A-Za-z_][\w.]*)\s*=\s*$/.exec(code.slice(Math.max(0, pos - 80), pos));
+  return before?.[1];
+}
+
+/**
+ * A chamada em `index` está protegida contra erro? Vale estar dentro de uma função passada a pcall/xpcall ou a um
+ * ajudante de tentativas (withRetries...), ou dentro de uma função com nome que é chamada assim em outro ponto.
+ */
+function isProtectedCall(file: FileInfo, index: number, depth = 0): boolean {
+  for (const pos of enclosingFunctions(file.blanked, index)) {
+    if (PROTECTOR.test(file.code.slice(Math.max(0, pos - 80), pos))) return true;
+    const name = functionNameAt(file.code, pos);
+    if (!name || depth >= 2) continue;
+    const n = escapeRe(name);
+    // pcall(nome, ...) ou withRetries(nome)
+    if (new RegExp(`(?:pcall|xpcall|\\w*(?:retr|tentativ|attempt|protect)\\w*)\\s*\\(\\s*${n}\\b`, "i").test(file.code)) return true;
+    // nome(...) chamado de dentro de um trecho protegido
+    for (const call of file.blanked.matchAll(new RegExp(`(?<![\\w.:])${n}\\s*\\(`, "g"))) {
+      if (call.index! >= pos && call.index! < pos + 9 + name.length + 2) continue; // a própria declaração
+      if (isProtectedCall(file, call.index!, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+interface LoopFinding {
+  index: number;
+  message: string;
+}
+
+/** Laços que nunca terminam nem esperam: `while true`, `repeat ... until false` e espera ocupada de corpo vazio. */
+function stuckLoops(blanked: string): LoopFinding[] {
+  const out: LoopFinding[] = [];
+  const stuck = (body: string) => !YIELDS.test(body) && !/\b(break|return)\b/.test(body);
+  for (const m of blanked.matchAll(/\bwhile\s+(?:true|1|\(\s*true\s*\))\s+do\b/g)) {
+    const doIndex = m.index! + m[0].lastIndexOf("do");
+    if (stuck(blanked.slice(doIndex, blockEnd(blanked, doIndex)))) {
+      out.push({ index: m.index!, message: '"while true do" sem task.wait: trava o jogo (script exhausted/loop infinito)' });
+    }
+  }
+  // Espera ocupada: sem nada no corpo e sem chamada na condição, nada pode mudar a condição.
+  for (const m of blanked.matchAll(/\bwhile\s+([^\n]+?)\s+do\s+end\b/g)) {
+    if (/^(true|1|\(\s*true\s*\))$/.test(m[1].trim()) || m[1].includes("(")) continue;
+    out.push({ index: m.index!, message: `"while ${m[1].trim()} do end" é uma espera ocupada: sem task.wait a condição nunca muda e o jogo trava` });
+  }
+  // repeat ... until false (ou corpo vazio com condição sem chamada)
+  const tokens = [...blanked.matchAll(/\b(repeat|until)\b/g)];
+  const stack: number[] = [];
+  for (const t of tokens) {
+    if (t[1] === "repeat") {
+      stack.push(t.index!);
+      continue;
+    }
+    const start = stack.pop();
+    if (start === undefined) continue;
+    const body = blanked.slice(start + 6, t.index!);
+    const condition = /^until\s+([^\n;]*)/.exec(blanked.slice(t.index!, t.index! + 200))?.[1].trim() ?? "";
+    const never = /^(false|nil)\b/.test(condition);
+    if (never && stuck(body)) {
+      out.push({ index: start, message: '"repeat ... until false" sem task.wait: trava o jogo (loop infinito)' });
+    } else if (!never && body.trim() === "" && condition !== "" && !condition.includes("(")) {
+      out.push({ index: start, message: `"repeat until ${condition}" é uma espera ocupada: sem task.wait a condição nunca muda e o jogo trava` });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+interface ServerHandler {
+  /** Parâmetros na ordem (o primeiro é o jogador). */
+  params: string[];
+  /** Corpo da função (do `function` até o `end`). */
+  text: string;
+  /** Linha onde o handler é ligado ao remote. */
+  line: number;
+}
+
+/** Funções que recebem dados do cliente: handlers anônimos e funções com nome ligadas a OnServerEvent/OnServerInvoke. */
+function serverHandlersOf(file: FileInfo): ServerHandler[] {
+  const out: ServerHandler[] = [];
+  const params = (list: string) => list.split(",").map((p) => p.trim().replace(/:.*$/, "")).filter(Boolean);
+  const bodyAt = (fnStart: number) => file.code.slice(fnStart, blockEnd(file.blanked, fnStart));
+  for (const m of file.code.matchAll(/\.\s*(?:OnServerEvent\s*:\s*Connect\s*\(|OnServerInvoke\s*=)\s*function\s*\(([^)]*)\)/g)) {
+    const fnStart = m.index! + m[0].indexOf("function");
+    out.push({ params: params(m[1]), text: bodyAt(fnStart), line: lineOf(file.code, m.index!) });
+  }
+  const named = /\.\s*OnServerEvent\s*:\s*Connect\s*\(\s*([A-Za-z_]\w*)\s*\)|\.\s*OnServerInvoke\s*=\s*([A-Za-z_]\w*)\b(?!\s*[(.:\w])/g;
+  for (const m of file.code.matchAll(named)) {
+    const name = m[1] ?? m[2];
+    if (name === "function" || name === "nil") continue;
+    const n = escapeRe(name);
+    const declaration = new RegExp(`\\bfunction\\s+${n}\\s*\\(([^)]*)\\)|\\b${n}\\s*=\\s*function\\s*\\(([^)]*)\\)`, "g");
+    let found: RegExpExecArray | undefined;
+    for (const d of file.code.matchAll(declaration)) found = d as RegExpExecArray; // a última declaração vale
+    if (!found) continue;
+    const fnStart = found.index + found[0].indexOf("function");
+    out.push({ params: params(found[1] ?? found[2] ?? ""), text: bodyAt(fnStart), line: lineOf(file.code, m.index!) });
+  }
+  return out;
+}
+
+/** Variáveis que carregam o valor do cliente sem limitá-lo (local n = quantidade; local x = tonumber(n) * 2). */
+function taintedBy(param: string, text: string): string[] {
+  const tainted = new Set([param]);
+  for (let round = 0; round < 3; round++) {
+    for (const m of text.matchAll(/\blocal\s+([A-Za-z_]\w*)(?:\s*:\s*[\w.<>?| ]+)?\s*=\s*([^\n]+)/g)) {
+      if (tainted.has(m[1])) continue;
+      // Conversões não limitam o valor; qualquer outra chamada ou consulta a tabela (preço do catálogo) sim.
+      const rhs = m[2].replace(/\b(tonumber|tostring|math\.(floor|ceil|abs|round))\s*\(/g, " ");
+      if (/[([]/.test(rhs)) continue;
+      if ([...tainted].some((t) => new RegExp(`\\b${escapeRe(t)}\\b`).test(rhs))) tainted.add(m[1]);
+    }
+  }
+  return [...tainted];
+}
+
 export function analyzePlace(data: PlaceData, options: { checks?: Check[]; scope?: string } = {}): Finding[] {
   const wanted = new Set<Check>(options.checks?.length ? options.checks : [...CHECKS]);
   const index = new PlaceIndex(data.index);
@@ -411,6 +557,8 @@ export function analyzePlace(data: PlaceData, options: { checks?: Check[]; scope
       if (!m) return undefined;
       return file.lastNames.get(m[1]) ?? m[1];
     };
+    /** Listas (tipos de uso) que têm algum uso dinâmico, sem nome conhecido. */
+    const dynamic = new Set<RemoteUse[]>();
     const verbs: [RegExp, RemoteUse[]][] = [
       [/:\s*(?:FireServer|InvokeServer)\s*\(/g, clientFires],
       [/\.\s*OnServerEvent\s*:\s*Connect\s*\(|\.\s*OnServerInvoke\s*=/g, serverHandlers],
@@ -425,7 +573,14 @@ export function analyzePlace(data: PlaceData, options: { checks?: Check[]; scope
       for (const [re, list] of verbs) {
         for (const m of file.code.matchAll(re)) {
           const name = nameBefore(file, m.index!);
-          if (name) list.push({ name, script: file.script.path, line: lineOf(file.code, m.index!) });
+          if (!name) continue;
+          // remote ligado por variável de laço ou parâmetro ("for _, remote in ..." / "function(remote)"): o nome não é
+          // o da instância. Não dá para casar pelo nome; só registra que existe um uso dinâmico daquele tipo.
+          if (!index.remotes.has(name) && !created.has(name) && isLocalBinding(file, name)) {
+            dynamic.add(list);
+            continue;
+          }
+          list.push({ name, script: file.script.path, line: lineOf(file.code, m.index!) });
         }
       }
     }
@@ -439,25 +594,29 @@ export function analyzePlace(data: PlaceData, options: { checks?: Check[]; scope
       if (!exists(use.name) && once(`x1|${use.name}`)) {
         push({ severity: "erro", check: "remotes", script: use.script, line: use.line, message: `O cliente usa o remote "${use.name}", mas nenhum RemoteEvent/RemoteFunction com esse nome existe no lugar`, fix: `Crie "${use.name}" em ReplicatedStorage (ou corrija o nome).` });
       } else if (!hasServer.has(use.name) && once(`c1|${use.name}`)) {
-        push({ severity: "erro", check: "remotes", script: use.script, line: use.line, message: `O cliente dispara "${use.name}", mas nenhum script de servidor escuta (OnServerEvent/OnServerInvoke)`, fix: `Conecte "${use.name}".OnServerEvent no servidor (Script em ServerScriptService).` });
+        if (dynamic.has(serverHandlers)) {
+          push({ severity: "info", check: "remotes", script: use.script, line: use.line, message: `O cliente dispara "${use.name}" e nenhum script de servidor escuta esse nome; há ouvintes ligados por variável (laço ou parâmetro) que podem cobri-lo`, fix: "Confira no jogo (studio_run_playtest) se o servidor responde." });
+        } else {
+          push({ severity: "erro", check: "remotes", script: use.script, line: use.line, message: `O cliente dispara "${use.name}", mas nenhum script de servidor escuta (OnServerEvent/OnServerInvoke)`, fix: `Conecte "${use.name}".OnServerEvent no servidor (Script em ServerScriptService).` });
+        }
       }
     }
     for (const use of serverFires) {
       if (!exists(use.name) && once(`x2|${use.name}`)) {
         push({ severity: "erro", check: "remotes", script: use.script, line: use.line, message: `O servidor usa o remote "${use.name}", mas ele não existe no lugar`, fix: `Crie "${use.name}" em ReplicatedStorage.` });
-      } else if (!hasClient.has(use.name) && once(`s1|${use.name}`)) {
+      } else if (!hasClient.has(use.name) && !dynamic.has(clientHandlers) && once(`s1|${use.name}`)) {
         push({ severity: "aviso", check: "remotes", script: use.script, line: use.line, message: `O servidor dispara "${use.name}" para o cliente, mas nenhum LocalScript escuta (OnClientEvent)`, fix: `Conecte "${use.name}".OnClientEvent num LocalScript (StarterPlayerScripts/StarterGui).` });
       }
     }
     for (const use of serverHandlers) {
       const fired = clientFires.some((c) => c.name === use.name);
-      if (!fired && once(`h1|${use.name}`)) {
+      if (!fired && !dynamic.has(clientFires) && once(`h1|${use.name}`)) {
         push({ severity: "info", check: "remotes", script: use.script, line: use.line, message: `O servidor escuta "${use.name}", mas nenhum script do projeto o dispara (pode vir de outro lugar)` });
       }
     }
     for (const use of clientHandlers) {
       const fired = serverFires.some((c) => c.name === use.name);
-      if (!fired && once(`h2|${use.name}`)) {
+      if (!fired && !dynamic.has(serverFires) && once(`h2|${use.name}`)) {
         push({ severity: "info", check: "remotes", script: use.script, line: use.line, message: `O cliente escuta "${use.name}", mas nenhum script do projeto o dispara pelo servidor` });
       }
     }
@@ -479,28 +638,30 @@ export function analyzePlace(data: PlaceData, options: { checks?: Check[]; scope
   // ---- segurança
   if (wanted.has("seguranca")) {
     for (const file of files) {
-      const handlerRe = /\.\s*(OnServerEvent\s*:\s*Connect\s*\(|OnServerInvoke\s*=)\s*function\s*\(([^)]*)\)/g;
-      for (const m of file.code.matchAll(handlerRe)) {
-        const params = m[2].split(",").map((p) => p.trim().replace(/:.*$/, "")).filter(Boolean);
-        const fnStart = m.index! + m[0].indexOf("function");
-        const end = blockEnd(file.blanked, fnStart);
-        const text = file.code.slice(fnStart, end);
-        const line = lineOf(file.code, m.index!);
-        for (const param of params.slice(1)) {
+      for (const handler of serverHandlersOf(file)) {
+        const { text, line } = handler;
+        for (const param of handler.params.slice(1)) {
           if (param === "..." || param.startsWith("_")) continue;
-          const used = new RegExp(`\\b${param}\\b`, "g");
-          const uses = [...text.matchAll(used)].length;
-          if (uses <= 1) continue; // só aparece na lista de parâmetros
-          const p = param.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&");
+          const p = escapeRe(param);
+          if ([...text.matchAll(new RegExp(`\\b${p}\\b`, "g"))].length <= 1) continue; // só aparece na lista de parâmetros
+          // Conta como validação conferir o tipo, comparar, limitar, procurar numa tabela ou conferir o objeto.
+          // "if x then" e um assert/IsA de outra coisa não contam: não dizem nada sobre o tipo nem a faixa de x.
           const validated = new RegExp(
-            `(typeof|type|tonumber|tostring)\\(\\s*${p}\\b|math\\.(clamp|floor|max|min)\\(\\s*${p}\\b|assert\\(|\\b${p}\\s*(==|~=|<=|>=|<|>)|(==|~=|<=|>=|<|>)\\s*${p}\\b|\\[\\s*${p}\\s*\\]|table\\.find\\([^)]*\\b${p}\\b|:\\s*IsA\\(|string\\.(match|len|find)\\(\\s*${p}\\b|${p}\\s*:\\s*(IsA|IsDescendantOf)|if\\s+not\\s+${p}\\b|if\\s+${p}\\s+then`,
+            `(typeof|type|tonumber|tostring)\\(\\s*${p}\\b|math\\.(clamp|floor|max|min)\\(\\s*${p}\\b|assert\\([^)\\n]*\\b${p}\\b|\\b${p}\\s*(==|~=|<=|>=|<|>)|(==|~=|<=|>=|<|>)\\s*${p}\\b|\\[\\s*${p}\\s*\\]|table\\.find\\([^)]*\\b${p}\\b|string\\.(match|len|find|sub)\\(\\s*${p}\\b|#\\s*${p}\\b|\\b${p}\\s*:\\s*(IsA|IsDescendantOf)\\b`,
           ).test(text);
           if (!validated) {
             push({ severity: "aviso", check: "seguranca", script: file.script.path, line, message: `Remote: o argumento "${param}" vem do cliente e é usado sem validar tipo nem faixa`, fix: `Valide no servidor: if typeof(${param}) ~= "number" or ${param} < 0 or ${param} > LIMITE then return end` });
           }
-          const direct = new RegExp(
-            `(\\+=|-=)\\s*[^\\n]*\\b${p}\\b|\\.Value\\s*=\\s*[^\\n]*\\b${p}\\b|Health\\s*=\\s*[^\\n]*\\b${p}\\b|TakeDamage\\(\\s*${p}\\b|(Currency|Moedas)\\.\\w+\\([^\\n]*\\b${p}\\b|SetAttribute\\([^\\n,]+,\\s*${p}\\b`,
-          ).test(text);
+          // O valor (ou uma variável que só o repassa) vai direto para moeda, vida, placar ou atributo?
+          const limited = new RegExp(`\\b${p}\\s*=\\s*math\\.(clamp|min)\\(`).test(text);
+          const direct =
+            !limited &&
+            taintedBy(param, text).some((name) => {
+              const t = escapeRe(name);
+              return new RegExp(
+                `(\\+=|-=)\\s*[^\\n[]*\\b${t}\\b|\\.Value\\s*=\\s*[^\\n[]*\\b${t}\\b|Health\\s*=\\s*[^\\n[]*\\b${t}\\b|TakeDamage\\(\\s*${t}\\b|(Currency|Moedas)\\.\\w+\\([^\\n]*\\b${t}\\b|SetAttribute\\([^\\n,]+,\\s*${t}\\b`,
+              ).test(text);
+            });
           if (direct) {
             push({ severity: "erro", check: "seguranca", script: file.script.path, line, message: `Remote: o valor "${param}" enviado pelo cliente é aplicado direto (moeda, vida, placar ou atributo): o jogador pode trapacear`, fix: "Calcule o valor no servidor (preço do catálogo, dano da arma) e use o argumento só para escolher o item, validado." });
           }
@@ -539,13 +700,8 @@ export function analyzePlace(data: PlaceData, options: { checks?: Check[]; scope
   if (wanted.has("qualidade")) {
     for (const file of files) {
       const b = file.blanked;
-      for (const m of b.matchAll(/\bwhile\s+true\s+do\b/g)) {
-        const doIndex = m.index! + m[0].lastIndexOf("do");
-        const end = blockEnd(b, doIndex);
-        const body = b.slice(doIndex, end);
-        if (!/\b(task\.wait|wait|Wait|Heartbeat|RenderStepped|Stepped|yield|coroutine\.yield|InvokeServer|Changed:Wait|\.Event:Wait|:Wait\()/.test(body)) {
-          push({ severity: "erro", check: "qualidade", script: file.script.path, line: lineOf(file.code, m.index!), message: '"while true do" sem task.wait: trava o jogo (script exhausted/loop infinito)', fix: "Adicione task.wait() dentro do loop." });
-        }
+      for (const loop of stuckLoops(b)) {
+        push({ severity: "erro", check: "qualidade", script: file.script.path, line: lineOf(file.code, loop.index), message: loop.message, fix: "Adicione task.wait() dentro do loop (ou espere um evento com :Wait())." });
       }
       const old = new Map<string, number>();
       for (const m of b.matchAll(/(?<![\w.:])(wait|spawn|delay)\s*\(/g)) old.set(m[1], (old.get(m[1]) ?? 0) + 1);
@@ -553,8 +709,7 @@ export function analyzePlace(data: PlaceData, options: { checks?: Check[]; scope
         push({ severity: "info", check: "qualidade", script: file.script.path, message: `${name}() é antigo (${count}×)`, fix: `Use task.${name === "wait" ? "wait" : name === "spawn" ? "spawn" : "delay"}().` });
       }
       for (const m of file.code.matchAll(/:\s*(GetAsync|SetAsync|UpdateAsync|IncrementAsync|RemoveAsync)\s*\(/g)) {
-        const before = file.code.slice(Math.max(0, m.index! - 300), m.index!);
-        if (!/pcall\s*\(|xpcall\s*\(|retr|tentativ|attempt/i.test(before)) {
+        if (!isProtectedCall(file, m.index!)) {
           push({ severity: "aviso", check: "qualidade", script: file.script.path, line: lineOf(file.code, m.index!), message: `DataStore ${m[1]} sem pcall: uma falha de rede derruba o script e perde dados`, fix: "Envolva em pcall e tente de novo algumas vezes." });
         }
       }

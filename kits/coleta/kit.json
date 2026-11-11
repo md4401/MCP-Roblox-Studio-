@@ -1,5 +1,6 @@
 {
   "name": "coleta",
+  "version": 1,
   "title": "Coleta: cortar, minerar, quebrar",
   "summary": "cortar/minerar/quebrar objetos com vida que reaparecem",
   "description": "Objetos com vida (árvores, pedras, minérios, caixas) que se golpeiam com uma ferramenta, dão recursos ou moedas e reaparecem; golpe validado no servidor (alcance, intervalo, ferramenta), barra de vida e tremida. Usa os kits Mochila, Melhorias e Moedas se instalados.",

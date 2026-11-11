@@ -18,6 +18,18 @@ export interface CaptureOptions {
   focus?: boolean;
   /** Lado maior da imagem. */
   maxSide?: number;
+  /**
+   * Nome do lugar aberto na janela do Studio que deve ser capturada. Com várias janelas do Studio abertas, sem isto
+   * a captura pegaria a primeira que o sistema listar, que pode ser a de outro jogo.
+   */
+  window?: string;
+}
+
+/** Nome do lugar pronto para procurar no título da janela: sem caracteres de controle e com tamanho limitado. */
+export function windowHint(name: string | undefined): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  const clean = (name ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 120);
+  return clean.length >= 2 ? clean : undefined;
 }
 
 /** Função que captura a tela e devolve o PNG em base64 (injetável nos testes). */
@@ -49,8 +61,10 @@ public static class RagbWin {
  * para o recorte não sair deslocado em telas com escala 125%+). Falha (exit != 0) se não achar a janela: a
  * alternativa seguinte captura a tela principal inteira.
  */
-export function windowsFocusScript(file: string, maxSide: number): string {
+export function windowsFocusScript(file: string, maxSide: number, window?: string): string {
   const escaped = file.replace(/'/g, "''");
+  // Texto entre aspas simples do PowerShell: a única sequência especial é a própria aspa, que se dobra.
+  const wanted = (windowHint(window) ?? "").replace(/'/g, "''");
   return [
     "$ErrorActionPreference = 'Stop'",
     // DPI primeiro: antes de qualquer tipo do WinForms ser carregado.
@@ -58,7 +72,11 @@ export function windowsFocusScript(file: string, maxSide: number): string {
     "[void][RagbWin]::SetProcessDPIAware()",
     "Add-Type -AssemblyName System.Windows.Forms, System.Drawing",
     "$procs = @(Get-Process -Name RobloxStudioBeta -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })",
-    "$p = $procs | Where-Object { $_.MainWindowTitle -like '*Studio*' } | Select-Object -First 1",
+    // Várias janelas do Studio: a do lugar pedido primeiro (o título da janela traz o nome do lugar).
+    `$wanted = '${wanted}'`,
+    "$p = $null",
+    "if ($wanted) { $p = $procs | Where-Object { $_.MainWindowTitle.IndexOf($wanted, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1 }",
+    "if (-not $p) { $p = $procs | Where-Object { $_.MainWindowTitle -like '*Studio*' } | Select-Object -First 1 }",
     "if (-not $p) { $p = $procs | Select-Object -First 1 }",
     "if (-not $p) { throw 'janela do Roblox Studio não encontrada' }",
     "$h = $p.MainWindowHandle",
@@ -89,7 +107,7 @@ function powershellEncoded(script: string): CommandStep {
  * Passos para capturar a tela e reduzir a imagem, por sistema operacional. Função pura (testável);
  * a execução fica em takeScreenshot. Cada item da lista externa é uma alternativa: a primeira que funcionar vale.
  */
-export function screenshotSteps(platform: NodeJS.Platform, file: string, maxSide = MAX_SIDE, focus = false): CommandStep[][] {
+export function screenshotSteps(platform: NodeJS.Platform, file: string, maxSide = MAX_SIDE, focus = false, window?: string): CommandStep[][] {
   if (platform === "darwin") {
     const capture: CommandStep[] = [
       { cmd: "screencapture", args: ["-x", "-t", "png", file] },
@@ -100,7 +118,21 @@ export function screenshotSteps(platform: NodeJS.Platform, file: string, maxSide
       args: ["-e", 'tell application "RobloxStudio" to activate', "-e", "delay 0.7"],
       optional: true,
     };
-    return [focus ? [activate, ...capture] : capture];
+    const wanted = windowHint(window);
+    // Com o nome do lugar, levanta a janela dele (precisa da permissão de Acessibilidade; se falhar, segue como antes).
+    const raise: CommandStep | null = wanted
+      ? {
+          cmd: "osascript",
+          args: [
+            "-e",
+            `tell application "System Events" to tell process "RobloxStudio" to perform action "AXRaise" of (first window whose name contains "${wanted.replace(/[\\"]/g, "\\$&")}")`,
+            "-e",
+            "delay 0.3",
+          ],
+          optional: true,
+        }
+      : null;
+    return [focus ? [activate, ...(raise ? [raise] : []), ...capture] : capture];
   }
   if (platform === "win32") {
     const escaped = file.replace(/'/g, "''");
@@ -115,7 +147,7 @@ export function screenshotSteps(platform: NodeJS.Platform, file: string, maxSide
       `$out.Save('${escaped}', [System.Drawing.Imaging.ImageFormat]::Png)`,
     ].join("; ");
     const fullScreen: CommandStep[] = [{ cmd: "powershell", args: ["-NoProfile", "-NonInteractive", "-Command", script] }];
-    return focus ? [[powershellEncoded(windowsFocusScript(file, maxSide))], fullScreen] : [fullScreen];
+    return focus ? [[powershellEncoded(windowsFocusScript(file, maxSide, window))], fullScreen] : [fullScreen];
   }
   if (platform === "linux") {
     // Alternativas, na ordem: ImageMagick e depois gnome-screenshot (sem redução).
@@ -153,7 +185,7 @@ export async function takeScreenshot(
   const file = join(dir, "studio.png");
   const errors: string[] = [];
   try {
-    for (const steps of screenshotSteps(platform, file, opts.maxSide ?? MAX_SIDE, opts.focus ?? false)) {
+    for (const steps of screenshotSteps(platform, file, opts.maxSide ?? MAX_SIDE, opts.focus ?? false, opts.window)) {
       try {
         await runSteps(steps, (cmd, args) => run(cmd, args, { timeout: 30_000, windowsHide: true }));
         return (await readFile(file)).toString("base64");

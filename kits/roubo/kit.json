@@ -1,5 +1,6 @@
 {
   "name": "roubo",
+  "version": 1,
   "title": "Roubo entre bases",
   "summary": "bases com itens que rendem; roubar e trancar (\"roube um…\")",
   "description": "Cada jogador ganha uma base com vagas; itens aparecem no mapa para comprar e rendem moedas por segundo; segurar o prompt na base alheia rouba o item, que precisa ser levado (mais devagar) até a própria base; morrer ou ser alcançado pelo dono devolve; o dono tranca a porta por um tempo; itens salvos.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Roubo",
           "children": [
-            { "className": "ModuleScript", "name": "Itens", "sourceFile": "Itens.luau" },
+            { "className": "ModuleScript", "name": "Itens", "sourceFile": "Itens.luau", "content": true },
             { "className": "Folder", "name": "Modelos" },
             { "className": "RemoteEvent", "name": "Aviso" }
           ]

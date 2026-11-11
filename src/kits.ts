@@ -10,6 +10,10 @@ import { fileURLToPath } from "node:url";
  * Opções ficam nos próprios arquivos Luau, em linhas marcadas com `--@option`:
  *   Config.NOME = "Moedas" --@option Nome exibido no placar
  * O valor da linha é o padrão; o instalador o troca pelo valor pedido.
+ *
+ * Reinstalar um kit atualiza o CÓDIGO dele e preserva o que é do jogo: os módulos marcados com `"content": true`
+ * no kit.json (catálogo da loja, missões, diálogos, itens...) ficam como estão no lugar, e as opções já escolhidas
+ * continuam valendo. `version` (inteiro) vai gravado na pasta instalada, para saber quando um kit está desatualizado.
  */
 
 /** dist/kits.js e src/kits.ts ficam no mesmo nível; os kits estão em ../kits. */
@@ -30,6 +34,8 @@ export interface KitNode {
   name?: string;
   properties?: Record<string, unknown>;
   sourceFile?: string;
+  /** Conteúdo do jogo (catálogo, missões, diálogos): ao reinstalar, o que está no lugar é mantido. */
+  content?: boolean;
   children?: KitNode[];
 }
 
@@ -40,6 +46,8 @@ export interface KitInstallTarget {
 
 export interface Kit {
   name: string;
+  /** Versão do kit (inteiro, começa em 1): sobe quando o código do kit muda de um jeito que vale reinstalar. */
+  version: number;
   title: string;
   /** Frase curta para o resumo de kit_list (a descrição completa fica em kit_list(name)). */
   summary?: string;
@@ -132,6 +140,10 @@ export function loadKit(dir: string): Kit {
   if (!Array.isArray(manifest.requires) || !Array.isArray(manifest.install) || manifest.install.length === 0) {
     throw new KitError(`${manifestPath}: "requires" e "install" precisam ser listas (install não vazia)`);
   }
+  if (manifest.version === undefined) manifest.version = 1;
+  if (!Number.isInteger(manifest.version) || manifest.version < 1) {
+    throw new KitError(`${manifestPath}: "version" precisa ser um inteiro a partir de 1`);
+  }
   const options: KitOption[] = [];
   for (const target of manifest.install) {
     for (const file of collectSourceFiles(target.nodes)) {
@@ -205,28 +217,115 @@ export function resolveOptions(kit: Kit, given: Record<string, unknown> = {}): M
 }
 
 export function applyOptions(source: string, values: Map<string, OptionValue>): string {
+  return applyLiterals(source, new Map([...values].map(([name, value]) => [name, toLuauLiteral(value)])));
+}
+
+/** Troca o valor das linhas `--@option` pelos textos Luau dados (os que não estão no mapa ficam como estão). */
+function applyLiterals(source: string, literals: ReadonlyMap<string, string>): string {
   return source
     .split("\n")
     .map((line) => {
       const match = OPTION_LINE.exec(line);
-      if (!match || !values.has(match[2])) return line;
-      return `${match[1]}${toLuauLiteral(values.get(match[2])!)}${match[4]}`;
+      if (!match || !literals.has(match[2])) return line;
+      return `${match[1]}${literals.get(match[2])!}${match[4]}`;
     })
     .join("\n");
 }
 
-/** Monta os alvos de instalação com as fontes lidas e as opções aplicadas. */
-export function renderKit(kit: Kit, given: Record<string, unknown> = {}): { parent: string; nodes: BuildNode[] }[] {
-  const values = resolveOptions(kit, given);
-  const render = (node: KitNode): BuildNode => {
+/** Atributos gravados nas pastas instaladas: qual kit é e em que versão. */
+export const KIT_NAME_ATTRIBUTE = "RAGB_Kit";
+export const KIT_VERSION_ATTRIBUTE = "RAGB_KitVersion";
+
+export interface KitScript {
+  /** Caminho do script no lugar ("ReplicatedStorage/Loja/Catalog"). */
+  path: string;
+  /** Arquivo .luau do kit. */
+  file: string;
+  content: boolean;
+}
+
+/** Todos os scripts que o kit instala, com o caminho de cada um no lugar. */
+export function kitScripts(kit: Kit): KitScript[] {
+  const out: KitScript[] = [];
+  const walk = (node: KitNode, parent: string) => {
+    const path = `${parent}/${node.name ?? node.className}`;
+    if (node.sourceFile) out.push({ path, file: node.sourceFile, content: node.content === true });
+    for (const child of node.children ?? []) walk(child, path);
+  };
+  for (const target of kit.install) for (const node of target.nodes) walk(node, target.parent);
+  return out;
+}
+
+/** Valor (texto Luau, como está escrito) de cada opção `--@option` de um código-fonte. */
+export function readOptionLiterals(source: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of source.split("\n")) {
+    const match = OPTION_LINE.exec(line);
+    if (match) out.set(match[2], match[3].trim());
+  }
+  return out;
+}
+
+export interface KitPlan {
+  targets: { parent: string; nodes: BuildNode[] }[];
+  /** Módulos de conteúdo que já existiam no lugar e foram mantidos. */
+  keptContent: string[];
+  /** Opções que já tinham um valor diferente do padrão no lugar e continuaram com ele. */
+  keptOptions: string[];
+}
+
+/**
+ * Monta a instalação do kit. `existing` (caminho -> código que está no lugar) faz a reinstalação preservar o que é
+ * do jogo: conteúdo (`content`) fica como está, e cada opção vale o valor pedido agora, senão o que já estava no
+ * lugar, senão o padrão do kit.
+ */
+export function planKit(kit: Kit, given: Record<string, unknown> = {}, existing: ReadonlyMap<string, string> = new Map()): KitPlan {
+  const requested = resolveOptions(kit, given);
+  const literals = new Map<string, string>();
+  const keptOptions: string[] = [];
+  const current = new Map<string, string>();
+  for (const script of kitScripts(kit)) {
+    const source = existing.get(script.path);
+    if (source !== undefined && !script.content) for (const [name, literal] of readOptionLiterals(source)) current.set(name, literal);
+  }
+  for (const option of kit.options) {
+    const fallback = toLuauLiteral(option.default);
+    if (Object.hasOwn(given, option.name)) {
+      literals.set(option.name, toLuauLiteral(requested.get(option.name)!));
+    } else if (current.has(option.name)) {
+      literals.set(option.name, current.get(option.name)!);
+      if (current.get(option.name) !== fallback) keptOptions.push(option.name);
+    } else {
+      literals.set(option.name, fallback);
+    }
+  }
+  const keptContent: string[] = [];
+  const render = (node: KitNode, parent: string, top: boolean): BuildNode => {
+    const path = `${parent}/${node.name ?? node.className}`;
     const out: BuildNode = { className: node.className };
     if (node.name) out.name = node.name;
-    if (node.properties) out.properties = node.properties;
-    if (node.sourceFile) out.source = applyOptions(readFileSync(join(kit.dir, node.sourceFile), "utf8"), values);
-    if (node.children) out.children = node.children.map(render);
+    if (node.properties || top) {
+      out.properties = { ...(node.properties ?? {}), ...(top ? { [`@${KIT_NAME_ATTRIBUTE}`]: kit.name, [`@${KIT_VERSION_ATTRIBUTE}`]: kit.version } : {}) };
+    }
+    if (node.sourceFile) {
+      const kept = node.content ? existing.get(path) : undefined;
+      if (kept !== undefined) {
+        out.source = kept;
+        keptContent.push(path);
+      } else {
+        out.source = applyLiterals(readFileSync(join(kit.dir, node.sourceFile), "utf8"), literals);
+      }
+    }
+    if (node.children) out.children = node.children.map((child) => render(child, path, false));
     return out;
   };
-  return kit.install.map((target) => ({ parent: target.parent, nodes: target.nodes.map(render) }));
+  const targets = kit.install.map((target) => ({ parent: target.parent, nodes: target.nodes.map((node) => render(node, target.parent, true)) }));
+  return { targets, keptContent, keptOptions };
+}
+
+/** Monta os alvos de instalação com as fontes lidas e as opções aplicadas (instalação nova). */
+export function renderKit(kit: Kit, given: Record<string, unknown> = {}): { parent: string; nodes: BuildNode[] }[] {
+  return planKit(kit, given).targets;
 }
 
 /** Caminho da primeira pasta instalada pelo kit — usado para saber se ele já está no lugar. */
@@ -243,8 +342,10 @@ export function summarizeKit(kit: Kit): string {
 }
 
 export function describeKit(kit: Kit): string {
-  const lines = [`## ${kit.name} — ${kit.title}`, kit.description];
+  const lines = [`## ${kit.name} — ${kit.title} (versão ${kit.version})`, kit.description];
   if (kit.requires.length) lines.push(`Requer: ${kit.requires.join(", ")}`);
+  const content = kitScripts(kit).filter((s) => s.content).map((s) => s.path);
+  if (content.length) lines.push(`Conteúdo do jogo (edite à vontade; é mantido ao reinstalar o kit): ${content.join(", ")}`);
   if (kit.options.length) {
     lines.push("Opções:");
     for (const o of kit.options) lines.push(`- \`${o.name}\` (${o.type}, padrão ${JSON.stringify(o.default)}): ${o.description}`);

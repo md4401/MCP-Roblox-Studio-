@@ -9,13 +9,18 @@ import {
   type ClientInfo,
   type LinkStatus,
   type PlaceLink,
+  type RefusedPlugin,
   type StudioLink,
   type StudioTarget,
   type WindowInfo,
 } from "./link.js";
+import { samePairingToken } from "./pairing.js";
 import { LocalPlayLink, PlayError, PlayRegistry } from "./play.js";
 import {
   DEFAULT_PORT,
+  LIGHT_COMMANDS,
+  LIGHT_LANE_PROTOCOL,
+  PAIRING_REQUIRED,
   PROTOCOL_VERSION,
   isBridgeResult,
   type BridgeCommand,
@@ -44,6 +49,11 @@ export interface BridgeOptions {
   log?: (msg: string) => void;
   /** Liga as rotas /relay/* (ponte compartilhada com outras sessões do Claude) com este segredo. */
   hubToken?: string;
+  /**
+   * Código de pareamento exigido no /hello do plugin (ver pairing.ts). Sem ele a ponte aceita qualquer /hello:
+   * só para testes; o servidor de verdade (SharedBridge) sempre passa o código.
+   */
+  pluginToken?: string;
   /** Identidade desta sessão do Claude (a que abriu a porta). */
   clientId?: string;
   label?: string;
@@ -127,6 +137,7 @@ export class StudioBridge implements StudioLink {
   private readonly clientTimeoutMs: number;
   private readonly log: (msg: string) => void;
   private readonly hubToken?: string;
+  private readonly pluginToken?: string;
 
   private server: Server | null = null;
   /** Janelas por windowId. */
@@ -139,6 +150,8 @@ export class StudioBridge implements StudioLink {
   private clients = new Map<string, RelayClient>();
   private pendingEvents = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; clientId: string }>();
   private localLastChatWindow?: string;
+  /** Último plugin recusado por falta do código de pareamento (o studio_status explica como resolver). */
+  private refusedPlugin?: RefusedPlugin;
   private localLastCommand?: { type: string; at: string };
 
   /** Erro ao iniciar (ex.: porta em uso), exposto às ferramentas. */
@@ -164,6 +177,7 @@ export class StudioBridge implements StudioLink {
     this.clientTimeoutMs = opts.clientTimeoutMs ?? 30_000;
     this.log = opts.log ?? (() => {});
     this.hubToken = opts.hubToken;
+    this.pluginToken = opts.pluginToken;
     this.clientId = opts.clientId ?? randomUUID();
     this.label = opts.label ?? "Claude";
     this.plays = new PlayRegistry(Math.min(this.pollTimeoutMs, 12_000), 1024 * 1024);
@@ -335,7 +349,11 @@ export class StudioBridge implements StudioLink {
     // Durante uma sessão de jogo o plugin daquela janela está ocupado dentro do run_playtest: um comando novo ficaria preso.
     if (type === "run_playtest" && this.plays.has(params.token)) {
       this.plays.bind(params.token as string, windowId);
-    } else if (this.plays.playingIn(windowId) || this.plays.startingFor(caller.clientId)) {
+    } else if (
+      (this.plays.playingIn(windowId) || this.plays.startingFor(caller.clientId)) &&
+      // O plugin novo continua atendendo comandos leves (chat, Output) com o jogo aberto.
+      !(LIGHT_COMMANDS.has(type) && (win.session.protocolVersion ?? 0) >= LIGHT_LANE_PROTOCOL)
+    ) {
       return Promise.reject(
         new BridgeError(
           "O Studio está dentro de uma sessão de jogo (studio_play ou playtest): encerre com studio_play stop (ou espere o teste terminar) para voltar a editar.",
@@ -357,7 +375,10 @@ export class StudioBridge implements StudioLink {
           return;
         }
         this.pending.delete(command.id);
-        if (current) current.queue = current.queue.filter((c) => c.id !== command.id);
+        if (current) {
+          current.queue = current.queue.filter((c) => c.id !== command.id);
+          this.flush(current); // o que esperava atrás deste comando pode seguir
+        }
         let message: string;
         if (p.delivered) {
           this.rememberExpired(command.id, type);
@@ -400,13 +421,38 @@ export class StudioBridge implements StudioLink {
     this.expired.set(id, { type, at: now });
   }
 
+  /** O plugin desta janela está executando um comando pesado (entregue e ainda sem resultado)? */
+  private busyWith(w: StudioWindow): boolean {
+    for (const p of this.pending.values()) {
+      if (p.delivered && !LIGHT_COMMANDS.has(p.command.type) && this.windowBySession(p.window) === w) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Próximo comando que o plugin pode receber agora. Com um comando pesado em execução só saem os leves
+   * (o plugin executa um pesado por vez); os outros esperam na fila, em ordem.
+   */
+  private takeNext(w: StudioWindow): BridgeCommand | undefined {
+    if (w.queue.length === 0) return undefined;
+    const index = this.busyWith(w) ? w.queue.findIndex((c) => LIGHT_COMMANDS.has(c.type)) : 0;
+    return index === -1 ? undefined : w.queue.splice(index, 1)[0];
+  }
+
   /** Entrega comandos da fila aos polls em espera da janela. */
   private flush(w: StudioWindow): void {
-    while (w.queue.length > 0 && w.waiters.length > 0) {
-      const waiter = w.waiters.shift()!;
+    while (w.waiters.length > 0) {
+      const waiter = w.waiters[0];
+      if (waiter.res.writableEnded || waiter.res.destroyed) {
+        w.waiters.shift();
+        clearTimeout(waiter.timer);
+        continue;
+      }
+      const command = this.takeNext(w);
+      if (!command) return;
+      w.waiters.shift();
       clearTimeout(waiter.timer);
-      if (waiter.res.writableEnded || waiter.res.destroyed) continue;
-      this.deliver(waiter.res, w, w.queue.shift()!);
+      this.deliver(waiter.res, w, command);
     }
   }
 
@@ -564,6 +610,7 @@ export class StudioBridge implements StudioLink {
       windows,
       clients: this.listClients(),
       ...("problem" in found ? { windowProblem: found.problem } : { window: found }),
+      ...(this.refusedPlugin ? { refusedPlugin: this.refusedPlugin } : {}),
     };
   }
 
@@ -594,11 +641,21 @@ export class StudioBridge implements StudioLink {
     switch (route) {
       case "GET /health": {
         const windows = this.listWindows();
+        const current = this.session ?? (windows[0] ? (this.windows.get(windows[0].windowId)?.session ?? null) : null);
         return sendJson(res, 200, {
           ok: true,
           protocolVersion: PROTOCOL_VERSION,
           connected: windows.length > 0,
-          session: this.session ?? (windows[0] ? this.windows.get(windows[0].windowId)?.session ?? null : null),
+          // Sem sessionId nem windowId: quem os conhece pode ler a fila de comandos e escrever no chat.
+          session: current
+            ? {
+                placeName: current.placeName,
+                placeId: current.placeId,
+                pluginVersion: current.pluginVersion,
+                protocolVersion: current.protocolVersion,
+                connectedAt: current.connectedAt,
+              }
+            : null,
           windows: windows.length,
           sessions: this.listClients().length,
           hub: !!this.hubToken,
@@ -614,6 +671,15 @@ export class StudioBridge implements StudioLink {
           throw new ClientError("o corpo do /hello deve ser um objeto JSON");
         }
         const b = body as Record<string, unknown>;
+        if (this.pluginToken && !samePairingToken(b.token, this.pluginToken)) {
+          this.log("um /hello sem o código de pareamento foi recusado (plugin antigo, ou outro programa tentando se passar pelo Studio)");
+          this.refusedPlugin = {
+            at: new Date().toISOString(),
+            ...(typeof b.placeName === "string" ? { placeName: b.placeName.slice(0, 100) } : {}),
+            ...(typeof b.pluginVersion === "string" ? { pluginVersion: b.pluginVersion.slice(0, 20) } : {}),
+          };
+          return sendJson(res, 401, { ok: false, reason: "pairing", error: PAIRING_REQUIRED, protocolVersion: PROTOCOL_VERSION });
+        }
         const windowId = typeof b.windowId === "string" && b.windowId.trim() ? b.windowId.trim().slice(0, 100) : LEGACY_WINDOW;
         const previous = this.windows.get(windowId);
         const previousAlive = previous !== undefined && this.alive(previous);
@@ -661,7 +727,7 @@ export class StudioBridge implements StudioLink {
         if (!w) return this.conflict(res, this.retired.has(sessionId) ? "superseded" : "no_session");
         w.lastSeen = Date.now();
 
-        const next = w.queue.shift();
+        const next = this.takeNext(w);
         if (next) return this.deliver(res, w, next);
 
         const waiter: PollWaiter = {
@@ -726,6 +792,7 @@ export class StudioBridge implements StudioLink {
         this.pending.delete(body.id);
         if (body.ok) p.resolve(body.data ?? null);
         else p.reject(new BridgeError(body.error));
+        if (w) this.flush(w); // terminou um comando pesado: os que esperavam atrás dele podem sair
         return sendJson(res, 200, { ok: true });
       }
 

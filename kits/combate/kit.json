@@ -1,5 +1,6 @@
 {
   "name": "combate",
+  "version": 1,
   "title": "Combate corpo a corpo e inimigos",
   "summary": "ataque corpo a corpo, inimigos que perseguem, abates",
   "description": "Ataque corpo a corpo validado no servidor (alcance, direção, intervalo), dano por arma, inimigos que perseguem e golpeiam, reaparecimento, números de dano e evento de abate para missões e recompensas.",

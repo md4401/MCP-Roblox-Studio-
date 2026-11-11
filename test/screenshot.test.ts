@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runSteps, saveScreenshot, screenshotSteps, windowsFocusScript } from "../src/screenshot.js";
+import { runSteps, saveScreenshot, screenshotSteps, windowHint, windowsFocusScript } from "../src/screenshot.js";
 
 const decode = (b64: string) => Buffer.from(b64, "base64").toString("utf16le");
 
@@ -43,6 +43,34 @@ describe("captura que traz o Studio para a frente", () => {
     const script = windowsFocusScript("C:\\a.png", 1280);
     expect(script).toContain("throw 'janela do Roblox Studio não encontrada'");
     expect(script).toContain("throw 'janela pequena demais'");
+  });
+
+  it("com o nome do lugar, o Windows escolhe a janela do Studio com esse nome no título (e cai na primeira se não achar)", () => {
+    const script = windowsFocusScript("C:\\a.png", 1280, "Obby do Rafa");
+    expect(script).toContain("$wanted = 'Obby do Rafa'");
+    const byName = script.indexOf("MainWindowTitle.IndexOf($wanted");
+    const first = script.indexOf("-like '*Studio*'");
+    expect(byName).toBeGreaterThan(0);
+    expect(byName).toBeLessThan(first); // tenta o lugar pedido antes da primeira janela qualquer
+    // Sem nome, nada muda: a busca pelo nome é pulada.
+    expect(windowsFocusScript("C:\\a.png", 1280)).toContain("$wanted = ''");
+    // O nome vem do Studio: aspas e quebras de linha não podem sair do texto entre aspas do PowerShell.
+    const hostile = windowsFocusScript("C:\\a.png", 1280, "x'; Remove-Item C:\\ -Recurse; '\nWrite-Host oi");
+    expect(hostile).toContain("$wanted = 'x''; Remove-Item C:\\ -Recurse; '' Write-Host oi'");
+    expect(hostile.split("\n").filter((l) => l.startsWith("$wanted"))).toHaveLength(1);
+    expect(windowHint("  ")).toBeUndefined();
+    expect(windowHint("a".repeat(500))).toHaveLength(120);
+  });
+
+  it("no macOS o nome do lugar levanta a janela certa antes de capturar, como passo opcional", () => {
+    const [steps] = screenshotSteps("darwin", "/tmp/a.png", 1024, true, 'Meu "Jogo"');
+    const raise = steps.find((s) => s.args.some((a) => a.includes("AXRaise")));
+    expect(raise).toBeDefined();
+    expect(raise!.optional).toBe(true);
+    expect(raise!.args[1]).toContain('name contains "Meu \\"Jogo\\""');
+    expect(steps.indexOf(raise!)).toBeLessThan(steps.findIndex((s) => s.cmd === "screencapture"));
+    // Sem nome (ou sem foco) os passos são os de antes.
+    expect(screenshotSteps("darwin", "/tmp/a.png", 1024, true).some((s) => s[0] && s.some((x) => x.args.some((a) => a.includes("AXRaise"))))).toBe(false);
   });
 
   it("Linux ignora o foco (o Studio não existe lá)", () => {

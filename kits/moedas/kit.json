@@ -1,5 +1,6 @@
 {
   "name": "moedas",
+  "version": 1,
   "title": "Moedas e placar",
   "summary": "moeda salva, placar e multiplicadores (AddBoosted)",
   "description": "Moeda do jogo salva no DataStore, com API para dar e gastar moedas no servidor e exibição no placar (leaderstats).",

@@ -1,5 +1,6 @@
 {
   "name": "habilidades",
+  "version": 1,
   "title": "Habilidades com recarga",
   "summary": "habilidades Q/E/R com recarga validada",
   "description": "Habilidades em teclas (Q/E/R) e botões de toque com recarga validada no servidor: investida, golpe em área e cura de exemplo, catálogo editável, nível mínimo (kit Níveis) e dano integrado ao kit Combate.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Habilidades",
           "children": [
-            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau" },
+            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau", "content": true },
             { "className": "RemoteEvent", "name": "Usar" },
             { "className": "RemoteEvent", "name": "Recarga" },
             { "className": "RemoteEvent", "name": "Investida" },

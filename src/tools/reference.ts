@@ -11,7 +11,7 @@ import { analyze, compareImages, cropFractions, decodeImage, formatAnalysis, typ
 import { saveScreenshot, takeScreenshot, type CaptureFn } from "../screenshot.js";
 import { processShot } from "../shotCheck.js";
 import { safe } from "./util.js";
-import { ensureScreenshotsAllowed } from "./view.js";
+import { captureWindow, ensureScreenshotsAllowed, wrongWindowWarning } from "./view.js";
 import { dirOf, type DirRef } from "../paths.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -85,13 +85,15 @@ export function registerReferenceTool(
         const markers = crop ? null : await bridge.call("viewport_markers", { show: true }, 10_000).catch(() => null);
         let data: string;
         try {
-          data = await capture({ focus: true });
+          data = await capture({ focus: true, window: captureWindow(bridge) });
         } finally {
           if (markers !== null) await bridge.call("viewport_markers", { show: false }, 10_000).catch(() => undefined);
         }
         const processed = processShot(data, { markers: markers !== null });
         got = processed.raster ?? decodeImage(Buffer.from(data, "base64"));
         source = processed.cropped ? "captura agora da viewport do Studio (recortada pelos marcadores)" : "captura agora da janela do Studio";
+        const other = await wrongWindowWarning(bridge, processed.cropped, markers !== null);
+        if (other.length) source += ` — ATENÇÃO: ${other[0]}`;
       }
       if (crop) got = cropFractions(got, crop as [number, number, number, number]);
 

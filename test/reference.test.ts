@@ -104,6 +104,61 @@ describe("imageCompare", () => {
     expect(cropped.height).toBe(90);
   });
 
+  it("um mapa vazio não passa por fiel: a nota cai e o relatório diz que faltam objetos", () => {
+    // Referência: céu, grama e um castelo (torres, muralha, telhados, portão). É o caso que dava 84/100 com o mapa vazio.
+    const W = 640;
+    const H = 360;
+    const sky: [number, number, number] = [110, 170, 235];
+    const grass: [number, number, number] = [86, 140, 70];
+    const stone: [number, number, number] = [140, 140, 134];
+    const roof: [number, number, number] = [122, 59, 46];
+    const wood: [number, number, number] = [92, 63, 37];
+    type Paint = (x: number, y: number) => number[];
+    const make = (paint: Paint, noise = 0): Raster => {
+      const data = new Uint8Array(W * H * 4);
+      let seed = 7;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const c = paint(x / W, y / H).map((v) => Math.max(0, Math.min(255, v + (noise ? (rnd() - 0.5) * 2 * noise : 0))));
+          data.set([c[0], c[1], c[2], 255], (y * W + x) * 4);
+        }
+      }
+      return { width: W, height: H, data };
+    };
+    const empty: Paint = (_x, y) => (y < 0.55 ? sky : grass);
+    const castle: Paint = (x, y) => {
+      const tower = (cx: number) => Math.abs(x - cx) < 0.045 && y > 0.22 && y < 0.62;
+      const cap = (cx: number) => Math.abs(x - cx) < 0.06 && y > 0.14 && y <= 0.22;
+      if (cap(0.36) || cap(0.64)) return roof;
+      if (tower(0.36) || tower(0.64)) return stone;
+      if (x > 0.36 && x < 0.64 && y > 0.36 && y < 0.62) return Math.abs(x - 0.5) < 0.03 && y > 0.48 ? wood : stone;
+      return empty(x, y);
+    };
+    const ref = make(castle);
+    const vazio = compareImages(ref, make(empty));
+    expect(vazio.score).toBeLessThan(70); // a regra de parada do /replicar é ≥ 80
+    expect(vazio.detailScore).toBeLessThan(50);
+    expect(vazio.report).toContain("faltam objetos");
+    // O que está perto de pronto continua com nota alta, e acima do mapa vazio.
+    const close = {
+      ruido: compareImages(ref, make(castle, 8)),
+      escuro: compareImages(ref, make((x, y) => castle(x, y).map((v) => v * 0.88))),
+      deslocado: compareImages(ref, make((x, y) => castle(x + 0.03, y))),
+    };
+    expect(close.ruido.score).toBeGreaterThanOrEqual(97); // ruído de compressão não conta como contorno
+    for (const [name, result] of Object.entries(close)) {
+      expect(result.score, name).toBeGreaterThanOrEqual(80);
+      expect(result.score, name).toBeGreaterThan(vazio.score + 15);
+    }
+    // Objeto no lugar errado: o detalhe existe, mas em outro ponto.
+    const errado = compareImages(ref, make((x, y) => castle(x + 0.3, y)));
+    expect(errado.score).toBeLessThan(75);
+    expect(errado.report).toContain("em lugares diferentes");
+    // E o contrário: o jogo com coisa a mais que a referência também perde nota.
+    expect(compareImages(make(empty), ref).score).toBeLessThan(70);
+  });
+
   it("aponta cor que falta, brilho e a região mais diferente", () => {
     const ref = scene([135, 206, 235], [80, 140, 60], [200, 40, 30]);
     const dark = scene([20, 20, 40], [30, 40, 30], [200, 40, 30]);

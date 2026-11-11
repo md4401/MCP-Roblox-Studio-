@@ -1,5 +1,6 @@
 {
   "name": "checkpoints",
+  "version": 1,
   "title": "Checkpoints (obby)",
   "summary": "checkpoints por ordem e renascimento no último",
   "description": "Checkpoints numerados: tocar no próximo salva o estágio e o jogador renasce no último alcançado. Ideal para obbies e fases.",

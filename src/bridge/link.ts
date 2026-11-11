@@ -63,6 +63,14 @@ export interface LinkStatus {
   /** A janela que esta sessão usa agora (ou o motivo de não haver uma). */
   window?: WindowInfo;
   windowProblem?: string;
+  /** Último /hello recusado por falta do código de pareamento (plugin antigo ou copiado à mão). */
+  refusedPlugin?: RefusedPlugin;
+}
+
+export interface RefusedPlugin {
+  at: string;
+  placeName?: string;
+  pluginVersion?: string;
 }
 
 /** Sessão de jogo ao vivo (studio_play, prints pedidos pelo jogo) desta sessão do Claude. */

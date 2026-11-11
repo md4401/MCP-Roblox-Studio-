@@ -1,5 +1,6 @@
 {
   "name": "efeitos",
+  "version": 1,
   "title": "Efeitos visuais",
   "summary": "partículas, auras, trilhas, clima, tela e animações",
   "description": "Biblioteca de efeitos em tempo de jogo: partículas prontas (fogo, magia, explosão, confete...), auras e trilhas nos jogadores, raios, anel de impacto, número flutuante, clima que segue a câmera (chuva, neve, neblina, folhas, vaga-lumes), efeitos de tela (flash, vinheta, tremor, desfoque, transição), efeitos de interface (confete, brilho em botão, aviso) e animação de objetos por tag (girar, flutuar, pulsar, balançar, brilho pulsante). Liga-se sozinho aos outros kits instalados (abate, nível, coleta, compra, renascimento, pets, missões, conquistas...).",

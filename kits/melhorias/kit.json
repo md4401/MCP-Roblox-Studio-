@@ -1,5 +1,6 @@
 {
   "name": "melhorias",
+  "version": 1,
   "title": "Melhorias compráveis",
   "summary": "força, alcance, mochila e velocidade compráveis (U)",
   "description": "Melhorias compradas com moedas e salvas (força, alcance, capacidade da mochila, velocidade) com preço crescente por nível, validadas no servidor, e janela padrão (tecla U). Os kits Coleta, Limpeza e Mochila usam os valores.",
@@ -12,7 +13,7 @@
           "className": "Folder",
           "name": "Melhorias",
           "children": [
-            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau" },
+            { "className": "ModuleScript", "name": "Catalogo", "sourceFile": "Catalogo.luau", "content": true },
             { "className": "ModuleScript", "name": "Formulas", "sourceFile": "Formulas.luau" },
             { "className": "RemoteFunction", "name": "Comprar" }
           ]

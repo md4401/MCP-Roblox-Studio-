@@ -19,7 +19,7 @@ import { SCREENSHOT_BLOCKED, saveScreenshot, takeScreenshot, type CaptureFn } fr
 import { ShotTaker } from "../shotCheck.js";
 import { formatRun, type RunReport } from "./format.js";
 import { safe } from "./util.js";
-import { screenshotsAllowed } from "./view.js";
+import { captureWindow, screenshotsAllowed, wrongWindowWarning } from "./view.js";
 import { dirOf, type DirRef } from "../paths.js";
 
 /** Quanto o Play pode levar para abrir e o harness dizer olá. */
@@ -56,9 +56,10 @@ export function registerPlayTool(server: McpServer, bridge: StudioLink, capture:
     current: Session,
     label: string,
   ): Promise<{ image: { type: "image"; data: string; mimeType: string }; file?: string; raster?: Raster; warnings: string[]; cropped: boolean }> {
-    const shot = await current.taker.take({ focus: true, maxSide: PLAYTEST_SHOT_SIDE, markers: true });
+    const shot = await current.taker.take({ focus: true, maxSide: PLAYTEST_SHOT_SIDE, markers: true, window: captureWindow(bridge) });
+    const other = await wrongWindowWarning(bridge, shot.cropped, true);
     const file = dirOf(shotsDir) ? await saveScreenshot(dirOf(shotsDir)!, label, shot.data) : undefined;
-    return { image: { type: "image", data: shot.data, mimeType: "image/png" }, file, raster: shot.raster, warnings: shot.warnings, cropped: shot.cropped };
+    return { image: { type: "image", data: shot.data, mimeType: "image/png" }, file, raster: shot.raster, warnings: [...shot.warnings, ...other], cropped: shot.cropped };
   }
 
   /** Executa os passos no jogo (separados nos prints) e monta a resposta. */

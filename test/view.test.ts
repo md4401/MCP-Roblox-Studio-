@@ -72,6 +72,7 @@ describe("studio_view", () => {
   let plugin: FakePlugin | null = null;
   let captures = 0;
   let restores = 0;
+  let lastCapture: unknown;
 
   const start = async (handlers: Record<string, FakeHandler>) => {
     plugin = new FakePlugin(`http://127.0.0.1:${bridge.port}`, {
@@ -92,8 +93,9 @@ describe("studio_view", () => {
     bridge = new StudioBridge({ port: 0, pollTimeoutMs: 300, defaultCallTimeoutMs: 3000 });
     await bridge.start();
     const server = createMcpServer(bridge, new ProjectStore(root), {
-      captureScreen: async () => {
+      captureScreen: async (opts) => {
         captures += 1;
+        lastCapture = opts;
         return "iVBORw0KGgo=";
       },
     });
@@ -126,6 +128,35 @@ describe("studio_view", () => {
     expect(prepared).toMatchObject({ target: "Workspace/Vila", angle: "iso", forScreenshot: true });
     expect(captures).toBe(1);
     expect(restores).toBe(1);
+  });
+
+  it("a captura procura a janela do lugar desta sessão; com várias janelas, print sem marcadores vem com o aviso de outro jogo", async () => {
+    const handlers = { screenshot_check: () => ({ allowed: true }), viewport_markers: () => ({ viewport: [800, 600] }) };
+    const windows = [];
+    for (const [windowId, placeName] of [["w1", "Obby"], ["w2", "Tycoon"]]) {
+      const w = new FakePlugin(`http://127.0.0.1:${bridge.port}`, handlers);
+      await w.hello({ placeName, placeId: 0, windowId, protocolVersion: 4 });
+      w.start();
+      windows.push(w);
+    }
+    try {
+      await client.callTool({ name: "studio_status", arguments: { use: "Tycoon" } });
+      const r = await client.callTool({ name: "studio_view", arguments: { mode: "screen" } });
+      const text = (r.content as { type: string; text?: string }[]).find((c) => c.type === "text")!.text!;
+      expect(lastCapture).toMatchObject({ focus: true, window: "Tycoon" });
+      // O print de mentira não tem marcadores: com duas janelas, pode ser a do outro jogo.
+      expect(text).toContain("2 janelas do Studio conectadas");
+      expect(text).toContain('"Tycoon"');
+      expect(text).toContain("OUTRO jogo");
+      // Com uma janela só não há o que confundir.
+      await windows[0].stop();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const single = await client.callTool({ name: "studio_view", arguments: { mode: "screen" } });
+      const singleText = (single.content as { type: string; text?: string }[]).find((c) => c.type === "text")!.text!;
+      if ((await bridge.status()).windows.length === 1) expect(singleText).not.toContain("OUTRO jogo");
+    } finally {
+      for (const w of windows) await w.stop();
+    }
   });
 
   it("captura bloqueada no plugin vira erro explicativo, sem capturar", async () => {
